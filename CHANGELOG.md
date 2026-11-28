@@ -38,6 +38,8 @@ crépuscule, et dont chaque nuit laisse de quoi mesurer sa justesse (lot 3a de
 - **Éphémérides sans dépendance** : position du Soleil et de la Lune par les formules de faible précision de
   l'*Astronomical Almanac*, vérifiées sur les exemples du livre de Meeus (écart de 0,006° pour le Soleil, de 0,1°
   pour la Lune).
+- **Dépendances** : `tower` et `tower-http`, déclarées dans `Cargo.toml` mais jamais utilisées par le code, sont
+  retirées. Rien ne change à l'usage.
 - **Seuils à valider sur de vraies nuits** : score de surface, facteurs du crépuscule et de la Lune, taille réelle
   des vignettes.
 

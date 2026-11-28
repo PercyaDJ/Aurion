@@ -20,8 +20,6 @@ thiserror = "2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 jiff = { version = "1.0.2", features = ["serde"] }
-tower-http = { version = "0.5", features = ["set-header"] }
-tower = "0.4"
 async-trait = "0.1"
 anyhow = "1"
 async_zip = { version = "0.0.18", features = ["tokio", "deflate"] }
