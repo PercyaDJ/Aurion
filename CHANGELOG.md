@@ -1,5 +1,48 @@
 # Journal des versions
 
+## 1.19.0
+
+Objectif : une installation plus sûre du carton à la première nuit, avec une mise au point guidée, l'horizon et
+l'objectif choisis d'un geste, et le Wi-Fi rejoint par QR code (lot 5 de
+[l'audit de novembre 2026](docs/AUDIT_AMELIORATIONS.md)).
+
+- **Mise au point guidée** (*Cadrage*, **Démarrer la mise au point**) : la caméra photographie le centre du ciel
+  (20 % x 20 % du capteur, pose de 2 s au gain 16) toutes les quelques secondes et affiche la taille des étoiles en
+  pixels (demi-largeur de flux médiane) avec une barre « meilleur jusqu'ici ». Plus le chiffre est petit, plus c'est
+  net. Les étoiles floues sont mesurées aussi, et les blocs JPEG d'un ciel sombre ne sont pas pris pour des étoiles.
+  Coût mesuré par `aurion bench` : 9,5 ms par prise sur un PC, à mesurer sur Pi. La valeur d'une bonne mise au point
+  avec l'objectif 2,7 mm reste à mesurer sur le matériel.
+- **Toucher l'horizon** sur l'aperçu : la zone ciel analysée est calculée et enregistrée (entre 50 et 99 % du haut
+  de l'image). Le réglage expert reste disponible et montre la même valeur.
+- **Aperçu réduit** : le téléphone reçoit une copie de 1280 px de large (environ 0,2 Mo au lieu de 5,7 Mo sur
+  l'image de test de `aurion bench`). La **Loupe** montre l'image complète, chargée seulement à la demande.
+- **Objectif** (*Réglages photo*) : focale et ouverture choisies dans la liste du README. La pose maximale avant que
+  les étoiles filent suit maintenant la règle NPF de Frédéric Michaud, (35 x ouverture + 30 x pixel) / focale, à la
+  place de la règle des 500. Exemples : 50 s avec le 2,7 mm f/2.5, 15 s avec le 6 mm f/1.2. Ouverture non indiquée :
+  f/2.5 supposée.
+- **Wi-Fi par QR code** : le guide de démarrage montre le QR code du réseau d'usine, à viser avec l'appareil photo du
+  téléphone. Après un changement de mot de passe, l'accueil et les réglages experts proposent le QR code du nouveau
+  réseau, pour un second téléphone. Il contient le mot de passe : il ne s'affiche que sur demande, et le serveur ne
+  renvoie jamais le mot de passe enregistré. Le QR code est fait sur le Raspberry Pi, sans internet.
+- **Caméra reconnue** : le nom du capteur est lu dans la liste des caméras. Une autre caméra que la HQ Camera
+  (IMX477) donne un point orange, car gain, taille des RAW, pose maximale et autonomie sont calculés pour elle.
+- **Erreurs de la caméra en clair** : aucune caméra, caméra occupée, caméra qui ne répond plus, mémoire
+  insuffisante, logiciel absent. Chaque message dit quoi faire et garde le message d'origine entre parenthèses
+  (aperçu, darks, vérification, mise au point, nuit). Les textes reconnus viennent du code de rpicam-apps et de
+  libcamera ; leur forme exacte sur Raspberry Pi OS reste à vérifier.
+- **Vérification plus juste** : elle prend aussi une photo à la pose maximale de la nuit, avec le RAW si le format en
+  écrit un, et annonce la cadence réelle (photos par heure). Cette mesure remplace l'hypothèse de 2 s de surplus par
+  photo dans la place annoncée sur la clé. Elle indique aussi le gain analogique maximal de la caméra quand celle-ci
+  le rapporte, et le nom du capteur. La vérification dure donc plus longtemps : la pose maximale et la prise de vue
+  en plus (jusqu'à environ trois fois la pose selon l'audit, à mesurer).
+- **Parcours compté** : 14 actions du carton à la première nuit (détail dans le
+  [guide de démarrage](docs/GUIDE_DEMARRAGE.md)), avec un mot de passe tapé au lieu de deux et une mise au point
+  guidée. L'objectif de 12 actions demande encore l'installation complète dans l'image et un mot de passe propre à
+  chaque caméra.
+- **Restent à faire** : programme d'exposition « priorité aurore » (pose plafonnée tant qu'une aurore est vue) et
+  rampe crépusculaire.
+- **Dépendance** : `qrcode` 0.15 (MIT ou Apache-2.0), sans autre dépendance.
+
 ## 1.18.0
 
 Objectif : une détection qui ne manque plus les aurores faibles sur l'horizon, qui ne se déclenche plus au

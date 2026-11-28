@@ -36,7 +36,7 @@
                     <span style="position:absolute; top:4px; right:8px; font-size:0.7rem;
                         color:rgba(255,150,150,0.9); font-weight:600;">Zone exclue (ROI)</span>
                 </div>
-                <div class="preview-overlay" id="previewOverlay" style="display:none;">
+                <div class="preview-overlay" id="previewOverlay" style="display:none; pointer-events:none;">
                     <span id="previewTime">--:--:--</span>
                     <span id="previewExposure">ISO -- / -- µs</span>
                 </div>
@@ -67,13 +67,48 @@
             </div>
         </div>
 
-        <div style="display:flex; gap:0.5rem;">
-            <button class="btn btn-primary" style="flex:1;" onclick="refreshPreview()">
+        <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
+            <button class="btn btn-primary" style="flex:1;" id="captureBtn" onclick="refreshPreview()">
                 📷 Capturer
             </button>
             <button class="btn btn-outline" id="roiToggle" onclick="toggleRoi()">
                 📐 ROI
             </button>
+        </div>
+        <div style="display:flex; gap:0.5rem; margin-top:0.5rem;">
+            <button class="btn btn-outline" style="flex:1;" id="horizonBtn" onclick="startHorizon()" disabled>
+                Toucher l'horizon
+            </button>
+            <button class="btn btn-outline" style="flex:1;" id="loupeBtn" onclick="openLoupe()" disabled>
+                Loupe (pleine résolution)
+            </button>
+        </div>
+        <div id="horizonHint" class="form-hint" style="margin-top:0.5rem;" hidden>
+            Touchez la ligne d'horizon sur l'image : le ciel au-dessus est analysé, le sol en dessous est ignoré.
+        </div>
+
+        <!-- Focus aid -->
+        <div class="card fade-in" style="margin-top:1rem;" id="focusCard">
+            <div class="card-header">
+                <span class="card-title">Mise au point</span>
+            </div>
+            <span class="form-hint" style="display:block;margin-bottom:0.75rem;">
+                De nuit, caméra face à des étoiles. La caméra photographie le centre du ciel toutes les quelques
+                secondes et mesure la taille des étoiles. Tournez la bague de l'objectif lentement : plus le chiffre
+                est petit, plus c'est net. Arrêtez quand il ne baisse plus.
+            </span>
+            <button class="btn btn-outline btn-block" id="focusBtn" onclick="toggleFocus()">Démarrer la mise au point</button>
+            <div id="focusResult" hidden style="margin-top:0.75rem;">
+                <div style="display:flex; justify-content:space-between; align-items:baseline;">
+                    <span class="info-label">Taille des étoiles (demi-largeur de flux)</span>
+                    <span class="info-value" id="focusHfr" style="font-size:1.6rem;">--</span>
+                </div>
+                <div style="height:12px; background:rgba(255,255,255,0.1); border-radius:6px; overflow:hidden; margin:0.4rem 0;">
+                    <div id="focusBar" style="height:100%; width:0%; background:var(--green); transition:width 0.3s;"></div>
+                </div>
+                <div class="form-hint" id="focusInfo"></div>
+                <img id="focusImg" alt="Centre du ciel (mise au point)" style="width:100%; margin-top:0.5rem; display:none;">
+            </div>
         </div>
 
         <!-- Dark frames -->
@@ -94,6 +129,14 @@
         </div>
     </div>
 
+    <!-- Full-resolution magnifier -->
+    <div id="loupe" hidden style="position:fixed; inset:0; z-index:3000; background:#000; overflow:auto;">
+        <button class="btn btn-primary" onclick="closeLoupe()"
+            style="position:fixed; top:0.5rem; right:0.5rem; z-index:3001;">Fermer</button>
+        <div id="loupeStatus" class="form-hint" style="padding:1rem;">Chargement de l'image complète...</div>
+        <img id="loupeImg" alt="Aperçu en pleine résolution" style="display:none; max-width:none;">
+    </div>
+
     <script>
 
         let capturing = false;
@@ -101,7 +144,7 @@
         async function refreshPreview() {
             if (capturing) return;
             capturing = true;
-            const btn = document.querySelector('.btn-primary');
+            const btn = document.getElementById('captureBtn');
             btn.textContent = '⏳ Capture en cours...';
             btn.disabled = true;
             try {
@@ -120,10 +163,13 @@
                     const blob = await res.blob();
                     const url = URL.createObjectURL(blob);
                     const img = document.getElementById('previewImg');
+                    // The phone gets a reduced copy; the full size is announced
+                    const fullSize = (res.headers.get('x-aurion-full-size') || '').replace('x', '×');
                     img.onload = function () {
                         document.getElementById('resolution').textContent =
-                            img.naturalWidth + '×' + img.naturalHeight;
+                            fullSize || (img.naturalWidth + '×' + img.naturalHeight);
                         updateRoiOverlay();
+                        previewReady();
                     };
                     img.src = url;
                     img.style.display = 'block';
@@ -146,7 +192,7 @@
                 document.getElementById('placeholder').textContent = '❌ Erreur: ' + e.message;
                 document.getElementById('placeholder').style.display = 'block';
             }
-            btn.textContent = '📷 Capturer une preview';
+            btn.textContent = '📷 Capturer';
             btn.disabled = false;
             capturing = false;
         }
@@ -159,6 +205,7 @@
                     const blob = await res.blob();
                     if (blob.size > 0) {
                         const img = document.getElementById('previewImg');
+                        img.onload = previewReady;
                         img.src = URL.createObjectURL(blob);
                         img.style.display = 'block';
                         document.getElementById('placeholder').style.display = 'none';
@@ -208,6 +255,136 @@
             btn.classList.toggle('btn-primary', roiVisible);
             // Reload config then update (config may have changed in advanced settings)
             loadRoi();
+        }
+
+        function previewReady() {
+            document.getElementById('horizonBtn').disabled = false;
+            document.getElementById('loupeBtn').disabled = false;
+        }
+
+        // Horizon touched on the preview: the sky above is analysed
+        // (detection.roi_top_percent, kept between 50 and 99 like the server)
+        let horizonMode = false;
+        function startHorizon() {
+            horizonMode = true;
+            document.getElementById('horizonHint').hidden = false;
+            document.getElementById('horizonBtn').classList.replace('btn-outline', 'btn-primary');
+            if (!roiVisible) toggleRoi();
+        }
+        function horizonPercent(event, img) {
+            // Displayed picture inside the element (object-fit: contain)
+            const r = img.getBoundingClientRect();
+            const scale = Math.min(r.width / img.naturalWidth, r.height / img.naturalHeight) || 1;
+            const shown = img.naturalHeight * scale;
+            const top = r.top + (r.height - shown) / 2;
+            const frac = (event.clientY - top) / shown;
+            return Math.min(99, Math.max(50, Math.round(frac * 100)));
+        }
+        document.getElementById('previewImg').addEventListener('click', async (event) => {
+            if (!horizonMode) return;
+            const pct = horizonPercent(event, event.currentTarget);
+            horizonMode = false;
+            document.getElementById('horizonHint').hidden = true;
+            document.getElementById('horizonBtn').classList.replace('btn-primary', 'btn-outline');
+            try {
+                const cfg = await (await apiFetch('/api/config')).json();
+                cfg.detection.roi_top_percent = pct;
+                await apiFetch('/api/config', {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cfg),
+                });
+                roiPercent = pct;
+                updateRoiOverlay();
+                showToast(`Horizon enregistré : ${pct} % du haut de l'image analysés`, 'success');
+            } catch (e) {
+                showToast(e.message, 'error');
+            }
+        });
+
+        // Magnifier: the full picture, only on demand (several MB)
+        async function openLoupe() {
+            const box = document.getElementById('loupe');
+            const img = document.getElementById('loupeImg');
+            const status = document.getElementById('loupeStatus');
+            box.hidden = false;
+            status.hidden = false;
+            status.textContent = "Chargement de l'image complète...";
+            img.style.display = 'none';
+            try {
+                const res = await apiFetch('/api/preview/full');
+                if (res.status === 204) { status.textContent = 'Aucun aperçu : capturez d\'abord.'; return; }
+                img.onload = () => {
+                    status.hidden = true;
+                    img.style.display = 'block';
+                    // Start on the centre of the picture
+                    box.scrollLeft = (img.naturalWidth - box.clientWidth) / 2;
+                    box.scrollTop = (img.naturalHeight - box.clientHeight) / 2;
+                };
+                img.src = URL.createObjectURL(await res.blob());
+            } catch (e) {
+                status.textContent = e.message;
+            }
+        }
+        function closeLoupe() {
+            const img = document.getElementById('loupeImg');
+            if (img.src) URL.revokeObjectURL(img.src);
+            img.removeAttribute('src');
+            document.getElementById('loupe').hidden = true;
+        }
+
+        // Focus aid: shots of the centre of the sky in a loop, half-flux
+        // radius of the stars measured by the camera (core::focus)
+        let focusOn = false;
+        let focusBest = null;
+        function toggleFocus() {
+            focusOn = !focusOn;
+            const btn = document.getElementById('focusBtn');
+            btn.textContent = focusOn ? 'Arrêter la mise au point' : 'Démarrer la mise au point';
+            btn.classList.toggle('btn-primary', focusOn);
+            btn.classList.toggle('btn-outline', !focusOn);
+            document.getElementById('captureBtn').disabled = focusOn;
+            if (focusOn) {
+                focusBest = null;
+                document.getElementById('focusResult').hidden = false;
+                document.getElementById('focusInfo').textContent = 'Première photo en cours...';
+                focusLoop();
+            }
+        }
+        function showFocus(hfr, stars) {
+            const info = document.getElementById('focusInfo');
+            const bar = document.getElementById('focusBar');
+            if (hfr == null) {
+                document.getElementById('focusHfr').textContent = '--';
+                bar.style.width = '0%';
+                info.textContent = 'Aucune étoile mesurée : ciel nuageux, objectif bouché, ou image très floue ' +
+                    '(tournez la bague plus franchement).';
+                return;
+            }
+            if (focusBest == null || hfr < focusBest) focusBest = hfr;
+            document.getElementById('focusHfr').textContent = hfr.toFixed(1).replace('.', ',') + ' px';
+            // Full bar = as sharp as the best shot so far
+            bar.style.width = Math.round(100 * focusBest / hfr) + '%';
+            info.textContent = `${stars} étoile(s) mesurée(s). Meilleur jusqu'ici : ` +
+                `${focusBest.toFixed(1).replace('.', ',')} px` + (hfr <= focusBest ? ' (cette photo).' : '.');
+        }
+        async function focusLoop() {
+            while (focusOn) {
+                try {
+                    const res = await apiFetch('/api/focus/shot', {
+                        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+                    });
+                    const h = res.headers.get('x-aurion-hfr');
+                    const stars = parseInt(res.headers.get('x-aurion-stars') || '0');
+                    const img = document.getElementById('focusImg');
+                    if (img.src) URL.revokeObjectURL(img.src);
+                    img.src = URL.createObjectURL(await res.blob());
+                    img.style.display = 'block';
+                    showFocus(h ? parseFloat(h) : null, stars);
+                } catch (e) {
+                    document.getElementById('focusInfo').textContent = e.message;
+                    toggleFocus();
+                    return;
+                }
+            }
         }
 
         // Keep overlay correct on window resize

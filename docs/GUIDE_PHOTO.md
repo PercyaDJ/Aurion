@@ -21,7 +21,7 @@ Conseil matériel : écarter la caméra du Pi (nappe plus longue) ou isoler ther
 ### Levier 2 : exposition « à droite », sans étoiles filées
 Plus de lumière collectée = meilleur rapport signal/bruit. L'exposition automatique allonge d'abord le temps de pose,
 et ne monte l'ISO qu'ensuite. Bornez :
-- **temps de pose maximal** : règle des 500 (avertissement dans le tableau de bord) ; pour des aurores rapides, 2 à 8 s ;
+- **temps de pose maximal** : règle NPF de l'objectif choisi dans *Réglages photo*, carte **Objectif** (avertissement sur l'accueil) ; pour des aurores rapides, 2 à 8 s ;
 - **ISO maximal** : 1600 à 3200 sur l'IMX477 ; au-delà le bruit augmente plus vite que le signal.
 
 ### Levier 3 : darks

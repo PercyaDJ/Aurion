@@ -161,14 +161,14 @@ impl CameraPort for CameraRpi {
             self.build_capture_command(exposure, &tmp_path_str, false, &Self::metadata_path()).kill_on_drop(true).output(),
         )
         .await
-        .map_err(|_| CameraError::CaptureFailed(format!("rpicam-still timeout after {}s", timeout_secs)))?
+        .map_err(|_| CameraError::CaptureFailed(crate::core::camera_info::explain(&format!("rpicam-still timeout after {}s", timeout_secs))))?
         .map_err(|e| CameraError::CaptureFailed(e.to_string()))?;
 
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
             return Err(CameraError::CaptureFailed(format!(
                 "rpicam-still failed: {}",
-                stderr
+                crate::core::camera_info::explain(&stderr)
             )));
         }
 
@@ -213,14 +213,14 @@ impl CameraPort for CameraRpi {
             self.build_capture_command(exposure, &tmp_jpg_str, true, &Self::metadata_path()).kill_on_drop(true).output(),
         )
         .await
-        .map_err(|_| CameraError::CaptureFailed(format!("rpicam-still RAW timeout after {}s", timeout_secs)))?
+        .map_err(|_| CameraError::CaptureFailed(crate::core::camera_info::explain(&format!("rpicam-still RAW timeout after {}s", timeout_secs))))?
         .map_err(|e| CameraError::CaptureFailed(e.to_string()))?;
 
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
             return Err(CameraError::CaptureFailed(format!(
                 "rpicam-still raw failed: {}",
-                stderr
+                crate::core::camera_info::explain(&stderr)
             )));
         }
 

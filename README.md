@@ -91,15 +91,20 @@ nombre après « f/ »).
 
 **La focale** : plus elle est petite, plus on voit de ciel. Valeurs calculées pour le capteur de la HQ Camera.
 
-| Focale | Équivalent appareil photo classique | Largeur de ciel vue | Pose max avant que les étoiles filent | Pour les aurores |
+| Focale | Équivalent appareil photo classique | Largeur de ciel vue | Pose max avant que les étoiles filent (règle NPF, à f/2.5) | Pour les aurores |
 |---|---|---|---|---|
-| 2,1 mm | 12 mm | 113° | 42 s | idéal (très grand champ) |
-| 2,7 mm | 15 mm | 99° | 33 s | idéal |
-| 3,2 mm | 18 mm | 89° | 28 s | très bien |
-| 4 mm | 22 mm | 76° | 22 s | bien |
-| 6 mm | 34 mm | 55° | 15 s | correct : champ plus serré, ciel cadré |
-| 8 mm | 45 mm | 43° | 11 s | déconseillé : trop serré |
-| 12 mm et plus | 67 mm et plus | 29° et moins | 7 s et moins | à éviter |
+| 2,1 mm | 12 mm | 113° | 64 s | idéal (très grand champ) |
+| 2,7 mm | 15 mm | 99° | 50 s | idéal |
+| 3,2 mm | 18 mm | 89° | 42 s | très bien |
+| 4 mm | 22 mm | 76° | 34 s | bien |
+| 6 mm | 34 mm | 55° | 22 s | correct : champ plus serré, ciel cadré |
+| 8 mm | 45 mm | 43° | 17 s | déconseillé : trop serré |
+| 12 mm et plus | 67 mm et plus | 29° et moins | 11 s et moins | à éviter |
+
+La pose maximale suit la règle NPF de Frédéric Michaud (Société Astronomique du Havre), sous sa forme simplifiée :
+(35 x ouverture + 30 x taille du pixel en µm) / focale en mm, avec les pixels de 1,55 µm de la HQ Camera. Elle
+remplace la règle des 500 des versions précédentes, qui ne tient pas compte de la taille du pixel. Avec un objectif
+plus ouvert, la pose maximale baisse (6 mm f/1.2 : 15 s).
 
 Les objectifs « fisheye » (œil de poisson) voient plus large que ce tableau. Par exemple, l'objectif M12 2,7 mm
 vendu pour la HQ Camera annonce 140° de large.
@@ -125,9 +130,9 @@ f/2.5 ou moins, il convient. Sinon, l'objectif M12 [2,7 mm f/2.5 pour HQ Camera]
 de ciel, avec un peu moins de lumière. La version C/CS avec l'objectif officiel 6 mm f/1.2 reçoit plus de
 lumière, avec un champ plus serré, mais n'a pas encore été essayée avec Aurion. Les deux conviennent sur le papier.
 
-Dans Aurion, indiquez la focale de votre objectif : menu, cocher **Mode expert**, **Réglages experts**,
-**Longueur focale (mm)**. Elle sert seulement à vous prévenir si la pose fait filer les étoiles : une erreur ne bloque
-rien.
+Dans Aurion, indiquez votre objectif : **Réglages photo**, carte **Objectif**, focale et ouverture dans la liste
+(une focale absente de la liste se règle dans les réglages experts). Ils servent seulement à vous prévenir si la pose
+fait filer les étoiles : une erreur ne bloque rien.
 
 ### 1.4 Les options : à quoi elles servent, faut-il les acheter ?
 

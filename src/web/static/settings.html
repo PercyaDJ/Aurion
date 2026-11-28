@@ -65,8 +65,8 @@
 
             <div class="form-group">
                 <label class="form-label">Temps de pose max <span class="tooltip-icon"
-                        onclick="event.stopPropagation(); showTooltip(this, 'Durée maximale d\'exposition. Au-delà de la règle 500/focale, les étoiles deviennent des traits.')">❓</span></label>
-                <select class="form-select" id="shutterMaxInput">
+                        onclick="event.stopPropagation(); showTooltip(this, 'Durée maximale d\'exposition. Au-delà de la règle NPF de l\'objectif (carte Objectif), les étoiles deviennent des traits.')">❓</span></label>
+                <select class="form-select" id="shutterMaxInput" onchange="updateNpf()">
                     <option value="0.5">1/2 s</option>
                     <option value="1">1 s</option>
                     <option value="2">2 s</option>
@@ -79,6 +79,42 @@
                     <option value="60">60 s</option>
                 </select>
             </div>
+        </div>
+
+        <!-- Lens -->
+        <div class="card fade-in" id="lensCard">
+            <div class="card-header">
+                <span class="card-title">Objectif</span>
+            </div>
+            <div class="form-group">
+                <label class="form-label" for="lensFocal">Focale (écrite sur l'objectif)</label>
+                <select class="form-select" id="lensFocal" onchange="updateNpf()">
+                    <option value="2.1">2,1 mm</option>
+                    <option value="2.7">2,7 mm (objectif M12 de la configuration testée)</option>
+                    <option value="3.2">3,2 mm</option>
+                    <option value="4">4 mm</option>
+                    <option value="6">6 mm (objectif officiel C/CS)</option>
+                    <option value="8">8 mm</option>
+                    <option value="12">12 mm</option>
+                    <option value="other" id="lensOther">Autre (réglage expert)</option>
+                </select>
+            </div>
+            <div class="form-group">
+                <label class="form-label" for="lensAperture">Ouverture (« f/ » suivi d'un nombre)</label>
+                <select class="form-select" id="lensAperture" onchange="updateNpf()">
+                    <option value="">Je ne sais pas (f/2.5 supposée)</option>
+                    <option value="1">f/1.0</option>
+                    <option value="1.2">f/1.2</option>
+                    <option value="1.4">f/1.4</option>
+                    <option value="1.6">f/1.6</option>
+                    <option value="1.8">f/1.8</option>
+                    <option value="2">f/2.0</option>
+                    <option value="2.5">f/2.5</option>
+                    <option value="2.8">f/2.8</option>
+                    <option value="4">f/4</option>
+                </select>
+            </div>
+            <span class="form-hint" id="npfHint"></span>
         </div>
 
         <!-- Output Format -->
@@ -285,6 +321,48 @@
             return { name: '', latitude: Math.round(lat * 1000) / 1000, longitude: Math.round(lon * 1000) / 1000 };
         }
 
+        // NPF rule (Frédéric Michaud, Société Astronomique du Havre), simplified
+        // form: t = (35 N + 30 p) / f, p = 1.55 µm for the HQ Camera (same
+        // formula as core::lens on the server)
+        const PIXEL_UM = 1.55;
+        let customFocal = 2.7;
+        function lensFocal() {
+            const v = document.getElementById('lensFocal').value;
+            return v === 'other' ? customFocal : parseFloat(v);
+        }
+        function lensAperture() {
+            const v = document.getElementById('lensAperture').value;
+            return v === '' ? null : parseFloat(v);
+        }
+        function npfSeconds(focal, aperture) {
+            return (35 * (aperture ?? 2.5) + 30 * PIXEL_UM) / focal;
+        }
+        function updateNpf() {
+            const t = npfSeconds(lensFocal(), lensAperture());
+            const max = parseFloat(document.getElementById('shutterMaxInput').value);
+            const el = document.getElementById('npfHint');
+            el.textContent = `Pose maximale avant que les étoiles filent (règle NPF) : ${Math.round(t)} s.` +
+                (max > t ? ` Votre pose maximale (${max} s) la dépasse : étoiles légèrement filées.` : '');
+            el.dataset.npf = Math.round(t);
+        }
+        function showLens(capture) {
+            customFocal = capture.focal_length_mm;
+            const sel = document.getElementById('lensFocal');
+            const match = [...sel.options].find(o => o.value !== 'other' && parseFloat(o.value) === customFocal);
+            document.getElementById('lensOther').textContent = match ? 'Autre (réglage expert)'
+                : `Autre : ${String(customFocal).replace('.', ',')} mm (réglage expert)`;
+            sel.value = match ? match.value : 'other';
+            const ap = document.getElementById('lensAperture');
+            let apMatch = capture.aperture != null && [...ap.options].find(o => o.value !== '' && parseFloat(o.value) === capture.aperture);
+            if (capture.aperture != null && !apMatch) {
+                // Value set elsewhere (file, older page): kept as it is
+                apMatch = new Option('f/' + capture.aperture, String(capture.aperture));
+                ap.add(apMatch);
+            }
+            ap.value = apMatch ? apMatch.value : '';
+            updateNpf();
+        }
+
         function updateVal(id, val) {
             document.getElementById(id).textContent = val;
         }
@@ -347,6 +425,7 @@
                 document.getElementById('shutterMaxInput').value = shutterMaxS;
 
                 document.getElementById('outputFormat').value = cfg.capture.output_format;
+                showLens(cfg.capture);
                 document.getElementById('watchInterval').value = cfg.capture.watch_interval_secs;
                 document.getElementById('intervalVal').textContent = cfg.capture.watch_interval_secs + 's';
 
@@ -387,6 +466,8 @@
                 cfg.exposure.shutter_min_us = Math.round(parseFloat(document.getElementById('shutterMinInput').value) * 1000000);
                 cfg.exposure.shutter_max_us = Math.round(parseFloat(document.getElementById('shutterMaxInput').value) * 1000000);
                 cfg.capture.output_format = document.getElementById('outputFormat').value;
+                cfg.capture.focal_length_mm = lensFocal();
+                cfg.capture.aperture = lensAperture();
                 cfg.capture.watch_interval_secs = parseInt(document.getElementById('watchInterval').value);
                 cfg.capture.capture_interval_secs = parseInt(document.getElementById('captureInterval').value);
                 cfg.time_range.start = document.getElementById('timeStart').value + ':00';

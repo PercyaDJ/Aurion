@@ -163,6 +163,12 @@ fn background_at(stats: &[(f32, f32)], tw: usize, th: usize, x: usize, y: usize)
 
 /// Detect the stars of the sky part of a full-resolution RGB frame.
 pub fn detect_stars(rgb: &[u8], width: u32, height: u32, roi_top_percent: u32) -> StarField {
+    detect_stars_up_to(rgb, width, height, roi_top_percent, MAX_AREA)
+}
+
+/// Same as [`detect_stars`] with another largest group (`max_area` binned
+/// pixels): the focus aid (`core::focus`) must also see blurred stars.
+pub fn detect_stars_up_to(rgb: &[u8], width: u32, height: u32, roi_top_percent: u32, max_area: usize) -> StarField {
     let (w, rows) = (width as usize, sky_rows(height, roi_top_percent) as usize);
     let mut field = StarField::default();
     if rgb.len() < w * height as usize * 3 || w < 2 * TILE || rows < 2 * TILE {
@@ -217,7 +223,7 @@ pub fn detect_stars(rgb: &[u8], width: u32, height: u32, roi_top_percent: u32) -
             continue;
         }
         field.candidates += 1;
-        if area > MAX_AREA {
+        if area > max_area {
             field.rejected_extended += 1;
             continue;
         }

@@ -58,6 +58,114 @@ pub struct SelfTest {
     /// Worst level of the steps.
     pub level: String,
     pub steps: Vec<Step>,
+    /// Photo at the night settings (Raspberry Pi only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub night_capture: Option<NightCapture>,
+}
+
+/// One photo at the night settings, timed: the real pace of a night.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct NightCapture {
+    /// Exposure asked (the longest exposure of the settings).
+    pub shutter_us: u64,
+    /// With its RAW (night formats saving a RAW on every frame).
+    pub raw: bool,
+    /// Time of the whole `rpicam-still` call, exposure included.
+    pub capture_ms: u64,
+    /// Photos per hour back to back, plus the configured pause.
+    pub frames_per_hour: f64,
+    /// Gain asked, and analogue gain the camera reports having applied:
+    /// below the request, it is the sensor maximum.
+    pub gain_requested: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub analogue_gain: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub digital_gain: Option<f64>,
+}
+
+/// Night formats that write a RAW with every photo (the RAW of
+/// `JpgAuroraRaw` only come with auroras).
+pub fn night_frames_raw(format: crate::core::models::OutputFormat) -> bool {
+    use crate::core::models::OutputFormat::*;
+    matches!(format, RawDng | RawAndJpg)
+}
+
+/// Gain asked by the night test: above the analogue maximum of the IMX477
+/// (about ×22, `exposure::MAX_ANALOGUE_ISO`), so that the gain the camera
+/// reports applying is its maximum.
+const NIGHT_TEST_GAIN: f64 = 32.0;
+
+/// Photos per hour for one photo of `capture_ms` and a pause of `pause_secs`.
+pub fn frames_per_hour(capture_ms: u64, pause_secs: u32) -> f64 {
+    let period = capture_ms as f64 / 1000.0 + pause_secs as f64;
+    if period <= 0.0 { 0.0 } else { (3600.0 / period * 10.0).round() / 10.0 }
+}
+
+/// The analogue maximum, when the camera applied less than it was asked.
+pub fn analogue_gain_max(requested: f64, reported: Option<f64>) -> Option<f64> {
+    reported.filter(|g| *g > 0.0 && *g < requested * 0.98)
+}
+
+/// Step of the night photo, from its measure.
+pub fn night_step(n: &NightCapture, pause_secs: u32) -> Step {
+    let mut detail = format!(
+        "Pose de {:.0} s{} : {:.1} s au total, soit environ {:.0} photos par heure{}.",
+        n.shutter_us as f64 / 1e6,
+        if n.raw { " avec RAW" } else { "" },
+        n.capture_ms as f64 / 1000.0,
+        n.frames_per_hour,
+        if pause_secs > 0 { format!(" avec {} s de pause", pause_secs) } else { String::new() },
+    );
+    match analogue_gain_max(n.gain_requested, n.analogue_gain) {
+        Some(g) => detail.push_str(&format!(
+            " Gain analogique maximal de la caméra : {:.1} (ISO {:.0} environ), au-delà le gain est numérique.",
+            g, g * 100.0
+        )),
+        None if n.analogue_gain.is_some() => detail.push_str(&format!(
+            " Gain analogique appliqué : {:.1} (maximum non atteint).", n.analogue_gain.unwrap_or_default())),
+        None => detail.push_str(" Gain analogique maximal non donné par la caméra."),
+    }
+    detail.push_str(" La place sur la clé est estimée avec cette cadence.");
+    step("night", "ok", "Photo aux réglages de nuit", detail)
+}
+
+/// One photo at the longest exposure of the settings, as the night takes
+/// it (same white balance, denoise, thumbnail, RAW when the format has one).
+async fn night_capture(state: &AppState, config: &crate::core::config::AppConfig) -> Result<NightCapture, String> {
+    let shutter_us = config.exposure.shutter_max_us;
+    let raw = night_frames_raw(config.capture.output_format);
+    let jpg = state.paths.tmp_dir.join("aurion_selftest_night.jpg");
+    let dng = jpg.with_extension("dng");
+    let meta = jpg.with_extension("json");
+    for f in [&jpg, &dng, &meta] {
+        let _ = std::fs::remove_file(f);
+    }
+    let (out, meta_arg, shutter) = (jpg.to_string_lossy().to_string(), meta.to_string_lossy().to_string(), shutter_us.to_string());
+    let gain = format!("{:.1}", NIGHT_TEST_GAIN);
+    let mut args = vec!["--nopreview", "-o", &out, "-t", "100", "--shutter", &shutter, "--gain", &gain,
+        "--awb", &config.capture.awb, "--ev", "0", "--denoise", &config.capture.denoise.isp_denoise,
+        "--thumb", "320:240:90", "--metadata", &meta_arg, "--metadata-format", "json"];
+    if raw {
+        args.push("--raw");
+    }
+    let timeout = Duration::from_secs(shutter_us.div_ceil(1_000_000) * 3 + 20);
+    let start = Instant::now();
+    let result = crate::sys::run("rpicam-still", &args, timeout).await;
+    let capture_ms = start.elapsed().as_millis() as u64;
+    let m = crate::core::rpicam_metadata::read(&meta);
+    for f in [&jpg, &dng, &meta] {
+        let _ = std::fs::remove_file(f);
+    }
+    result.map_err(|e| crate::core::camera_info::explain(&e))?;
+    Ok(NightCapture {
+        shutter_us,
+        raw,
+        capture_ms,
+        frames_per_hour: frames_per_hour(capture_ms, config.capture.capture_interval_secs),
+        gain_requested: NIGHT_TEST_GAIN,
+        analogue_gain: m.analogue_gain,
+        digital_gain: m.digital_gain,
+    })
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -265,7 +373,10 @@ pub async fn run_selftest(State(state): State<AppState>) -> Result<Json<Stored>,
     let mut sample = None;
     match pair {
         Err(e) => steps.push(step("camera", "error", "La caméra ne prend pas de photo",
-            format!("{}. Débranchez le Raspberry Pi, vérifiez la nappe (sens et loquet) des deux côtés, puis rallumez.", e))),
+            match crate::core::camera_info::classify(&e) {
+                Some(_) => crate::core::camera_info::explain(&e),
+                None => format!("{}. Débranchez le Raspberry Pi, vérifiez la nappe (sens et loquet) des deux côtés, puis rallumez.", e),
+            })),
         Ok((jpg, dng, _)) if cfg!(feature = "rpi") && dng.len() < MIN_DNG_BYTES => {
             steps.push(step("camera", "error", "Photo RAW incomplète",
                 format!("RAW de {:.1} Mo au lieu d'environ 24 Mo (JPEG {:.1} Mo).", dng.len() as f64 / 1e6, jpg.len() as f64 / 1e6)));
@@ -286,6 +397,25 @@ pub async fn run_selftest(State(state): State<AppState>) -> Result<Json<Stored>,
                 steps.push(step("camera", "ok", "Photo pleine résolution et RAW", detail));
             }
             sample = Some(dng);
+        }
+    }
+
+    // 1b. Sensor model, and a photo at the night settings (real pace)
+    let mut night = None;
+    if cfg!(feature = "rpi") && sample.is_some() {
+        let detected = crate::web::api::camera_detected(&state).await;
+        let models = state.camera_models.read().await.clone();
+        let c = crate::web::api::camera_check_for(detected, &models);
+        if c.level != "ok" || !models.is_empty() {
+            steps.push(step("sensor", c.level, c.title, c.detail));
+        }
+        match night_capture(&state, &config).await {
+            Ok(n) => {
+                steps.push(night_step(&n, config.capture.capture_interval_secs));
+                night = Some(n);
+            }
+            Err(e) => steps.push(step("night", "warn", "Photo aux réglages de nuit impossible",
+                format!("{} La place sur la clé est estimée sans mesure.", e))),
         }
     }
 
@@ -356,6 +486,7 @@ pub async fn run_selftest(State(state): State<AppState>) -> Result<Json<Stored>,
         at: now_text(),
         level: overall(&steps),
         steps,
+        night_capture: night,
     };
     state.add_log(format!("Vérification d'Aurion : {}", match test.level.as_str() {
         "ok" => "tout est prêt",
@@ -473,6 +604,27 @@ mod tests {
         let dng = crate::core::dng::test_dng_bytes(32, 16, &[300; 512], &Default::default());
         assert_eq!(dng_detail(&dng).unwrap(), " RAW lisible : 32 x 16, 16 bits par échantillon, matrice RGGB, noir 256, blanc 4095.");
         assert!(dng_detail(&[0x2A; 100]).is_err());
+    }
+
+    #[test]
+    fn night_photo_gives_the_pace_and_the_gain_maximum() {
+        assert_eq!(frames_per_hour(36_000, 0), 100.0);
+        assert_eq!(frames_per_hour(30_000, 10), 90.0);
+        assert_eq!(frames_per_hour(0, 0), 0.0);
+        assert_eq!(analogue_gain_max(32.0, Some(22.26)), Some(22.26));
+        assert_eq!(analogue_gain_max(32.0, Some(32.0)), None, "request applied in full");
+        assert_eq!(analogue_gain_max(32.0, None), None);
+        let n = NightCapture { shutter_us: 30_000_000, raw: true, capture_ms: 36_000, frames_per_hour: 100.0,
+            gain_requested: 32.0, analogue_gain: Some(22.26), digital_gain: Some(1.44) };
+        let s = night_step(&n, 0);
+        assert_eq!(s.level, "ok");
+        assert!(s.detail.starts_with("Pose de 30 s avec RAW : 36.0 s au total, soit environ 100 photos par heure."), "{}", s.detail);
+        assert!(s.detail.contains("Gain analogique maximal de la caméra : 22.3 (ISO 2226 environ)"), "{}", s.detail);
+        // Older results without the night photo stay readable
+        let old = r#"{"version":"1.18.0","board":"Pi","at":"x","level":"ok","steps":[]}"#;
+        assert_eq!(serde_json::from_str::<SelfTest>(old).unwrap().night_capture, None);
+        assert!(night_frames_raw(crate::core::models::OutputFormat::RawDng));
+        assert!(!night_frames_raw(crate::core::models::OutputFormat::JpgAuroraRaw));
     }
 
     #[test]

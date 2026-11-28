@@ -87,6 +87,13 @@
                     Oubli ? Posez un fichier <code>aurion-reset-wifi.txt</code> sur la clé USB et rallumez.</p>
             </section>
 
+            <!-- Après le changement de mot de passe : QR code sur demande -->
+            <section id="wifiQrDone" class="card" hidden>
+                <h2>Mot de passe enregistré</h2>
+                <p class="muted">Le Wi-Fi Aurion redémarre : reconnectez ce téléphone avec le nouveau mot de passe.</p>
+                <div id="wifiQrPanel"></div>
+            </section>
+
             <!-- Vérification complète du matériel (autotest) -->
             <section class="card" id="selftestCard">
                 <div class="card-header">
@@ -94,7 +101,8 @@
                     <span class="badge" id="selftestBadge">…</span>
                 </div>
                 <p class="muted small" id="selftestText">Une vraie photo avec son RAW, enregistrée sur la clé et relue,
-                    plus l'heure et l'alimentation : environ une minute.</p>
+                    plus l'heure et l'alimentation : environ une minute, puis une photo aux réglages de nuit (pose
+                    maximale) pour mesurer la cadence.</p>
                 <ul class="checklist" id="selftestSteps" hidden></ul>
                 <button class="btn btn-outline btn-sm" id="selftestBtn" onclick="runSelftest()" style="margin-top:0.75rem;">Vérifier maintenant</button>
             </section>
@@ -305,7 +313,7 @@
             const btn = document.getElementById('selftestBtn');
             btn.disabled = true;
             document.getElementById('selftestBadge').textContent = 'En cours…';
-            document.getElementById('selftestText').textContent = 'Vérification en cours : photo, clé USB, heure, alimentation (environ une minute)…';
+            document.getElementById('selftestText').textContent = 'Vérification en cours : photos, clé USB, heure, alimentation (environ une minute, plus une photo de nuit)…';
             try {
                 renderSelftest(await (await apiFetch('/api/selftest', { method: 'POST' })).json());
             } catch (e) {
@@ -570,10 +578,17 @@
             try {
                 const cfg = await (await apiFetch('/api/config')).json();
                 cfg.network.password = pw;
+                // QR code made now: the Wi-Fi restarts once the password is saved
+                let qr = null;
+                try { qr = await aurionWifiQr(pw); } catch (_) { /* the password is saved anyway */ }
                 await apiFetch('/api/config', {
                     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cfg),
                 });
                 document.getElementById('onboarding').hidden = true;
+                if (qr) {
+                    aurionQrPanel(document.getElementById('wifiQrPanel'), qr);
+                    document.getElementById('wifiQrDone').hidden = false;
+                }
                 showToast('Mot de passe enregistré. Reconnectez-vous au Wi-Fi Aurion avec : ' + pw, 'success');
                 loadPreflight();
             } catch (e) {
