@@ -105,6 +105,19 @@ pub fn run_bench(width: u32, height: u32) -> anyhow::Result<()> {
     let mut reader = crate::core::dng::DngReader::new(std::io::Cursor::new(dng))?;
     time("RAW : binning 2x2 par couleur (DNG en mémoire)", &mut rows, || crate::core::raw_bin::bin_raw(&mut reader, 2))?;
 
+    // Preview reduced for the phone (full JPEG decoded, resized, encoded)
+    let reduced = time("Aperçu : version réduite à 1280 px (décodage compris)", &mut rows, || {
+        crate::web::api::reduce_preview(&capture, crate::web::api::PREVIEW_DISPLAY_WIDTH)
+    });
+
+    // Focus aid: one crop of the centre (812x608), decoded and measured
+    use crate::core::focus;
+    let focus_jpeg = encode_jpeg(&focus::synthetic_shot(4.0, 3), focus::FOCUS_WIDTH, focus::FOCUS_HEIGHT).expect("focus jpeg");
+    let focus_measure = time("Mise au point : décodage et HFR du recadrage 812x608", &mut rows, || {
+        let img = image::load_from_memory(&focus_jpeg).expect("decode").to_rgb8();
+        focus::measure(img.as_raw(), img.width(), img.height())
+    });
+
     println!();
     for (label, ms) in &rows {
         println!("  {:<58} {:>9.1} ms", label, ms);
@@ -117,6 +130,10 @@ pub fn run_bench(width: u32, height: u32) -> anyhow::Result<()> {
         ),
         Err(e) => println!("  Recalage impossible : {}", e),
     }
+    println!("  Aperçu réduit : {} octets (image complète : {} octets)",
+        reduced.as_ref().map(|r| r.len()).unwrap_or(capture.len()), capture.len());
+    println!("  Mise au point (étoiles simulées, FWHM 4 px, HFR attendue 2,0 px) : {} étoiles, HFR médiane {}",
+        focus_measure.stars, focus_measure.hfr.map(|h| format!("{:.2} px", h)).unwrap_or_else(|| "-".into()));
     println!("  Coût par image enregistrée avec correction des pixels chauds ≈ décodage + correction + encodage.");
     Ok(())
 }

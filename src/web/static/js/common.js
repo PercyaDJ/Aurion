@@ -199,3 +199,34 @@ function aurionShowUpdateResult(u) {
     });
 }
 document.addEventListener('DOMContentLoaded', aurionUpdateResult);
+
+// Wi-Fi QR code made by the camera (core::wifi_qr, no internet needed) for
+// the password just typed: the server never sends the stored one back.
+// Fetched before the password is saved (the Aurion Wi-Fi restarts a few
+// seconds later and this phone is cut off), shown only on demand.
+async function aurionWifiQr(password, ssid) {
+    const body = { password };
+    if (ssid) body.ssid = ssid;
+    const res = await apiFetch('/api/network/wifi-qr', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    return URL.createObjectURL(await res.blob());
+}
+
+function aurionQrPanel(container, url) {
+    if (!container || !url) return;
+    container.innerHTML = '<p class="muted small">Pour connecter un autre téléphone : il suffit de scanner ce code ' +
+        'avec son appareil photo.</p>' +
+        '<button class="btn btn-outline" type="button" data-qr-toggle>Afficher le QR code du Wi-Fi</button>' +
+        '<div data-qr hidden style="margin-top:0.75rem;text-align:center;">' +
+        '<img alt="QR code du Wi-Fi Aurion" style="width:100%;max-width:280px;background:#fff;padding:8px;border-radius:8px;">' +
+        '<p class="muted small">Ce code contient le mot de passe : ne le montrez qu\'aux personnes de confiance.</p></div>';
+    container.querySelector('img').src = url;
+    const btn = container.querySelector('[data-qr-toggle]');
+    const box = container.querySelector('[data-qr]');
+    btn.onclick = () => {
+        box.hidden = !box.hidden;
+        btn.textContent = box.hidden ? 'Afficher le QR code du Wi-Fi' : 'Masquer le QR code';
+    };
+    container.hidden = false;
+}

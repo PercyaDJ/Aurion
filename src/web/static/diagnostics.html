@@ -123,7 +123,8 @@
                 <span class="card-title">Vérification et rapport</span>
             </div>
             <span class="form-hint" style="margin-bottom: 0.75rem; display: block;">
-                La vérification prend une vraie photo avec son RAW, l'enregistre sur la clé et la relit (environ une minute).
+                La vérification prend une vraie photo avec son RAW, l'enregistre sur la clé et la relit, puis une photo aux
+                réglages de nuit pour mesurer la cadence (environ une minute, plus la durée de cette photo de nuit).
                 Le rapport rassemble les versions, les vérifications et le journal : c'est le fichier à envoyer en cas de souci.
             </span>
             <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
@@ -306,7 +307,7 @@
         async function diagSelftest() {
             const btn = document.getElementById('diagSelftestBtn');
             btn.disabled = true;
-            document.getElementById('diagSelftestResult').textContent = 'Vérification en cours (environ une minute)…';
+            document.getElementById('diagSelftestResult').textContent = 'Vérification en cours (environ une minute, plus une photo de nuit)…';
             try {
                 showSelftest(await (await apiFetch('/api/selftest', { method: 'POST' })).json());
             } catch (e) {

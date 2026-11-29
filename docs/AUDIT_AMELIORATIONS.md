@@ -111,7 +111,20 @@ sur la vignette d'analyse (IQ-6, point 4), ciel clair par comptage d'étoiles av
 l'image pleine résolution, coût à mesurer dans `aurion bench`), masque lunaire géométrique (orientation de la caméra
 à connaître), étiquetage des vignettes de surveillance, étapes B, D, E et F. Points à valider sur le matériel :
 seuils du score de surface sur de vraies nuits, taux de faux positifs au crépuscule et sous la Lune, facteurs des
-portes, place réelle des vignettes par nuit, taille réelle du JPEG gardé par le tampon.
+portes, place réelle des vignettes par nuit, taille réelle du JPEG gardé par le tampon. Lot 5 réalisé en version
+1.19.0 : mise au point guidée (I-3, U2 : demi-largeur de flux médiane sur un recadrage central, options
+`--mode`, `--roi`, `--width`, `--height` vérifiées dans le code de rpicam-apps 1.15.0, coût mesuré par
+`aurion bench`), horizon touché sur l'aperçu (I-4), aperçu réduit à 1280 px et loupe (I-9), nom du capteur lu dans
+`rpicam-hello --list-cameras` et choix de l'objectif avec la règle NPF (I-6, partie étoiles de IQ-4), vérification
+avec une pose aux réglages de nuit, cadence et gain analogique maximal (I-8, sans le comptage des pixels chauds),
+QR code Wi-Fi (I-1, QW9 : crate `qrcode`, affiché sur demande), erreurs caméra traduites (QW10, I-7 : textes relevés
+dans rpicam-apps et libcamera). Parcours compté dans le guide de démarrage : 14 gestes du carton à la première nuit,
+18 étapes en comptant comme le § 4.1 de l'annexe A ; les 12 visés demandent encore I-2 et un mot de passe propre à
+chaque caméra. Restent du lot 5 : programme « priorité aurore » (IQ-4, plafond de pose dynamique), rampe
+crépusculaire (IQ-5), pixels chauds dans la vérification. Points à valider sur le matériel : recadrage `--roi` avec
+`--mode` sur la HQ Camera, valeur de la demi-largeur de flux d'une bonne mise au point avec l'objectif 2,7 mm,
+format réel de `rpicam-hello --list-cameras`, messages d'erreur réels, durée réelle d'une pose de nuit et gain
+analogique rapporté.
 
 | Lot | Contenu | Matériel | Effort |
 |---|---|---|---|

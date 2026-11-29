@@ -107,7 +107,12 @@ impl Default for UpdateSettings {
 pub struct AppState {
     pub config: Arc<RwLock<AppConfig>>,
     pub phase: Arc<RwLock<Phase>>,
+    /// Last preview at full resolution (magnifier).
     pub latest_preview: Arc<RwLock<Option<Vec<u8>>>>,
+    /// Same preview reduced to `api::PREVIEW_DISPLAY_WIDTH` pixels (display).
+    pub latest_preview_small: Arc<RwLock<Option<Vec<u8>>>>,
+    /// Sensor models of the last `rpicam-hello --list-cameras`.
+    pub camera_models: Arc<RwLock<Vec<String>>>,
     pub log_buffer: Arc<RwLock<Vec<String>>>,
     /// Indique si l'heure système a été synchronisée depuis le téléphone cette session.
     pub time_synced: Arc<AtomicBool>,
@@ -201,6 +206,8 @@ impl AppState {
             config: Arc::new(RwLock::new(config)),
             phase: Arc::new(RwLock::new(Phase::Arm)),
             latest_preview: Arc::new(RwLock::new(None)),
+            latest_preview_small: Arc::new(RwLock::new(None)),
+            camera_models: Arc::new(RwLock::new(Vec::new())),
             log_buffer: Arc::new(RwLock::new(Vec::new())),
             time_synced: Arc::new(AtomicBool::new(false)),
             paths: Arc::new(paths),
@@ -277,6 +284,9 @@ pub fn build_router(state: AppState) -> Router<()> {
         .route("/api/night/resume/cancel", post(api::cancel_resume))
         .route("/api/preview", get(api::get_preview))
         .route("/api/preview/capture", post(api::capture_preview))
+        .route("/api/preview/full", get(api::get_preview_full))
+        .route("/api/focus/shot", post(api::focus_shot))
+        .route("/api/network/wifi-qr", post(api::wifi_qr))
         .route("/api/config", get(api::get_config).post(api::update_config))
         .route("/api/config/is-default-password", get(api::is_default_password))
         .route("/api/presets", get(api::get_presets).post(api::save_preset))

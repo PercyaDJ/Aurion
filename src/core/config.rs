@@ -212,6 +212,11 @@ pub struct CaptureConfig {
     pub preview_interval_secs: u64,
     pub output_format: OutputFormat,
     pub focal_length_mm: f64,
+    /// f-number of the lens (chosen in *Réglages photo*), used by the NPF
+    /// rule (`core::lens`). `None`: not given, f/2.5 assumed. Not written
+    /// while unset, so older files keep their exact format.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aperture: Option<f64>,
     #[serde(default = "default_capture_interval")]
     pub capture_interval_secs: u32,
     /// Noise reduction applied to the saved JPEG images.
@@ -518,6 +523,13 @@ impl AppConfig {
                 "La longueur focale doit être > 0 mm".into(),
             ));
         }
+        if let Some(n) = self.capture.aperture {
+            if !(0.7..=22.0).contains(&n) {
+                return Err(ConfigError::ValidationError(
+                    "L'ouverture de l'objectif doit être entre f/0.7 et f/22".into(),
+                ));
+            }
+        }
 
         if let Some(hours) = self.time_range.duration_hours {
             if !(hours > 0.0 && hours <= 48.0) {
@@ -614,6 +626,7 @@ impl Default for AppConfig {
                 preview_interval_secs: 30,
                 output_format: OutputFormat::RawDng,
                 focal_length_mm: 2.7,
+                aperture: None,
                 capture_interval_secs: 0,
                 denoise: DenoiseConfig::default(),
                 awb: default_awb(),

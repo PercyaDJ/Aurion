@@ -22,3 +22,7 @@ pub mod raw_bin;
 pub mod siril_script;
 pub mod sky;
 pub mod labels;
+pub mod focus;
+pub mod camera_info;
+pub mod lens;
+pub mod wifi_qr;

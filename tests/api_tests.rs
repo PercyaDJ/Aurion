@@ -460,3 +460,56 @@ async fn selftest_reports_a_missing_key() {
     let usb = st["test"]["steps"].as_array().unwrap().iter().find(|s| s["id"] == "usb").unwrap().clone();
     assert_eq!(usb["level"], "error");
 }
+
+#[tokio::test]
+async fn focus_shot_measures_the_stars() {
+    let t = common::env();
+    // PC build: synthetic stars, measured like a real crop
+    let res = t.server.post("/api/focus/shot").json(&json!({ "shutter_ms": 1000, "gain": 16 })).await;
+    res.assert_status_ok();
+    assert_eq!(res.header("content-type"), "image/jpeg");
+    let hfr: f64 = res.header("x-aurion-hfr").to_str().unwrap().parse().unwrap();
+    assert!(hfr > 0.5 && hfr < 10.0, "hfr {}", hfr);
+    let stars: u32 = res.header("x-aurion-stars").to_str().unwrap().parse().unwrap();
+    assert!(stars >= 3, "stars {}", stars);
+    let img = image::load_from_memory(res.as_bytes()).unwrap();
+    assert_eq!((img.width(), img.height()), (812, 608));
+    // No body at all is fine too (default exposure)
+    t.server.post("/api/focus/shot").await.assert_status_ok();
+    // Never during a night, never while the camera is busy
+    let busy = t.state.camera_lock.clone().try_lock_owned().unwrap();
+    t.server.post("/api/focus/shot").await.assert_status(StatusCode::CONFLICT);
+    drop(busy);
+    *t.state.phase.write().await = aurion::core::models::Phase::Run;
+    t.server.post("/api/focus/shot").await.assert_status(StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn wifi_qr_encodes_the_typed_password_only() {
+    let t = common::env();
+    let res = t.server.post("/api/network/wifi-qr").json(&json!({ "password": "mon-nouveau-mdp" })).await;
+    res.assert_status_ok();
+    assert_eq!(res.header("content-type"), "image/svg+xml");
+    assert_eq!(res.header("cache-control"), "no-store");
+    let svg = res.text();
+    assert_eq!(svg, aurion::core::wifi_qr::svg("Aurion", "mon-nouveau-mdp").unwrap());
+    // The stored password is never revealed: no password, or the mask, is refused
+    t.server.post("/api/network/wifi-qr").json(&json!({ "password": "" })).await.assert_status(StatusCode::BAD_REQUEST);
+    t.server.post("/api/network/wifi-qr").json(&json!({ "password": "********" })).await.assert_status(StatusCode::BAD_REQUEST);
+    t.server.post("/api/network/wifi-qr").json(&json!({ "password": "x", "ssid": "" })).await.assert_status(StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn full_preview_only_after_a_capture() {
+    let t = common::env();
+    t.server.get("/api/preview/full").await.assert_status(StatusCode::NO_CONTENT);
+    let full = aurion::core::orchestrator::encode_jpeg(&vec![30u8; 2000 * 1500 * 3], 2000, 1500).unwrap();
+    *t.state.latest_preview.write().await = Some(full.clone());
+    let res = t.server.get("/api/preview/full").await;
+    res.assert_status_ok();
+    assert_eq!(res.as_bytes().to_vec(), full, "magnifier gets the full picture");
+    // Without a reduced copy, the display falls back to the full picture
+    assert_eq!(t.server.get("/api/preview").await.as_bytes().to_vec(), full);
+    *t.state.latest_preview_small.write().await = Some(vec![1, 2, 3]);
+    assert_eq!(t.server.get("/api/preview").await.as_bytes().to_vec(), vec![1, 2, 3]);
+}

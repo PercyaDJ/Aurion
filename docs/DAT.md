@@ -1,6 +1,6 @@
 # Dossier d'Architecture Technique (DAT)
 
-Version couverte : **1.13.0**. Public : développeurs, relecteurs, mainteneurs.
+Version couverte : **1.19.0**. Public : développeurs, relecteurs, mainteneurs.
 
 ## 1. Objet et contexte
 
@@ -184,6 +184,21 @@ dure l'intervalle (60 s par défaut) plus la pose et la prise (jusqu'à 30 s de 
 heure. Avec environ 20 Ko par vignette (estimation de l'audit, à mesurer), cela fait 0,8 à 1,2 Mo par heure, soit 11
 à 17 Mo pour une nuit d'hiver de 14 h : moins qu'un seul DNG (12 à 15 Mo).
 
+### Installation et ergonomie (1.19.0)
+
+| Module | Rôle |
+|---|---|
+| `core::focus` | aide à la mise au point : options `rpicam-still` du recadrage (`--mode 4056:3040:12:P --roi 0.4,0.4,0.2,0.2 --width 812 --height 608`, vérifiées dans le code de rpicam-apps 1.15.0), étoiles trouvées par `core::stars` (groupes jusqu'à 400 pixels binnés pour garder les étoiles floues, étoiles d'au moins 10 % du flux de la plus brillante pour écarter les blocs JPEG), demi-largeur de flux mesurée en pleine résolution après retrait du fond (médiane d'un anneau de 24 à 30 pixels) |
+| `core::camera_info` | modèle du capteur lu dans `rpicam-hello --list-cameras` ; erreurs fréquentes de `rpicam-still` (aucune caméra, caméra occupée, délai dépassé, mémoire, logiciel absent) traduites en consignes, message d'origine gardé entre parenthèses. Textes reconnus relevés dans le code de rpicam-apps 1.15.0 et libcamera 0.8.0 (références dans le module) |
+| `core::lens` | règle NPF simplifiée de Frédéric Michaud, t = (35 N + 30 p) / f, pixel de 1,55 µm ; focales et ouvertures de la liste du README |
+| `core::wifi_qr` | texte `WIFI:T:WPA;S:...;P:...;;` (caractères spéciaux échappés) et SVG par la crate `qrcode` 0.15 (MIT ou Apache-2.0, sans dépendance avec la seule option `svg`) |
+
+La vérification (`web::selftest`) ajoute une photo à la pose maximale des réglages, avec le RAW si le format de la
+nuit en écrit un à chaque image, et un gain demandé de 32 : le gain analogique rapporté par la caméra, s'il est
+inférieur, est son maximum. La durée de l'appel `rpicam-still` (`night_capture.capture_ms` dans
+`selftest.json`) remplace l'hypothèse de 2 s de surplus dans l'estimation de la place, tant que la pose maximale et
+le format n'ont pas changé.
+
 ## 6. Données et stockage
 
 ### Clé USB (`/mnt/capture`, exFAT ou FAT32)
@@ -306,7 +321,10 @@ Toutes les routes sont en JSON sauf mention. Les écritures (`POST`, `DELETE`) s
 | `GET /api/status` | phase, heure, stockage, alertes, porte de détection en cours (`detection_gate`) |
 | `GET/POST /api/config` | configuration (mot de passe masqué) |
 | `GET/POST /api/presets`, `POST /api/presets/:name/apply`, `DELETE /api/presets/:name` | presets |
-| `GET /api/preview`, `POST /api/preview/capture` | aperçu |
+| `GET /api/preview`, `POST /api/preview/capture` | aperçu : la prise renvoie une copie réduite à 1280 px de large (en-tête `x-aurion-full-size` : taille réelle), `GET` renvoie cette copie |
+| `GET /api/preview/full` | dernier aperçu en pleine résolution, pour la loupe seulement (204 sans aperçu) |
+| `POST /api/focus/shot` | une prise de mise au point (`{"shutter_ms", "gain"}` facultatifs, 2 s et gain 16 par défaut) : JPEG du recadrage central 812 x 608, demi-largeur de flux médiane en pixels dans `x-aurion-hfr` (vide sans étoile), nombre d'étoiles mesurées dans `x-aurion-stars` ; refusée pendant une nuit ou si la caméra est occupée |
+| `POST /api/network/wifi-qr` | QR code Wi-Fi (SVG) pour le mot de passe envoyé (`{"password", "ssid"}`, `ssid` facultatif) ; le mot de passe enregistré n'est jamais renvoyé |
 | `GET/POST /api/darks` | série de darks, puis calcul du master dark (progression dans `master`) |
 | `GET /api/darks/reminder`, `POST /api/darks/reminder/dismiss` | rappel des darks de la dernière nuit (ou `null`), l'ignorer |
 | `GET /api/storage`, `/api/logs`, `/api/diagnostics` | supervision |
@@ -324,6 +342,10 @@ Toutes les routes sont en JSON sauf mention. Les écritures (`POST`, `DELETE`) s
 
 ## 12. Limites connues
 
+- Installation 1.19.0 à valider sur le matériel : recadrage `--roi` avec `--mode` sur la HQ Camera, valeur de la
+  demi-largeur de flux d'une bonne mise au point avec l'objectif 2,7 mm, format réel de `rpicam-hello
+  --list-cameras` (nom `imx477`), textes d'erreur réels sur Raspberry Pi OS, durée réelle d'une pose de nuit et gain
+  analogique maximal rapporté.
 - Pas encore validé sur le matériel réel : hotspot NetworkManager, montage udev, options `rpicam-still`,
   seuils de détection sur de vraies aurores, premier démarrage de l'image (voir PLAN_ACTION.md, V1 à V5).
 - Détection 1.18.0 : seuils du score de surface, facteurs de crépuscule (x2) et de Lune (x1,5 à la pleine Lune),

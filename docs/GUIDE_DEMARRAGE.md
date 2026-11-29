@@ -41,35 +41,83 @@ Les voyants du Pi restent **éteints** : c'est volontaire, pour ne pas éclairer
 
 Le Pi s'installe tout seul au premier démarrage, il peut redémarrer une fois. Ensuite, sur le téléphone :
 
-1. Réglages Wi-Fi : rejoignez **Aurion**, mot de passe **aurora2024**.
+1. Rejoignez le Wi-Fi **Aurion** : visez ce QR code avec l'appareil photo du téléphone (Android et iPhone le
+   lisent sans application), puis acceptez de rejoindre le réseau. Sans QR code : réglages Wi-Fi, **Aurion**, mot de
+   passe **aurora2024**.
+
+   ![QR code du Wi-Fi Aurion d'usine (Aurion, aurora2024)](img/wifi-aurion-usine.svg)
+
 2. La page Aurion s'ouvre toute seule. Sinon, ouvrez le navigateur à l'adresse **http://aurion.local** (ou
    **http://192.168.4.1:8080**). L'adresse `aurion.local` marche aussi quand la caméra est sur le partage de
    connexion du téléphone ou sur le Wi-Fi de la maison : iPhone, iPad, Android 12 et plus.
 3. Un encadré **Protégez votre caméra** propose de choisir votre mot de passe Wi-Fi (10 caractères minimum).
-   Le Wi-Fi Aurion redémarre aussitôt : reconnectez-vous avec le nouveau mot de passe.
+   Le Wi-Fi Aurion redémarre aussitôt : reconnectez-vous avec le nouveau mot de passe. Pour un deuxième téléphone,
+   la page garde un bouton **Afficher le QR code du Wi-Fi** : l'autre téléphone le scanne, sans rien taper. Ce code
+   contient le mot de passe : il ne s'affiche que si vous le demandez (même bouton dans *Réglages experts* après un
+   changement de mot de passe).
 4. Une seule fois : **Réglages**, carte **Lieu**, choisissez le site le plus proche, ou **Autre lieu** pour saisir la
    latitude et la longitude (une carte en ligne les donne, avant de partir). Le téléphone ne peut pas donner sa
    position sur le Wi-Fi Aurion. Avec le lieu, Aurion ne prend pas le ciel du crépuscule pour une aurore, demande une
    aurore plus forte quand la Lune est levée, et peut faire la nuit **du crépuscule à l'aube** (case à cocher sous la
    plage horaire). L'accueil affiche alors les heures de ciel noir et la Lune du soir.
 
+5. Seulement si votre objectif n'est pas le 2,7 mm de la configuration testée : **Réglages photo**, carte
+   **Objectif**, choisissez sa focale et son ouverture (écrites sur l'objectif). La carte affiche la pose maximale
+   avant que les étoiles filent (règle NPF).
+
 L'heure du Pi se règle automatiquement sur celle du téléphone à chaque connexion.
 
 ## 4. Une nuit d'aurores
 
-1. Installez la caméra face au nord, stable, objectif propre, mise au point sur l'infini.
-2. Accueil, **Cadrer (aperçu)** : vérifiez le cadrage.
-3. Revenez à l'accueil. La liste **Prêt pour la nuit ?** vérifie la caméra, la clé USB (et le nombre d'heures
+1. Installez la caméra face au nord, stable, objectif propre.
+2. Accueil, **Cadrer (aperçu)** : **Capturer**, puis vérifiez le cadrage. L'aperçu affiché est réduit (plus rapide
+   sur le Wi-Fi) ; **Loupe** montre l'image complète. Touchez **Toucher l'horizon**, puis la ligne d'horizon sur
+   l'image : le ciel au-dessus est analysé, le sol en dessous ignoré (la zone ignorée est teintée en rouge).
+3. Toujours sur *Cadrage*, une fois la nuit tombée : **Démarrer la mise au point**. La caméra photographie le centre
+   du ciel toutes les quelques secondes et affiche la taille des étoiles en pixels. Tournez la bague de l'objectif
+   très lentement : plus le chiffre est petit, plus c'est net ; la barre est pleine quand la photo est aussi nette
+   que la meilleure vue jusqu'ici. Revenez au meilleur chiffre, puis **Arrêter la mise au point**. Le chiffre d'une
+   bonne mise au point avec l'objectif 2,7 mm n'est pas encore connu (à mesurer) : fiez-vous au plus petit obtenu.
+4. Revenez à l'accueil. La liste **Prêt pour la nuit ?** vérifie la caméra, la clé USB (et le nombre d'heures
    de photos qu'elle peut contenir), l'heure et l'alimentation. Un point rouge empêche de lancer la nuit
    et dit quoi faire ; un point orange est un conseil.
-4. Choisissez :
+5. Choisissez (les choix par défaut conviennent pour une première nuit) :
    - **Toute la nuit** (conseillé, idéal pour un timelapse) : photos à la suite, chaque pose durant le temps choisi
      par l'exposition automatique ; les photos avec aurore sont marquées ; ou **Aurores seulement** : surveille le
      ciel et ne commence à enregistrer qu'à la première aurore confirmée ;
    - la **durée** : la plage horaire habituelle (21:00 à 06:00) ou un nombre d'heures à partir de maintenant ;
    - les **photos** : RAW (conseillé), RAW + JPG ou JPG seul.
-5. Appuyez sur **Lancer la nuit**. Le Wi-Fi se coupe au bout de 15 secondes, c'est normal : vous pouvez partir.
-6. La caméra photographie seule et s'éteint seule à la fin.
+6. Appuyez sur **Lancer la nuit**. Le Wi-Fi se coupe au bout de 15 secondes, c'est normal : vous pouvez partir.
+7. La caméra photographie seule et s'éteint seule à la fin.
+
+## Du carton à la première nuit : 14 actions
+
+Une action est un geste demandé (brancher, taper, toucher, tourner). Attendre ne compte pas, ni ce qui se fait
+seul (premier démarrage, ouverture de la page, vérification d'Aurion).
+
+| # | Action | Où |
+|---|---|---|
+| 1 | Installer Raspberry Pi Imager | ordinateur |
+| 2 | Télécharger l'image Aurion | ordinateur |
+| 3 | Écrire la carte SD (modèle, image, carte, « Non » aux réglages) | ordinateur |
+| 4 | Carte SD dans le Pi | matériel |
+| 5 | Nappe de la caméra, des deux côtés | matériel |
+| 6 | Clé USB | matériel |
+| 7 | Alimentation | matériel |
+| 8 | Scanner le QR code du Wi-Fi Aurion (ci-dessus) | téléphone |
+| 9 | Choisir son mot de passe Wi-Fi | téléphone |
+| 10 | Se reconnecter avec ce mot de passe | téléphone |
+| 11 | Choisir le lieu (une fois) | téléphone |
+| 12 | Cadrer et toucher l'horizon | téléphone |
+| 13 | Mise au point guidée | caméra et téléphone |
+| 14 | Lire *Prêt pour la nuit ?* et **Lancer la nuit** | téléphone |
+
+Plus une action si l'objectif n'est pas le 2,7 mm (carte **Objectif**). Avant la version 1.19, les mêmes gestes
+étaient 14 aussi, mais avec deux mots de passe tapés au lieu d'un, une mise au point à l'œil sans aide, et la zone
+ciel et la focale dans les réglages experts. L'audit de novembre 2026, qui comptait aussi les étapes automatiques,
+arrivait à 18 étapes ; il visait 12 avec deux changements qui ne sont pas encore faits : l'installation complète
+dans l'image (plus d'attente de 3 à 5 minutes ni de redémarrage au premier allumage) et un mot de passe propre à
+chaque caméra, imprimé avec son QR code (les actions 9 et 10 disparaîtraient).
 
 **Coupure de courant pendant la nuit** (batterie vide ou changée, câble débranché) : rebranchez simplement.
 Aurion rallume son Wi-Fi 5 minutes (au cas où vous voudriez annuler depuis le téléphone), puis reprend seul
@@ -150,6 +198,11 @@ Cochez **Mode expert** en bas du menu pour afficher les réglages fins, les pres
 | Point rouge « Clé USB absente » | rebrancher la clé ; en essayer une autre |
 | Point rouge « Clé USB à préparer » | la clé n'est pas lisible (neuve non formatée, format d'ordinateur Linux…) : bouton **Préparer la clé** sous le point rouge. **Tout son contenu est effacé** |
 | Point rouge « Caméra non détectée » | Pi débranché, vérifier la nappe (sens et loquet) des deux côtés |
+| Point orange « Caméra … au lieu de la HQ Camera » | une autre caméra que la HQ Camera (IMX477) est branchée : elle peut fonctionner, mais gain, taille des RAW, pose maximale et autonomie annoncés sont calculés pour la HQ Camera |
+| « Caméra occupée » | un aperçu, des darks, la vérification ou la mise au point sont en cours : attendre la fin et réessayer |
+| « La caméra ne répond plus » | nappe mal enfoncée ou abîmée le plus souvent : Pi débranché, remettre la nappe des deux côtés |
+| « Mémoire de la caméra insuffisante » | redémarrer le Pi ; si cela revient, envoyer le rapport (*Diagnostics*) |
+| Mise au point : « Aucune étoile mesurée » | ciel nuageux ou encore clair, bouchon sur l'objectif, ou image très floue : tourner la bague plus franchement |
 | Point rouge « Alimentation trop faible » ou le Pi s'éteint seul | batterie 5 V / 3 A, câble court et épais |
 | Mot de passe Wi-Fi oublié | sur un ordinateur, créez un fichier vide nommé `aurion-reset-wifi.txt` à la racine de la clé USB, rebranchez la clé sur le Pi et rallumez : le mot de passe redevient **aurora2024** (le fichier est renommé `.done`, vos photos ne sont pas touchées) |
 | « Nuit interrompue » à l'allumage alors que vous voulez récupérer vos photos | appuyez sur **Annuler la reprise** |

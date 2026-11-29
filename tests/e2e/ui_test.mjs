@@ -182,6 +182,25 @@ try {
     assert(await page.locator('#onboarding').isHidden(), 'later hides the banner');
   });
 
+  await step('accueil : QR code du Wi-Fi après le nouveau mot de passe, affiché sur demande', async () => {
+    await page.goto(base + '/index.html');
+    await page.evaluate(() => sessionStorage.removeItem('aurionSkipOnboarding'));
+    await page.reload();
+    await page.waitForSelector('#onboarding:not([hidden])');
+    let qrRequest = null;
+    page.on('request', r => { if (r.url().endsWith('/api/network/wifi-qr')) qrRequest = r.postDataJSON(); });
+    await page.fill('#newWifiPassword', 'MonMotDePasse2026');
+    await page.click('#onboarding .btn-primary');
+    await page.waitForSelector('#wifiQrDone:not([hidden])');
+    assert(qrRequest && qrRequest.password === 'MonMotDePasse2026', 'QR made from the typed password: ' + JSON.stringify(qrRequest));
+    assert(await page.locator('#wifiQrPanel [data-qr]').isHidden(), 'QR hidden until asked');
+    await page.click('#wifiQrPanel [data-qr-toggle]');
+    await page.waitForFunction(() => { const i = document.querySelector('#wifiQrPanel img'); return i && i.complete && i.naturalWidth > 100; });
+    assert(await page.locator('#wifiQrPanel [data-qr]').isVisible(), 'QR shown on demand');
+    const saved = JSON.parse(fs.readFileSync(path.join(configDir, 'aurion.json'), 'utf8'));
+    assert(saved.network.password === 'MonMotDePasse2026', 'password saved');
+  });
+
   await step('réglages rapides : sauvegarde et persistance', async () => {
     await page.goto(base + '/settings.html');
     await page.waitForLoadState('networkidle');
@@ -190,7 +209,7 @@ try {
     await page.waitForSelector('.toast.success');
     const saved = JSON.parse(fs.readFileSync(path.join(configDir, 'aurion.json'), 'utf8'));
     assert(saved.exposure.iso_max === 1600, 'iso_max on disk = ' + saved.exposure.iso_max);
-    assert(saved.network.password === 'aurora2024', 'password must be kept');
+    assert(saved.network.password === 'MonMotDePasse2026', 'password must be kept');
   });
 
   await step('réglages : lieu choisi une fois, nuit du crépuscule à l\'aube, ciel du soir sur l\'accueil', async () => {
@@ -248,6 +267,38 @@ try {
     await page.waitForSelector('.toast.success');
     const saved = JSON.parse(fs.readFileSync(path.join(configDir, 'aurion.json'), 'utf8'));
     assert(saved.network.password === 'NouveauMotDePasse2026', 'password not saved');
+    // QR code of the new network, on demand
+    await page.waitForSelector('#wifiQrPanel:not([hidden])');
+    assert(await page.locator('#wifiQrPanel [data-qr]').isHidden(), 'QR hidden until asked');
+    await page.click('#wifiQrPanel [data-qr-toggle]');
+    await page.waitForFunction(() => { const i = document.querySelector('#wifiQrPanel img'); return i && i.complete && i.naturalWidth > 100; });
+  });
+
+  await step('réglages photo : objectif choisi dans la liste, règle NPF', async () => {
+    await page.goto(base + '/settings.html');
+    await page.waitForLoadState('networkidle');
+    assert(await page.inputValue('#lensFocal') === '2.7', 'focal of the default config');
+    assert(await page.inputValue('#lensAperture') === '', 'aperture not given yet');
+    assert((await page.textContent('#npfHint')).includes('50 s'), await page.textContent('#npfHint'));
+    await page.selectOption('#lensFocal', '6');
+    await page.selectOption('#lensAperture', '1.2');
+    await page.selectOption('#shutterMaxInput', '30');
+    const hint = await page.textContent('#npfHint');
+    assert(hint.includes('15 s') && hint.includes('la dépasse'), hint);
+    await page.evaluate(() => saveSettings());
+    await page.waitForSelector('.toast.success');
+    const saved = JSON.parse(fs.readFileSync(path.join(configDir, 'aurion.json'), 'utf8'));
+    assert(saved.capture.focal_length_mm === 6 && saved.capture.aperture === 1.2, JSON.stringify(saved.capture));
+    const status = await (await fetch(base + '/api/status')).json();
+    assert(status.warnings.some(w => w.includes('règle NPF')), JSON.stringify(status.warnings));
+    // Back to the tested lens for the next steps
+    await page.reload();
+    await page.waitForLoadState('networkidle');
+    assert(await page.inputValue('#lensFocal') === '6' && await page.inputValue('#lensAperture') === '1.2', 'lens shown again');
+    await page.selectOption('#lensFocal', '2.7');
+    await page.selectOption('#lensAperture', '2.5');
+    await page.evaluate(() => saveSettings());
+    await page.waitForSelector('.toast.success');
   });
 
   await step('réglages photo : balance des blancs, verrou d\'exposition, empilement', async () => {
@@ -287,6 +338,103 @@ try {
     await page.evaluate(() => pollDarks());
     await page.waitForFunction(() => document.getElementById('darkStatus').textContent.includes('master dark (12 pixels chauds)'));
     await page.unroute('**/api/darks');
+  });
+
+  // Real JPEGs of a given size, from the browser's encoder
+  const jpegOf = async (w, h, color) => Buffer.from(await maker2.evaluate(([w, h, color]) => {
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const g = c.getContext('2d'); g.fillStyle = color; g.fillRect(0, 0, w, h);
+    return c.toDataURL('image/jpeg', 0.8).split(',')[1];
+  }, [w, h, color]), 'base64');
+  const maker2 = await browser.newPage();
+  const reducedJpeg = await jpegOf(1280, 960, '#103050');
+  const fullJpeg = await jpegOf(4056, 3040, '#103050');
+  const focusJpeg = await jpegOf(812, 608, '#000010');
+  await maker2.close();
+
+  await step('cadrage : aperçu réduit affiché, pleine résolution seulement dans la loupe', async () => {
+    let fullRequests = 0;
+    await page.route('**/api/preview/capture', route => route.fulfill({
+      contentType: 'image/jpeg', body: reducedJpeg,
+      headers: { 'x-aurion-iso': '800', 'x-aurion-shutter-us': '5000000', 'x-aurion-full-size': '4056x3040' },
+    }));
+    await page.route('**/api/preview/full', route => { fullRequests++; route.fulfill({ contentType: 'image/jpeg', body: fullJpeg }); });
+    await page.goto(base + '/preview.html');
+    await page.waitForLoadState('networkidle');
+    await page.click('#captureBtn');
+    await page.waitForFunction(() => document.getElementById('resolution').textContent === '4056×3040');
+    assert(await page.evaluate(() => document.getElementById('previewImg').naturalWidth) === 1280, 'reduced image displayed');
+    assert(fullRequests === 0, 'full picture not sent for display');
+    await page.click('#loupeBtn');
+    await page.waitForFunction(() => document.getElementById('loupeImg').naturalWidth === 4056);
+    assert(fullRequests === 1, 'full picture fetched by the magnifier');
+    await page.click('#loupe .btn-primary');
+    assert(await page.locator('#loupe').isHidden(), 'magnifier closed');
+  });
+
+  await step('cadrage : horizon touché sur l\'aperçu, zone ciel enregistrée', async () => {
+    // Same page, preview still displayed (simulated capture above)
+    await page.click('#horizonBtn');
+    assert(await page.locator('#horizonHint').isVisible(), 'hint shown');
+    await page.locator('#previewImg').scrollIntoViewIfNeeded();
+    const box = await page.locator('#previewImg').boundingBox();
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height * 0.8);
+    await page.waitForSelector('.toast.success');
+    let saved = JSON.parse(fs.readFileSync(path.join(configDir, 'aurion.json'), 'utf8'));
+    assert(saved.detection.roi_top_percent === 80, 'roi ' + saved.detection.roi_top_percent);
+    assert(await page.locator('#roiOverlay').isVisible(), 'excluded zone shown');
+    // A touch high in the sky is kept at the 50 % minimum, low at 99 %
+    const clamp = await page.evaluate(() => {
+      const img = document.getElementById('previewImg');
+      const r = img.getBoundingClientRect();
+      return [horizonPercent({ clientY: r.top + 2 }, img), horizonPercent({ clientY: r.bottom - 1 }, img)];
+    });
+    assert(clamp[0] === 50 && clamp[1] === 99, 'clamped ' + clamp);
+    // Second touch at 60 %
+    await page.click('#horizonBtn');
+    await page.locator('#previewImg').scrollIntoViewIfNeeded(); // the page scrolled to the button
+    const box2 = await page.locator('#previewImg').boundingBox();
+    await page.mouse.click(box2.x + box2.width / 2, box2.y + box2.height * 0.6);
+    for (let i = 0; i < 50 && saved.detection.roi_top_percent !== 60; i++) {
+      await page.waitForTimeout(100);
+      saved = JSON.parse(fs.readFileSync(path.join(configDir, 'aurion.json'), 'utf8'));
+    }
+    assert(saved.detection.roi_top_percent === 60, 'roi ' + saved.detection.roi_top_percent);
+    // Expert setting still there, showing the same value
+    await page.goto(base + '/settings_advanced.html');
+    await page.waitForLoadState('networkidle');
+    assert(await page.inputValue('#roiPercent') === '60', 'expert setting in sync');
+    await page.unroute('**/api/preview/capture');
+    await page.unroute('**/api/preview/full');
+  });
+
+  await step('cadrage : mise au point guidée, chiffre et meilleur jusqu\'ici', async () => {
+    // Simulated camera: 4.2 px, 2.1 px, then 3.0 px until the test moves on
+    const answers = ['4.20', '2.10', '3.00', ''];
+    let shots = 0;
+    let last = 2;
+    await page.route('**/api/focus/shot', async route => {
+      const hfr = answers[Math.min(shots, last)];
+      shots++;
+      await new Promise(r => setTimeout(r, 50));
+      route.fulfill({ contentType: 'image/jpeg', body: focusJpeg,
+        headers: { 'x-aurion-hfr': hfr, 'x-aurion-stars': hfr ? '12' : '0' } }).catch(() => {});
+    });
+    await page.goto(base + '/preview.html');
+    await page.waitForLoadState('networkidle');
+    await page.click('#focusBtn');
+    await page.waitForFunction(() => document.getElementById('focusInfo').textContent.includes('Meilleur jusqu\'ici : 2,1 px'));
+    await page.waitForFunction(() => document.getElementById('focusHfr').textContent === '3,0 px');
+    const width = await page.evaluate(() => document.getElementById('focusBar').style.width);
+    assert(width === '70%', 'bar relative to the best: ' + width);
+    last = 3;
+    await page.waitForFunction(() => document.getElementById('focusInfo').textContent.includes('Aucune étoile'));
+    await page.click('#focusBtn');
+    const n = shots;
+    await page.waitForTimeout(300);
+    assert(shots <= n + 1, 'loop stopped');
+    assert(await page.evaluate(() => document.getElementById('focusImg').naturalWidth) === 812, 'crop shown');
+    await page.unroute('**/api/focus/shot');
   });
 
   await step('presets : créer, appliquer, supprimer', async () => {

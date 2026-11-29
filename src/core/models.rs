@@ -363,14 +363,6 @@ pub enum WarningKind {
     CameraAbsent,
 }
 
-/// Check 300/500 rule for star trails.
-/// Returns true if shutter is too long (stars will trail).
-pub fn check_star_trail_rule(focal_mm: f64, shutter_us: u64, crop_factor: f64) -> bool {
-    let shutter_secs = shutter_us as f64 / 1_000_000.0;
-    let rule_500 = 500.0 / (focal_mm * crop_factor);
-    shutter_secs > rule_500
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -414,15 +406,6 @@ mod tests {
         assert!(range.contains(hm(23, 0)));
         assert!(range.contains(hm(3, 0)));
         assert!(!range.contains(hm(12, 0)));
-    }
-
-    #[test]
-    fn test_star_trail_rule() {
-        // 500 / (2.7 * 5.6) ≈ 33s max
-        // 2.7mm lens, crop factor 5.6, 40s → should trail
-        assert!(check_star_trail_rule(2.7, 40_000_000, 5.6));
-        // 2.7mm lens, crop factor 5.6, 10s → should be fine
-        assert!(!check_star_trail_rule(2.7, 10_000_000, 5.6));
     }
 
     #[test]

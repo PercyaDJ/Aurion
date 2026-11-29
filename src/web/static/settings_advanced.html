@@ -29,7 +29,7 @@
             <div class="range-group">
                 <div class="range-header">
                     <span class="form-label">Zone d'analyse (ROI) — % haut de l'image analysé <span class="tooltip-icon"
-                            onclick="event.stopPropagation(); showTooltip(this, 'Pourcentage de l\'image analysé en partant du haut. 65% = les 35% du bas (sol, horizon) sont ignorés.')">❓</span></span>
+                            onclick="event.stopPropagation(); showTooltip(this, 'Pourcentage de l\'image analysé en partant du haut. 65% = les 35% du bas (sol, horizon) sont ignorés. Plus simple : page Cadrage, « Toucher l\'horizon ».')">❓</span></span>
                     <span class="range-value" id="roiVal">65%</span>
                 </div>
                 <input type="range" id="roiPercent" min="50" max="99" step="1" value="65"
@@ -124,7 +124,7 @@
 
             <div class="form-group">
                 <label class="form-label">Longueur focale (mm) <span class="tooltip-icon"
-                        onclick="event.stopPropagation(); showTooltip(this, 'Distance focale de votre objectif. Sert au calcul de la règle 500 : au-delà de 500/focale secondes, les étoiles filent.')">❓</span></label>
+                        onclick="event.stopPropagation(); showTooltip(this, 'Distance focale de votre objectif, pour une focale absente de la liste de Réglages photo (carte Objectif). Sert à la règle NPF : pose maximale avant que les étoiles filent.')">❓</span></label>
                 <input type="number" class="form-input" id="focalLength" min="1" max="50" step="0.1" value="2.7">
                 <span class="form-hint">Pour le calcul de la règle 500 (étoiles filées)</span>
             </div>
@@ -254,6 +254,7 @@
                         title="Afficher/masquer">👁️</button>
                 </div>
             </div>
+            <div id="wifiQrPanel" hidden></div>
         </div>
 
         <button class="btn btn-primary btn-block" onclick="saveAdvanced()">
@@ -401,6 +402,11 @@
                     }
                     cfg.network.password = newPwd;
                 }
+                // QR code of the new network, made before the Wi-Fi restarts
+                let qr = null;
+                if (newPwd) {
+                    try { qr = await aurionWifiQr(newPwd, cfg.network.ssid); } catch (_) { /* saved anyway */ }
+                }
 
                 // New detection params
                 cfg.detection.red_threshold = parseFloat(document.getElementById('redThreshold').value);
@@ -428,6 +434,7 @@
                 });
 
                 document.getElementById('wifiPassword').value = '';
+                if (qr) aurionQrPanel(document.getElementById('wifiQrPanel'), qr);
                 showToast('Configuration sauvegardée ✅', 'success');
             } catch (e) {
                 showToast('Erreur de sauvegarde : ' + e.message, 'error');
