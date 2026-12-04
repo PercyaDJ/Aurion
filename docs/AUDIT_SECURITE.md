@@ -226,6 +226,13 @@ l'interface web. Et c'est l'image entière qui est distribuée.
 - Version 1.13.9 : chrono (RUSTSEC-2026-0543) remplacé par jiff 1.0.2 ; plus aucune dépendance à chrono. Comportement
   horaire figé avant la migration par tests/time_contract.rs et tests/time_dst.rs ; seul changement, une heure répétée
   en octobre prend sa première occurrence (chrono 0.4.43 prenait la seconde).
+- Plans Lysbor du 04/12/2026. Application : Semgrep `exec-detected` (CWE-95) sur `docs/etudes/triangulation_calc2.py`,
+  qui réutilisait les fonctions de `triangulation_calc.py` par `exec()` de son source. Ce dernier est rendu importable
+  (calculs et affichages dans `main()`), `triangulation_calc2.py` l'importe ; sorties des deux scripts identiques.
+  Image : openssl 3.5.9-1~deb13u1+rpt1 (archive Raspberry Pi), 13 CVE corrigées en 3.5.10-1~deb13u1 (DSA-6682-1,
+  trixie-security, publiée le 01/12/2026, après la fabrication de l'image analysée). Cette version Debian est plus
+  récente que celle de l'archive Raspberry Pi : la mise à jour à la fabrication l'installe. Plancher imposé à la
+  fabrication pour libssl3t64, openssl et openssl-provider-legacy.
 
 #### Registre des risques acceptés (image carte SD)
 
