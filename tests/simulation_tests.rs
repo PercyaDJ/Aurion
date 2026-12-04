@@ -906,3 +906,120 @@ async fn dusk_to_dawn_follows_the_sun_at_the_chosen_place() {
     assert!(last <= plus_secs(&dawn, 700).datetime(), "{} after dawn {}", last, dawn);
     assert!(events.iter().all(|e| e["sun_alt_deg"].as_f64().unwrap() < -11.5), "dark sky only");
 }
+
+/// Light of a logged frame (exposure × ISO).
+fn event_light(e: &serde_json::Value) -> f64 {
+    e["exposure_us"].as_f64().unwrap() * e["iso"].as_f64().unwrap()
+}
+
+#[tokio::test(start_paused = true)]
+async fn aurora_priority_shortens_the_exposure_then_gives_it_back_without_jumps() {
+    use aurion::core::exposure::{AURORA_CEILING_WEAK_US, CEILING_STEP};
+    // Dark sky (the exposure climbs to 30 s and the gain to its maximum),
+    // an aurora on 80 camera frames, then the dark sky again
+    let (night, _) = setup(|c| c.time_range.duration_hours = Some(0.6));
+    let calib = aurion::core::exposure::CALIBRATION_MAX_FRAMES as usize;
+    let (from, to) = (calib + 30, calib + 110);
+    let storage = StorageMock::new(night.capture.clone());
+    run_night(&night, CameraMock::with_pattern(SkyPattern::Burst { from, to }), storage, clock()).await;
+
+    let events = session_events(&night.capture);
+    let run: Vec<&serde_json::Value> = events.iter().filter(|e| e["phase"] == "Run").collect();
+    assert!(run.len() > 180, "{} frames", run.len());
+    let shutter = |e: &serde_json::Value| e["exposure_us"].as_u64().unwrap();
+    // The aurora frames (the calibration ends as soon as it converges)
+    let first = run.iter().position(|e| e["aurora_detected"] == true).expect("aurora detected");
+    let last = run.iter().rposition(|e| e["aurora_detected"] == true).unwrap();
+    assert!(last - first + 1 >= 75 && first >= 20, "{}..{}", first, last);
+    // Before the aurora: the long exposure, no ceiling logged
+    assert_eq!(shutter(run[first]), 30_000_000);
+    assert!(run[..first].iter().all(|e| e["shutter_ceiling_us"].is_null()));
+    // During the aurora: shortened below 8 s, ceiling and target logged
+    let aurora = &run[first + 1..=last];
+    assert!(aurora.iter().all(|e| e["aurora_detected"] == true));
+    let shortest = aurora.iter().map(|e| shutter(e)).min().unwrap();
+    assert!(shortest <= AURORA_CEILING_WEAK_US, "shortest {} µs", shortest);
+    assert!(aurora[10]["shutter_ceiling_us"].as_u64().unwrap() < 30_000_000);
+    assert!(aurora[10]["shutter_ceiling_target_us"].as_u64().unwrap() <= AURORA_CEILING_WEAK_US);
+    // After: back to the long exposure
+    assert_eq!(shutter(run.last().unwrap()), 30_000_000, "{}", run.last().unwrap());
+    assert!(run.last().unwrap()["shutter_ceiling_us"].is_null());
+    // Never a jump: a third of a stop of exposure, the RUN limits of light
+    // (+3 % / -5 % per frame by default)
+    for w in run.windows(2) {
+        let s = shutter(w[1]) as f64 / shutter(w[0]) as f64;
+        assert!((1.0 / CEILING_STEP - 1e-3..=CEILING_STEP + 1e-3).contains(&s), "exposure ×{:.3}: {} -> {}", s, w[0], w[1]);
+        let l = event_light(w[1]) / event_light(w[0]);
+        assert!((0.95 - 1e-3..=1.03 + 1e-3).contains(&l), "light ×{:.3}: {} -> {}", l, w[0], w[1]);
+    }
+    // The reasons are in session.log
+    let log = std::fs::read_to_string(night_dir(&night.capture).join("session.log")).unwrap();
+    for line in ["Priorité aurore : active, pose longue jusqu'à 30 s", "Priorité aurore : aurore détectée",
+        "Priorité aurore : plus d'aurore détectée, retour progressif vers la pose de 30 s", "Priorité aurore : pose longue retrouvée"] {
+        assert!(log.contains(line), "{} missing:\n{}", line, log);
+    }
+    assert!(night.state.exposure_program.read().await.is_none(), "nothing on the home screen after the night");
+
+    // Turned off: the exposure never leaves 30 s
+    let (night, _) = setup(|c| {
+        c.time_range.duration_hours = Some(0.6);
+        c.exposure.aurora_priority = false;
+    });
+    let storage = StorageMock::new(night.capture.clone());
+    run_night(&night, CameraMock::with_pattern(SkyPattern::Burst { from, to }), storage, clock()).await;
+    let events = session_events(&night.capture);
+    assert!(events.iter().filter(|e| e["phase"] == "Run").all(|e| shutter(e) == 30_000_000 && e["shutter_ceiling_us"].is_null()));
+}
+
+#[tokio::test(start_paused = true)]
+async fn twilight_ramp_starts_at_the_nautical_twilight_and_locks_once_the_sun_is_low() {
+    // Grenoble, 15/01/2026 from 15:00 UTC: sunset, then the night
+    let start = utc(jiff::civil::date(2026, 1, 15).at(15, 0, 0, 0));
+    let dusk_clock = Arc::new(TokioClock::new(start));
+    let place = aurion::core::config::LocationConfig { name: "Grenoble".into(), latitude: 45.19, longitude: 5.72 };
+    let from = plus_secs(&start.to_zoned_datetime(aurion::core::time::local_tz()), 15);
+    let (dusk, _) = aurion::core::sky::night_between(&from, place.place(), -6.0).unwrap();
+    let (low, _) = aurion::core::sky::night_between(&from, place.place(), aurion::core::sky::LOCK_SUN_DEG).unwrap();
+    // The simulated light falls until the Sun reaches -15°, then stays
+    let dark_after_secs = secs_between(&dusk, &low) as u64;
+    let (night, _) = setup(|c| {
+        c.exposure.lock_in_run = true;
+        c.capture.capture_interval_secs = 120;
+        c.capture.watch_interval_secs = 600;
+        c.time_range.duration_hours = None;
+        c.time_range.auto_twilight = true;
+        c.time_range.nautical_start = true;
+        c.location = Some(place.clone());
+    });
+    let storage = StorageMock::new(night.capture.clone());
+    let camera = CameraMock::with_pattern(SkyPattern::Dusk { halving_secs: 900, dark_after_secs });
+    run_night(&night, camera, storage, dusk_clock).await;
+
+    let logs = night.state.log_buffer.read().await.join("\n");
+    assert!(logs.contains(&format!("Du crépuscule nautique à l'aube (Grenoble) : {}", dusk.strftime("%H:%M"))), "{}", logs);
+    let events = session_events(&night.capture);
+    let sun = |e: &serde_json::Value| e["sun_alt_deg"].as_f64().unwrap();
+    assert!((-6.5..=-5.5).contains(&sun(&events[0])), "starts at -6°: {}", events[0]);
+    // The ramp lasts while the Sun is above -15°, never again after
+    let end = events.iter().position(|e| e["twilight_ramp"] != true).expect("the ramp ends");
+    assert!(end > 5, "{} ramp frames", end);
+    assert!(events[..end].iter().all(|e| sun(e) > -15.0));
+    assert!(sun(&events[end]) <= -15.0, "{}", events[end]);
+    assert!(events[end..].iter().all(|e| e["twilight_ramp"].is_null()));
+    // The exposure follows the falling light during the ramp (the lock waits)...
+    let ramp_light: Vec<f64> = events[..end].iter().map(event_light).collect();
+    assert!(ramp_light.last().unwrap() / ramp_light[0] > 4.0, "{:?}", ramp_light);
+    // ...then the lock freezes it for the rest of the night
+    let locked = &events[end + 3..];
+    assert!(locked.len() > 100);
+    assert!(locked.windows(2).all(|w| w[0]["exposure_us"] == w[1]["exposure_us"] && w[0]["iso"] == w[1]["iso"]), "frozen after the ramp");
+    let log = std::fs::read_to_string(night_dir(&night.capture).join("session.log")).unwrap();
+    assert!(log.contains("Rampe crépusculaire : l'exposition suit la baisse de lumière") && log.contains("Rampe crépusculaire terminée"), "{}", log);
+    assert!(log.contains("Priorité aurore : sans effet, l'exposition est verrouillée"), "{}", log);
+
+    // Without a place: no ramp, as before
+    let (night, _) = setup(|c| c.exposure.lock_in_run = true);
+    let storage = StorageMock::new(night.capture.clone());
+    run_night(&night, CameraMock::with_pattern(SkyPattern::Dark), storage, clock()).await;
+    assert!(session_events(&night.capture).iter().all(|e| e["twilight_ramp"].is_null() && e["sun_alt_deg"].is_null()));
+}

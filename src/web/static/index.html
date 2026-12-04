@@ -34,6 +34,7 @@
             <h1 id="runningTitle">Nuit en cours</h1>
             <p id="runningText"></p>
             <p id="gateText" class="gate-text" hidden></p>
+            <p id="programText" class="gate-text" hidden></p>
             <ul class="plain-list">
                 <li>Laissez Aurion allumé et ne touchez plus à la caméra.</li>
                 <li>Il s'éteindra seul à la fin de la nuit.</li>
@@ -104,6 +105,11 @@
                     plus l'heure et l'alimentation : environ une minute, puis une photo aux réglages de nuit (pose
                     maximale) pour mesurer la cadence.</p>
                 <ul class="checklist" id="selftestSteps" hidden></ul>
+                <label class="form-check small" style="margin-top:0.75rem;">
+                    <input type="checkbox" id="selftestLensCap">
+                    Compter aussi les pixels chauds : mettez d'abord le bouchon sur l'objectif (ou couvrez-le
+                    entièrement), cochez, puis lancez la vérification. Retirez le bouchon ensuite.
+                </label>
                 <button class="btn btn-outline btn-sm" id="selftestBtn" onclick="runSelftest()" style="margin-top:0.75rem;">Vérifier maintenant</button>
             </section>
 
@@ -315,7 +321,13 @@
             document.getElementById('selftestBadge').textContent = 'En cours…';
             document.getElementById('selftestText').textContent = 'Vérification en cours : photos, clé USB, heure, alimentation (environ une minute, plus une photo de nuit)…';
             try {
-                renderSelftest(await (await apiFetch('/api/selftest', { method: 'POST' })).json());
+                const cap = document.getElementById('selftestLensCap');
+                const url = cap.checked ? '/api/selftest?lens_cap=true' : '/api/selftest';
+                renderSelftest(await (await apiFetch(url, { method: 'POST' })).json());
+                if (cap.checked) {
+                    cap.checked = false;
+                    showToast('Pensez à retirer le bouchon de l\'objectif', 'info');
+                }
             } catch (e) {
                 document.getElementById('selftestText').textContent = 'Vérification impossible pour l\'instant : ' + e.message;
                 document.getElementById('selftestBadge').textContent = 'À faire';
@@ -350,6 +362,9 @@
                 const gate = document.getElementById('gateText');
                 gate.hidden = !preflight.detection_gate;
                 gate.textContent = preflight.detection_gate ? 'Détection : ' + preflight.detection_gate : '';
+                const program = document.getElementById('programText');
+                program.hidden = !preflight.exposure_program;
+                program.textContent = preflight.exposure_program || '';
                 renderChecks(preflight);
                 maybeAutoSelftest();
                 // The Pi is not sure of its clock (rebooted since): send it again

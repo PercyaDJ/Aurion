@@ -301,6 +301,32 @@ try {
     await page.waitForSelector('.toast.success');
   });
 
+  await step('réglages photo : priorité aurore cochée par défaut, format des réglages inchangé', async () => {
+    await page.goto(base + '/settings.html');
+    await page.waitForLoadState('networkidle');
+    assert(await page.isChecked('#auroraPriority'), 'on by default');
+    assert((await page.textContent('#auroraPriorityHint')).includes('4 s pour une aurore forte'), await page.textContent('#auroraPriorityHint'));
+    assert(!(await page.isChecked('#nauticalStart')), 'nautical start off by default');
+    await page.uncheck('#auroraPriority');
+    await page.check('#nauticalStart');
+    await page.evaluate(() => saveSettings());
+    await page.waitForSelector('.toast.success');
+    let saved = JSON.parse(fs.readFileSync(path.join(configDir, 'aurion.json'), 'utf8'));
+    assert(saved.exposure.aurora_priority === false && saved.time_range.nautical_start === true,
+      JSON.stringify([saved.exposure, saved.time_range]));
+    await page.reload();
+    await page.waitForLoadState('networkidle');
+    assert(!(await page.isChecked('#auroraPriority')) && await page.isChecked('#nauticalStart'), 'shown again');
+    await page.check('#auroraPriority');
+    await page.uncheck('#nauticalStart');
+    await page.evaluate(() => saveSettings());
+    await page.waitForSelector('.toast.success');
+    // Default values are not written: same file format as before 1.20.0
+    saved = JSON.parse(fs.readFileSync(path.join(configDir, 'aurion.json'), 'utf8'));
+    assert(!('aurora_priority' in saved.exposure) && !('nautical_start' in saved.time_range),
+      JSON.stringify([saved.exposure, saved.time_range]));
+  });
+
   await step('réglages photo : balance des blancs, verrou d\'exposition, empilement', async () => {
     await page.goto(base + '/settings_advanced.html');
     await page.waitForLoadState('networkidle');
@@ -313,6 +339,13 @@ try {
     const saved = JSON.parse(fs.readFileSync(path.join(configDir, 'aurion.json'), 'utf8'));
     assert(saved.capture.awb === 'cloudy' && saved.exposure.lock_in_run === true && saved.capture.denoise.stack_frames === 4,
       JSON.stringify([saved.capture.awb, saved.exposure.lock_in_run, saved.capture.denoise]));
+  });
+
+  await step('réglages photo : priorité aurore sans effet avec le verrou, expliqué', async () => {
+    await page.goto(base + '/settings.html');
+    await page.waitForLoadState('networkidle');
+    const hint = await page.textContent('#auroraPriorityHint');
+    assert(hint.includes('Exposition verrouillée') && hint.includes('sans effet'), hint);
   });
 
   await step('preview : darks refusés sans preview préalable', async () => {
@@ -585,6 +618,29 @@ try {
     await page.waitForFunction(() => document.getElementById('diagSelftestResult').textContent.includes('Dernière vérification'));
   });
 
+  await step('vérification : pixels chauds comptés seulement bouchon mis', async () => {
+    await page.goto(base + '/index.html');
+    await page.waitForFunction(() => !document.getElementById('selftestBtn').disabled
+      && !['…', 'En cours…'].includes(document.getElementById('selftestBadge').textContent));
+    const label = await page.textContent('label:has(#selftestLensCap)');
+    assert(label.includes('bouchon') && label.includes('Retirez le bouchon'), label);
+    const urls = [];
+    page.on('request', r => { if (r.url().includes('/api/selftest') && r.method() === 'POST') urls.push(r.url()); });
+    await page.check('#selftestLensCap');
+    await page.click('#selftestBtn');
+    await page.waitForFunction(() => !document.getElementById('selftestLensCap').checked, null, { timeout: 30000 });
+    await page.waitForSelector('.toast.info');
+    assert(urls.length === 1 && urls[0].endsWith('/api/selftest?lens_cap=true'), JSON.stringify(urls));
+    // Without the box: the step is skipped, the request has no option
+    await page.waitForFunction(() => !document.getElementById('selftestBtn').disabled);
+    await page.click('#selftestBtn');
+    await page.waitForFunction(() => !document.getElementById('selftestBtn').disabled, null, { timeout: 30000 });
+    for (let i = 0; i < 50 && urls.length < 2; i++) await new Promise(r => setTimeout(r, 100));
+    assert(urls[1].endsWith('/api/selftest'), JSON.stringify(urls));
+    const st = await (await fetch(base + '/api/selftest')).json();
+    assert(!st.test.steps.some(x => x.id === 'hotpixels' && x.level === 'error'), 'never an error');
+  });
+
   await step('accueil : mode expédition et RAW par défaut', async () => {
     await page.goto(base + '/index.html');
     await page.waitForSelector('#checks [data-check=usb]');
@@ -616,6 +672,22 @@ try {
     assert(saved.network.password === 'NouveauMotDePasse2026', 'password kept');
     const st = await (await fetch(base + '/api/status')).json();
     assert(st.phase !== 'ARM', 'phase ' + st.phase);
+  });
+
+  await step('nuit en cours : la priorité aurore qui raccourcit la pose est affichée', async () => {
+    const text = 'Priorité aurore : pose raccourcie à 6,3 s (ISO 2200) pendant l\'aurore';
+    await page.route('**/api/preflight', async route => {
+      const res = await route.fetch();
+      const body = await res.json();
+      await route.fulfill({ response: res, json: { ...body, exposure_program: text } });
+    });
+    await page.goto(base + '/index.html');
+    await page.waitForSelector('#nightRunning:not([hidden])', { timeout: 8000 });
+    await page.waitForSelector('#programText:not([hidden])');
+    assert(await page.textContent('#programText') === text, await page.textContent('#programText'));
+    await page.unroute('**/api/preflight');
+    const st = await (await fetch(base + '/api/preflight')).json();
+    assert('exposure_program' in st, 'field served by the API');
   });
 } finally {
   if (browser) await browser.close();

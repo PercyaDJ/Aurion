@@ -1,5 +1,40 @@
 # Journal des versions
 
+## 1.20.0
+
+Objectif : des aurores rapides nettes sans perdre le ciel profond hors aurore, et une nuit qui commence dès le
+crépuscule sans figer une exposition de crépuscule (lot 5b de [l'audit de novembre 2026](docs/AUDIT_AMELIORATIONS.md)).
+
+- **Priorité aurore** (*Réglages photo*, cochée par défaut) : tant qu'une aurore est détectée, la pose descend vers
+  8 s, et jusqu'à 4 s pour une aurore forte (deux fois le seuil de déclenchement). Le gain monte pour compenser, au
+  plus jusqu'au gain analogique maximal (ISO 2200) : la luminosité de l'image ne change pas tant que le gain suffit.
+  Exemple : de 30 s à ISO 400 vers 8 s à ISO 1500 en 6 images.
+- **Pas de saut dans le timelapse** : la pose change d'au plus 1/3 IL par image. Quand le gain est déjà au maximum,
+  l'image ne s'assombrit pas plus vite que la limite habituelle de la nuit (5 % par image par défaut). La pose ne
+  descend alors que de 5 % par image.
+- **Retour progressif** : quand l'aurore n'est plus détectée, avec la même hystérésis que la détection, la pose
+  remonte de 1/3 IL par image jusqu'à la pose longue, et le gain redescend.
+- **Pose longue bornée par la règle NPF** de l'objectif choisi : avec le 6 mm f/1.2, la pose ne dépasse plus 15 s
+  même si la pose maximale réglée est de 30 s. Avec le 2,7 mm f/2.5 et la pose maximale de 30 s, rien ne change.
+- **Avec le verrou d'exposition**, la priorité aurore est sans effet : le verrou garde une exposition fixe toute la
+  nuit, comme avant.
+- **Pendant la nuit**, l'accueil affiche quand la pose est raccourcie, puis le retour vers la pose longue. Les raisons
+  sont écrites dans `session.log`, et le plafond de pose dans `event.jsonl` (`shutter_ceiling_us`,
+  `shutter_ceiling_target_us`).
+- **Commencer dès le crépuscule nautique** (*Réglages*, avec « Du crépuscule à l'aube » et un lieu choisi) : la nuit
+  démarre quand le Soleil passe sous -6°, au lieu de -12°. La fin reste à -12°.
+- **Rampe crépusculaire**, dès qu'un lieu est choisi : tant que le Soleil est au-dessus de -15°, l'exposition suit
+  la baisse de lumière sans lissage, au plus 15 % par image (limites de la surveillance). Le verrou d'exposition
+  attend que le Soleil passe sous -15°. Sans lieu choisi, rien ne change. Indiqué dans `event.jsonl`
+  (`twilight_ramp`).
+- **Pixels chauds dans la vérification** (accueil) : bouchon mis et case cochée, la vérification prend un RAW de 2 s au
+  gain maximal et compte les pixels chauds, avec la règle de la carte des pixels chauds du master dark. Sans la case,
+  l'étape est sautée, sans avertissement. Un rappel demande ensuite de retirer le bouchon.
+- **Réglages** : deux nouveaux champs, `exposure.aurora_priority` et `time_range.nautical_start`. Les anciens
+  fichiers restent lisibles. Aux valeurs par défaut, ces champs ne sont pas écrits : le fichier garde son format.
+- **À valider sur le matériel** : seuil de score qui déclenche la priorité aurore sur de vraies aurores, rendu du
+  timelapse, comportement au crépuscule, nombre réel de pixels chauds.
+
 ## 1.19.0
 
 Objectif : une installation plus sûre du carton à la première nuit, avec une mise au point guidée, l'horizon et

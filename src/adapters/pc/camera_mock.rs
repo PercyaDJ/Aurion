@@ -23,7 +23,16 @@ pub enum SkyPattern {
     /// Faint aurora low on the horizon: grey sky (luminance 40) with a band
     /// of green dominance 20 on the lowest 20 % of the 65 % sky zone.
     LowBand,
+    /// Dusk: grey sky whose brightness follows the exposure (linear sensor,
+    /// sRGB JPEG) and a light that halves every `halving_secs` from the
+    /// first capture, then stays constant after `dark_after_secs`.
+    Dusk { halving_secs: u64, dark_after_secs: u64 },
 }
+
+/// Linear light of the [`SkyPattern::Dusk`] sky at the first capture, per
+/// unit of ISO × exposure (ISO × µs / 10⁹): ISO 100 at 1 s gives 0.0225 at
+/// first, about the target of the metering (60 in sRGB) at twice that.
+pub const DUSK_START_LIGHT: f64 = 0.0225;
 
 /// PC mock camera: reads JPG files from a test data directory.
 /// Cycles through files in order to simulate a sequence of captures.
@@ -48,6 +57,8 @@ pub struct CameraMock {
     dng_output: bool,
     /// Camera metadata reported with every frame (sensor temperature).
     reported_temp_c: Option<f64>,
+    /// Time of the first capture (dusk pattern).
+    first_capture: Mutex<Option<tokio::time::Instant>>,
 }
 
 /// Size of the full-resolution JPEG produced in `jpeg_output` mode.
@@ -70,6 +81,7 @@ impl CameraMock {
             raw_calls: Default::default(),
             dng_output: false,
             reported_temp_c: None,
+            first_capture: Mutex::new(None),
         }
     }
 
@@ -198,6 +210,23 @@ impl CameraMock {
         let height = 240u32;
         let mut data = Vec::with_capacity((width * height * 3) as usize);
 
+        if let SkyPattern::Dusk { halving_secs, dark_after_secs } = self.pattern {
+            let first = *self.first_capture.lock().unwrap().get_or_insert_with(tokio::time::Instant::now);
+            let t = tokio::time::Instant::now().duration_since(first).as_secs().min(dark_after_secs) as f64;
+            let sky = DUSK_START_LIGHT * 0.5f64.powf(t / halving_secs.max(1) as f64);
+            let c = (sky * exposure.iso as f64 * exposure.shutter_us as f64 / 1e9).clamp(0.0, 1.0);
+            let srgb = if c <= 0.003_130_8 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 };
+            let v = (srgb * 255.0).round() as u8;
+            data.resize((width * height * 3) as usize, v);
+            return CaptureFrame {
+                data,
+                width,
+                height,
+                format: CaptureFormat::Jpg,
+                metadata: self.frame_metadata(exposure),
+                raw_bytes: vec![],
+            };
+        }
         match self.pattern {
             SkyPattern::Twilight | SkyPattern::LowBand => {
                 for y in 0..height {
@@ -235,7 +264,7 @@ impl CameraMock {
                     SkyPattern::Dark => false,
                     SkyPattern::Aurora => true,
                     SkyPattern::Burst { from, to } => (from..to).contains(&index),
-                    SkyPattern::Twilight | SkyPattern::LowBand => false,
+                    SkyPattern::Twilight | SkyPattern::LowBand | SkyPattern::Dusk { .. } => false,
                 };
 
                 if is_aurora_frame && y < height * 65 / 100 {

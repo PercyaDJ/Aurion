@@ -138,6 +138,30 @@ Points clés :
 - le DNG n'est jamais modifié : c'est le fichier natif du capteur, destiné au post-traitement ;
 - les traitements optionnels (pixels chauds, empilement) ne touchent que le JPEG ; voir GUIDE_PHOTO.md.
 
+### Chaîne d'exposition (1.20.0)
+
+`core::exposure` règle l'image suivante d'après l'histogramme de la miniature : moyenne glissante en espace log,
+limitée à +3 % / -5 % de lumière par image en capture (+15 % / -20 % en surveillance), puis répartie entre pose et gain
+(pose d'abord jusqu'à la pose maximale, puis gain). Deux programmes s'y ajoutent, dans cet ordre, à chaque image :
+
+1. **Rampe crépusculaire** (`orchestrator::NightLoop::twilight_ramp`, lieu choisi seulement) : tant que le Soleil est
+   au-dessus de `sky::LOCK_SUN_DEG` (-15°), `ExposureController::update_with(.., true)` suit l'écart complet en
+   lumière linéaire, sans moyenne, avec les limites de surveillance. Le verrou (`lock_in_run`) attend la fin de la
+   rampe ; la fin est mémorisée pour la nuit. Sans lieu, rien ne change.
+2. **Priorité aurore** (`aurora_priority`, ignorée si `lock_in_run`) : `aurora_step(force)` déplace un plafond de pose
+   d'au plus `CEILING_STEP` (1/3 IL) par image vers sa cible : la pose longue sans aurore (`shutter_max_us` borné par
+   la règle NPF de `core::lens`), de `AURORA_CEILING_WEAK_US` (8 s) à `AURORA_CEILING_STRONG_US` (4 s) selon la
+   confiance de la détection quand `det.detected` (hystérésis du détecteur, portes Soleil et Lune comprises).
+   `rebalance()` échange pose contre gain à lumière égale ; au gain analogique maximal (`MAX_ANALOGUE_ISO`), l'image
+   s'assombrit au plus de la limite de vitesse de la phase.
+
+Champs de configuration (`config/aurion.json`, écrits seulement s'ils diffèrent du défaut, donc format inchangé) :
+`exposure.aurora_priority` (défaut `true`) et `time_range.nautical_start` (défaut `false`, départ de la nuit à -6°
+au lieu de -12° avec « Du crépuscule à l'aube »).
+
+Raisons dans `session.log` (« Priorité aurore : … », « Rampe crépusculaire : … ») ; valeurs dans `event.jsonl`.
+Choix et chiffres : voir CHANGELOG 1.20.0 ; seuils à valider sur le matériel.
+
 ### Détection (1.18.0)
 
 Sur la miniature d'analyse (320x240), zone ciel du haut (`roi_top_percent`) :
@@ -211,7 +235,7 @@ le format n'ont pas changé.
 | `sessions/…/thumbs/` | miniatures de galerie |
 | `sessions/…/watch/watch_AAAAMMJJ_HHMMSS.jpg` | vignettes de surveillance (mode *Aurores seulement*), une par minute environ, non listées dans la galerie, incluses dans le ZIP complet de la nuit |
 | `sessions/…/labels.csv` | étiquettes données dans la galerie : `image;etiquette;date_utc`, séparateur `;`, UTF-8, une ligne par image (la dernière étiquette l'emporte), triée par nom d'image ; étiquettes `aurore`, `pas_aurore`, `nuages`, `lune`, `lumiere_parasite` |
-| `sessions/…/event.jsonl` | un événement JSON par image (phase, exposition demandée, score, numéro d'image ; pose appliquée, gains analogique et numérique, température capteur quand la caméra les donne ; depuis 1.18 : `area_percent`, `sky_background`, `sun_alt_deg`, `moon_alt_deg`, `moon_illumination`, `gate_factor`, `detection_suspended`, `watch_thumb`, `pretrigger`) |
+| `sessions/…/event.jsonl` | un événement JSON par image (phase, exposition demandée, score, numéro d'image ; pose appliquée, gains analogique et numérique, température capteur quand la caméra les donne ; depuis 1.18 : `area_percent`, `sky_background`, `sun_alt_deg`, `moon_alt_deg`, `moon_illumination`, `gate_factor`, `detection_suspended`, `watch_thumb`, `pretrigger` ; depuis 1.20 : `shutter_ceiling_us` et `shutter_ceiling_target_us` quand la priorité aurore est active, `twilight_ramp` pendant la rampe crépusculaire) |
 | `sessions/…/session.log` | journal lisible de la nuit (config effective, erreurs, recalage de l'empilement) |
 | `sessions/…/calibrer.ssf` | script Siril de la nuit (conversion des DNG et calibration avec le master dark), écrit en fin de nuit quand il y a des RAW |
 | `sessions/…/aurores.csv` | images avec aurore triées par score (image, heure, score, couleur, JPG, RAW), écrit en fin de nuit |

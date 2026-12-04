@@ -147,6 +147,9 @@ pub struct AppState {
     /// Sun/Moon gate of the detection in force during the night (reason),
     /// `None` when there is none.
     pub detection_gate: Arc<RwLock<Option<String>>>,
+    /// What the exposure program does during the night (aurora priority,
+    /// twilight ramp), in plain words; `None` when nothing special.
+    pub exposure_program: Arc<RwLock<Option<String>>>,
 }
 
 /// Automatic start of the night (expedition mode), shown on the home screen.
@@ -225,6 +228,7 @@ impl AppState {
             hotspot_ready_at: Arc::new(std::sync::Mutex::new(None)),
             hotspot_error: Arc::new(std::sync::Mutex::new(None)),
             detection_gate: Arc::new(RwLock::new(None)),
+            exposure_program: Arc::new(RwLock::new(None)),
         }
     }
 

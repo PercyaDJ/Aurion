@@ -280,6 +280,26 @@ pub fn build(inputs: &[PathBuf], out_dir: &Path, p: &MasterDarkParams, progress:
     Ok(MasterDarkResult { fits: fits_path, hot_pixels_file: hot_path, frames: inputs.len(), width: w, height: h, median, mad, threshold, hot_pixels })
 }
 
+/// Hot pixels counted on one dark frame (self-test, lens cap on).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DarkFrameCount {
+    pub hot_pixels: u64,
+    pub pixels: u64,
+    pub median: u16,
+    pub mad: u16,
+    pub threshold: f64,
+}
+
+/// Hot pixels of a single dark frame, with the rule of the hot pixel map
+/// of a master dark ([`hot_threshold`], `k` = [`DEFAULT_HOT_K`] there). On
+/// one frame the read noise is not averaged out: the count is an order of
+/// magnitude for the check, the map of the master dark is the reference.
+pub fn count_hot_pixels(pixels: &[u16], k: f64) -> DarkFrameCount {
+    let (median, mad, threshold) = hot_threshold(pixels, k);
+    let hot_pixels = pixels.iter().filter(|&&v| v as f64 > threshold).count() as u64;
+    DarkFrameCount { hot_pixels, pixels: pixels.len() as u64, median, mad, threshold }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -294,6 +314,19 @@ mod tests {
         assert_eq!(temp_label(Some(-2.0)), "T0");
         assert_eq!(temp_label(None), "Tinconnue");
         assert!(crate::core::validate::is_safe_name(&format!("master_dark_{}.fits", base_name(800, 5_000_000, Some(-12.0)))));
+    }
+
+    #[test]
+    fn hot_pixels_of_one_dark_frame() {
+        let mut rng = XorShift::new(7);
+        let mut px: Vec<u16> = (0..100_000).map(|_| 256 + (rng.next_u32() % 9) as u16).collect();
+        for i in [5, 999, 54_321] {
+            px[i] = 3000;
+        }
+        let c = count_hot_pixels(&px, DEFAULT_HOT_K);
+        assert_eq!(c.hot_pixels, 3);
+        assert_eq!(c.pixels, 100_000);
+        assert!((258..=262).contains(&c.median), "{:?}", c);
     }
 
     #[test]
