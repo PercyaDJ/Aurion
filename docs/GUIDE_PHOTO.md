@@ -24,6 +24,21 @@ et ne monte l'ISO qu'ensuite. Bornez :
 - **temps de pose maximal** : règle NPF de l'objectif choisi dans *Réglages photo*, carte **Objectif** (avertissement sur l'accueil) ; pour des aurores rapides, 2 à 8 s ;
 - **ISO maximal** : 1600 à 3200 sur l'IMX477 ; au-delà le bruit augmente plus vite que le signal.
 
+**Aurores rapides : la priorité aurore** (*Réglages photo*, cochée par défaut, depuis la version 1.20.0). Une aurore
+active filée sur 30 s perd ses rayons ; une pose courte toute la nuit perd le ciel profond. Aurion fait les deux :
+- sans aurore, la pose longue (pose maximale réglée, bornée par la règle NPF de l'objectif) ;
+- tant qu'une aurore est détectée, la pose descend vers 8 s, jusqu'à 4 s pour une aurore forte, et le gain monte
+  pour garder la même luminosité, jusqu'au gain analogique maximal (ISO 2200) ;
+- la pose change d'au plus 1/3 IL par image, et l'image ne s'assombrit jamais plus vite que la limite habituelle
+  (5 % par image par défaut, quand le gain est déjà au maximum) : pas de saut dans le timelapse ;
+- l'aurore finie, la pose remonte de 1/3 IL par image et le gain redescend.
+
+L'accueil l'indique pendant la nuit (« Priorité aurore : pose raccourcie à … »), `session.log` en donne les raisons
+et `event.jsonl` le plafond de pose de chaque image (`shutter_ceiling_us`). Le seuil est celui de la détection
+(sensibilité) : il reste à valider sur de vraies aurores. Avec le verrou d'exposition, la priorité aurore est sans
+effet. Les photos d'aurore n'ont pas la même pose que les autres : l'encadré des darks le signale par l'écart minimum
+et maximum ; pour les photos d'aurore, faites aussi une série de darks à leur pose (page *Cadrage*).
+
 ### Levier 3 : darks
 Page *Cadrage (aperçu)*, section *Darks* : bouchon sur l'objectif, la caméra enregistre 10 à 30 poses noires en RAW **aux
 réglages de la dernière preview** (même ISO, même temps de pose), dans `darks/` sur la clé. Soustraites au
@@ -123,12 +138,20 @@ Limites :
 |---|---|---|
 | Format | RAW seul (défaut) | DNG pour la retouche et le timelapse ; les miniatures de la galerie sont gardées. RAW + JPG si vous voulez aussi des JPEG |
 | Balance des blancs | Lumière du jour (défaut) | identique sur toute la séquence : pas de scintillement de couleur, même balance « as shot » dans tous les DNG |
-| Verrouiller l'exposition pendant la capture | activé pour une séquence continue | zéro scintillement ; la rampe jour/nuit se fait ensuite (LRTimelapse, Lightroom) |
+| Verrouiller l'exposition pendant la capture | activé pour une séquence continue | zéro scintillement ; la rampe jour/nuit se fait ensuite (LRTimelapse, Lightroom). Désactive la priorité aurore. Avec un lieu choisi, le verrou attend que le Soleil passe sous -15° |
+| Priorité aurore | activée (défaut), sauf exposition verrouillée | rayons nets pendant l'aurore, ciel profond le reste de la nuit, changement borné par image |
 | Intervalle | 5 à 10 s pour une aurore active, 20 à 30 s sinon | fluidité contre place disque |
 | Mode | SAFE (toute la nuit) | FILTER ne commence qu'après détection et peut manquer le début |
 
 Sans verrou, l'exposition s'adapte lentement (3 à 5 % par image au maximum) : acceptable pour un timelapse, avec un
 léger lissage en post-traitement. Pour une exposition totalement manuelle : ISO min = ISO max et pose min = pose max.
+
+**Commencer au crépuscule** (depuis la version 1.20.0). Avec « Du crépuscule à l'aube », un lieu choisi et la case
+« Commencer dès le crépuscule nautique », la nuit démarre quand le Soleil passe sous -6°. Tant que le Soleil reste
+au-dessus de -15° (rampe crépusculaire, dès qu'un lieu est choisi), l'exposition suit la baisse de lumière sans lissage,
+au plus 15 % de plus par image, et le verrou attend : il ne fige l'exposition qu'une fois la nuit noire. La détection
+reste suspendue au-dessus de -6° et ses seuils relevés jusqu'à -12°, comme avant. Le taux réel de la baisse de lumière
+au crépuscule n'a pas été mesuré : à valider sur une vraie tombée de nuit.
 
 ## 3. Retrouver les aurores les plus fortes
 
@@ -143,4 +166,5 @@ Le score est aussi enregistré pour chaque image dans `sessions/<nuit>/event.jso
 
 Les réglages par défaut reposent sur la documentation de `rpicam-still` et sur des images synthétiques. À confirmer
 lors des premières nuits : seuils de détection (la zone analysée est désormais réellement de 65 % du ciel), taille réelle
-des DNG, et apport effectif des darks sur votre capteur. Voir PLAN_ACTION.md.
+des DNG, et apport effectif des darks sur votre capteur, seuil qui déclenche la priorité aurore et rendu du
+timelapse quand la pose change, suivi réel du crépuscule. Voir PLAN_ACTION.md.

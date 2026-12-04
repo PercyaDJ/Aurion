@@ -124,7 +124,14 @@ chaque caméra. Restent du lot 5 : programme « priorité aurore » (IQ-4, plafo
 crépusculaire (IQ-5), pixels chauds dans la vérification. Points à valider sur le matériel : recadrage `--roi` avec
 `--mode` sur la HQ Camera, valeur de la demi-largeur de flux d'une bonne mise au point avec l'objectif 2,7 mm,
 format réel de `rpicam-hello --list-cameras`, messages d'erreur réels, durée réelle d'une pose de nuit et gain
-analogique rapporté.
+analogique rapporté Lot 5b réalisé en version 1.20.0 : programme « priorité aurore » (IQ-4 : plafond de pose de 8 s
+à 4 s selon la confiance de la détection, gain jusqu'au maximum analogique, 1/3 IL par image au plus, retour progressif,
+pose longue bornée par la règle NPF, sans effet avec le verrou, activé par défaut), rampe crépusculaire (IQ-5 : lieu
+choisi, départ possible au crépuscule nautique, suivi de la lumière aux limites de surveillance, verrou seulement sous
+-15°), pixels chauds dans la vérification (I-8 : pose de 2 s bouchon mis, seuil médiane + 6 MAD du master dark,
+étape sautée sans la case). Le lot 5 est clos. Points à valider sur le matériel : seuil qui déclenche la priorité
+aurore sur de vraies aurores, bornes 8 et 4 s, rendu du timelapse quand la pose change, vitesse réelle de la baisse de
+lumière au crépuscule et seuil de -15° pour le verrou, nombre réel de pixels chauds de l'IMX477 en 2 s.
 
 | Lot | Contenu | Matériel | Effort |
 |---|---|---|---|

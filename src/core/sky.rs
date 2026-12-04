@@ -34,6 +34,12 @@ pub const SUN_SUSPEND_DEG: f64 = -6.0;
 /// Between [`SUN_SUSPEND_DEG`] and this altitude (nautical twilight, -12°
 /// is its standard limit) the thresholds are raised by [`TWILIGHT_FACTOR`].
 pub const TWILIGHT_GATE_DEG: f64 = -12.0;
+/// Twilight ramp (audit IQ-5): the exposure lock waits until the Sun has
+/// gone below this altitude (value of the audit; to validate on a real dusk).
+pub const LOCK_SUN_DEG: f64 = -15.0;
+/// "Commencer au crépuscule nautique": the night starts when the Sun goes
+/// below this altitude (-6°, start of the nautical twilight).
+pub const NAUTICAL_START_DEG: f64 = SUN_SUSPEND_DEG;
 /// Thresholds multiplied by this factor in nautical twilight (to validate
 /// on real nights).
 pub const TWILIGHT_FACTOR: f64 = 2.0;

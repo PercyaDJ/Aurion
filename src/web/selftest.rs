@@ -14,7 +14,7 @@
 use std::path::Path as FsPath;
 use std::time::{Duration, Instant};
 
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -94,6 +94,71 @@ pub fn night_frames_raw(format: crate::core::models::OutputFormat) -> bool {
 /// (about ×22, `exposure::MAX_ANALOGUE_ISO`), so that the gain the camera
 /// reports applying is its maximum.
 const NIGHT_TEST_GAIN: f64 = 32.0;
+
+/// Short dark of the hot pixel count (lens cap on): the short exposure of
+/// the focus mode (`core::focus::FOCUS_SHUTTER_US`), at the gain of the
+/// night test (the analogue maximum), where hot pixels show the most.
+pub const HOT_TEST_SHUTTER_US: u64 = crate::core::focus::FOCUS_SHUTTER_US;
+
+/// Options of the check, from the page.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct SelfTestOptions {
+    /// The user put the lens cap on: count the hot pixels on a short dark.
+    /// Without it the step is skipped.
+    #[serde(default)]
+    pub lens_cap: bool,
+}
+
+/// Step of the hot pixel count.
+pub fn hot_pixels_step(c: &crate::core::master_dark::DarkFrameCount, black: Option<f64>) -> Step {
+    let mpx = c.pixels as f64 / 1e6;
+    let per_mpx = if mpx > 0.0 { c.hot_pixels as f64 / mpx } else { 0.0 };
+    let black = black
+        .map(|b| format!(", niveau de noir {:.0} ADU", b))
+        .unwrap_or_default();
+    step(
+        "hotpixels",
+        "ok",
+        format!("Pixels chauds : {} sur {:.1} Mpx", c.hot_pixels, mpx).replace('.', ","),
+        format!(
+            "Pose de {} s dans le noir (bouchon), gain {:.0}, sur le RAW : {:.0} par million de pixels au-dessus de médiane + {} × écart médian. \
+             Médiane {} ADU{}. Une médiane bien au-dessus du noir signale de la lumière : bouchon mal mis. Le master dark des \
+             darks de la nuit les corrige au traitement (script Siril).",
+            HOT_TEST_SHUTTER_US / 1_000_000, NIGHT_TEST_GAIN, per_mpx,
+            crate::core::master_dark::DEFAULT_HOT_K, c.median, black
+        ),
+    )
+}
+
+/// Short dark in RAW, lens cap on: hot pixels counted on the DNG.
+async fn hot_pixel_capture(state: &AppState) -> Result<(crate::core::master_dark::DarkFrameCount, Option<f64>), String> {
+    let jpg = state.paths.tmp_dir.join("aurion_selftest_dark.jpg");
+    let dng = jpg.with_extension("dng");
+    for f in [&jpg, &dng] {
+        let _ = std::fs::remove_file(f);
+    }
+    let out = jpg.to_string_lossy().to_string();
+    let shutter = HOT_TEST_SHUTTER_US.to_string();
+    let gain = format!("{:.1}", NIGHT_TEST_GAIN);
+    let result = crate::sys::run(
+        "rpicam-still",
+        &["--nopreview", "-o", &out, "-t", "100", "--shutter", &shutter, "--gain", &gain, "--raw"],
+        Duration::from_secs(40),
+    )
+    .await;
+    let counted = result.map_err(|e| crate::core::camera_info::explain(&e)).and_then(|_| {
+        let mut r = crate::core::dng::DngReader::open(&dng).map_err(|e| format!("RAW illisible : {}", e))?;
+        let (w, h) = (r.info().width, r.info().height);
+        let black = r.info().black_level.first().copied();
+        let mut px = vec![0u16; w as usize * h as usize];
+        r.read_rows(0, h, &mut px).map_err(|e| format!("RAW illisible : {}", e))?;
+        Ok((crate::core::master_dark::count_hot_pixels(&px, crate::core::master_dark::DEFAULT_HOT_K), black))
+    });
+    for f in [&jpg, &dng] {
+        let _ = std::fs::remove_file(f);
+    }
+    counted
+}
 
 /// Photos per hour for one photo of `capture_ms` and a pause of `pause_secs`.
 pub fn frames_per_hour(capture_ms: u64, pause_secs: u32) -> f64 {
@@ -356,7 +421,7 @@ fn usb_roundtrip(dir: &FsPath, data: &[u8]) -> Result<f64, String> {
 }
 
 /// The whole check. Never during a night, never twice at once.
-pub async fn run_selftest(State(state): State<AppState>) -> Result<Json<Stored>, ApiError> {
+pub async fn run_selftest(State(state): State<AppState>, Query(options): Query<SelfTestOptions>) -> Result<Json<Stored>, ApiError> {
     if capture_in_progress(state.current_phase().await) {
         return Err(err(StatusCode::CONFLICT, "Nuit en cours : la vérification se fait de jour"));
     }
@@ -416,6 +481,15 @@ pub async fn run_selftest(State(state): State<AppState>) -> Result<Json<Stored>,
             }
             Err(e) => steps.push(step("night", "warn", "Photo aux réglages de nuit impossible",
                 format!("{} La place sur la clé est estimée sans mesure.", e))),
+        }
+    }
+
+    // 1c. Hot pixels, only when the user put the lens cap on (skipped
+    // otherwise, without a warning)
+    if cfg!(feature = "rpi") && options.lens_cap && sample.is_some() {
+        match hot_pixel_capture(&state).await {
+            Ok((c, black)) => steps.push(hot_pixels_step(&c, black)),
+            Err(e) => steps.push(step("hotpixels", "warn", "Pixels chauds non comptés", e)),
         }
     }
 
@@ -604,6 +678,19 @@ mod tests {
         let dng = crate::core::dng::test_dng_bytes(32, 16, &[300; 512], &Default::default());
         assert_eq!(dng_detail(&dng).unwrap(), " RAW lisible : 32 x 16, 16 bits par échantillon, matrice RGGB, noir 256, blanc 4095.");
         assert!(dng_detail(&[0x2A; 100]).is_err());
+    }
+
+    #[test]
+    fn hot_pixel_count_is_explained() {
+        let c = crate::core::master_dark::DarkFrameCount { hot_pixels: 1234, pixels: 12_330_000, median: 258, mad: 3, threshold: 276.0 };
+        let s = hot_pixels_step(&c, Some(256.0));
+        assert_eq!((s.id.as_str(), s.level.as_str()), ("hotpixels", "ok"));
+        assert_eq!(s.title, "Pixels chauds : 1234 sur 12,3 Mpx");
+        assert!(s.detail.starts_with("Pose de 2 s dans le noir (bouchon), gain 32, sur le RAW : 100 par million"), "{}", s.detail);
+        assert!(s.detail.contains("Médiane 258 ADU, niveau de noir 256 ADU."), "{}", s.detail);
+        // The check without the lens cap: no option, step skipped
+        let o: SelfTestOptions = serde_json::from_str("{}").unwrap();
+        assert!(!o.lens_cap);
     }
 
     #[test]

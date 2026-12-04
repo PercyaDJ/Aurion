@@ -37,16 +37,18 @@ Deux niveaux d'usage coexistent :
 | Aperçu de plusieurs Mo sur le Wi-Fi | copie réduite à 1280 px ; pleine résolution seulement dans la **loupe** |
 | Messages bruts de `rpicam-still` | consignes (caméra absente, occupée, qui ne répond plus, mémoire), message d'origine entre parenthèses |
 | Autonomie annoncée sur une hypothèse de durée de prise | la vérification prend une photo aux réglages de nuit et annonce la cadence mesurée |
+| Choisir entre pose longue (ciel profond) et pose courte (rayons nets) avant la nuit | case **Priorité aurore** dans *Réglages photo*, cochée par défaut, avec une phrase d'explication ; l'accueil de nuit dit quand la pose est raccourcie (1.20.0) |
+| Pixels chauds du capteur inconnus avant de traiter | case « Bouchon mis » dans la vérification : une pose de 2 s dans le noir compte les pixels chauds ; sans la case, l'étape est sautée sans erreur, et un rappel invite à retirer le bouchon (1.20.0) |
 
 ## 3. Écrans
 
 | Écran | Contenu | Mode |
 |---|---|---|
 | Accueil | reprise éventuelle, mot de passe (premier démarrage), vérifications (dont le lieu et le ciel du soir : heures de ciel noir, Lune), choix de la nuit, **Lancer la nuit**, dernière nuit, cadrage, extinction | simple |
-| Nuit en cours | remplace l'accueil dès que la nuit démarre : consignes, rien à toucher, porte de détection en cours (crépuscule, Lune) | simple |
+| Nuit en cours | remplace l'accueil dès que la nuit démarre : consignes, rien à toucher, porte de détection en cours (crépuscule, Lune), programme d'exposition en cours (priorité aurore, rampe crépusculaire) | simple |
 | Photos | toutes les images, par nuit (RAW / JPG / Tout), meilleures aurores ; étiquetage en un geste dans l'image agrandie (Aurore, Pas d'aurore, Nuages, Lune, Lumière parasite ; l'image suivante s'affiche), étiquette visible sur la vignette ; `#best` et `#sessions` ouvrent directement l'onglet | simple |
 | Cadrage | aperçu réduit, loupe en pleine résolution, zone exclue, **Toucher l'horizon**, **Mise au point**, darks | simple |
-| Réglages photo | ISO, pose, objectif (focale, ouverture, pose maximale NPF), intervalle, format, lieu (liste de sites ou latitude/longitude ; `#lieu` ouvre la carte), plage horaire ou du crépuscule à l'aube | simple |
+| Réglages photo | ISO, pose, objectif (focale, ouverture, pose maximale NPF), intervalle, format, lieu (liste de sites ou latitude/longitude ; `#lieu` ouvre la carte), plage horaire ou du crépuscule à l'aube (option : dès le crépuscule nautique), priorité aurore | simple |
 | Réglages experts | balance des blancs, verrou d'exposition, débruitage, détection, réseau | expert |
 | Presets | réglages enregistrés | expert |
 | Stockage | espace, état de la clé | expert |

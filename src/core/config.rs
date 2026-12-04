@@ -139,6 +139,19 @@ pub struct ExposureConfig {
     /// in timelapses. Default false (slow adaptation, 3-5 % per frame).
     #[serde(default)]
     pub lock_in_run: bool,
+    /// "Priorité aurore" (audit IQ-4): while an aurora is detected, the
+    /// exposure is shortened to 8 s, down to 4 s for a strong aurora, the
+    /// gain making up for it up to the analogue maximum; the longest
+    /// exposure is also capped by the NPF rule of the lens. Without an
+    /// aurora nothing changes. No effect with `lock_in_run`. On by default;
+    /// written only when off, so the format of the files already on
+    /// cameras stays the same (tests/time_contract.rs).
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub aurora_priority: bool,
+}
+
+fn is_true(b: &bool) -> bool {
+    *b
 }
 
 fn default_detect_alpha() -> f64 { 0.08 }
@@ -300,6 +313,12 @@ pub struct TimeRangeConfig {
     /// stays the same (tests/time_contract.rs).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub auto_twilight: bool,
+    /// With `auto_twilight` and a place: the night starts at the beginning
+    /// of the nautical twilight (Sun at -6°) instead of -12°, and the
+    /// exposure follows the falling light (twilight ramp, audit IQ-5).
+    /// Written only when on.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub nautical_start: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -603,6 +622,7 @@ impl Default for AppConfig {
                 target_brightness: 60.0,
                 saturation_reject: 250.0,
                 lock_in_run: false,
+                aurora_priority: true,
             },
             detection: DetectionConfig {
                 roi_top_percent: 65,
@@ -637,6 +657,7 @@ impl Default for AppConfig {
                 end: hm(6, 0),
                 duration_hours: None,
                 auto_twilight: false,
+                nautical_start: false,
             },
             storage: StorageConfig {
                 mount_point: "/mnt/capture".into(),

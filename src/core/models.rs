@@ -323,6 +323,17 @@ pub struct SessionEvent {
     /// (pre-trigger buffer): repeats the watch line, with the frame number.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pretrigger: bool,
+    /// Aurora priority: exposure ceiling in force (µs), only while it is
+    /// below the long ceiling (aurora, or return after one).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shutter_ceiling_us: Option<u64>,
+    /// Exposure ceiling the aurora priority aims at for the next frames.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shutter_ceiling_target_us: Option<u64>,
+    /// Twilight ramp in force (Sun above -15°, place chosen): faster
+    /// metering, exposure lock waiting.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub twilight_ramp: bool,
 }
 
 // ─── Time Range ────────────────────────────────────────────

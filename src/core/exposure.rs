@@ -35,6 +35,56 @@ pub struct ExposureController {
     /// Exposure has reached the target (calibration converged, or a few
     /// frames metered on target): the RUN lock may freeze it from then on.
     settled: bool,
+
+    // Aurora priority (audit IQ-4), see [`ExposureController::with_aurora_priority`]
+    priority: bool,
+    /// Longest exposure outside an aurora: the user maximum, capped by the
+    /// NPF rule of the lens when the aurora priority is on.
+    long_ceiling_us: u64,
+    /// Exposure ceiling in force, between the aurora ceiling and
+    /// `long_ceiling_us` (equal to the user maximum without the priority).
+    ceiling_us: u64,
+    /// The priority has traded exposure for gain: trade it back as the
+    /// ceiling rises again.
+    shortened: bool,
+    /// Light (shutter × ISO) at the start of the frame and lowest share of
+    /// it allowed at its end: the swaps of the aurora priority never make
+    /// the frame darker than the metering limit of the phase.
+    frame_light: f64,
+    frame_rate_down: f64,
+    /// Exposure at the start of the frame: metering and swap together
+    /// never move it by more than [`CEILING_STEP`] in one frame.
+    frame_shutter_us: u64,
+}
+
+/// Aurora priority: exposure ceiling while a weak aurora is detected (at
+/// the hold threshold of the detection) and for a strong one (confidence 1,
+/// twice the trigger threshold), geometric in between. 8 s and 4 s are the
+/// ends of the 4 to 8 s range of the audit (IQ-4), inside the 2 to 8 s that
+/// docs/GUIDE_PHOTO.md advises for fast auroras. To validate on real auroras.
+pub const AURORA_CEILING_WEAK_US: u64 = 8_000_000;
+pub const AURORA_CEILING_STRONG_US: u64 = 4_000_000;
+
+/// Largest move of the exposure ceiling, and of the exposure traded for
+/// gain, per frame: a third of a stop (2^(1/3) = ×1.26), the step of the
+/// usual exposure scales of cameras. Trading exposure for gain at equal
+/// light keeps the brightness of the frame (linear sensor); what changes
+/// the brightness stays within the metering limit of the phase
+/// (`capture_rate_down` in RUN, 5 % by default).
+pub const CEILING_STEP: f64 = 1.259_921_049_894_873;
+
+/// Exposure ceiling the aurora priority aims at: `None` (no aurora) gives
+/// the long ceiling, `Some(confidence)` 8 s down to 4 s, never above the
+/// long ceiling nor below the shortest exposure.
+pub fn aurora_ceiling_target(strength: Option<f64>, long_ceiling_us: u64, shutter_min_us: u64) -> u64 {
+    match strength {
+        None => long_ceiling_us,
+        Some(c) => {
+            let ratio = AURORA_CEILING_STRONG_US as f64 / AURORA_CEILING_WEAK_US as f64;
+            let t = AURORA_CEILING_WEAK_US as f64 * ratio.powf(c.clamp(0.0, 1.0));
+            (t.round() as u64).min(long_ceiling_us).max(shutter_min_us)
+        }
+    }
 }
 
 /// Highest ISO the HQ Camera (Sony IMX477) reaches with analogue gain only.
@@ -99,6 +149,93 @@ impl ExposureController {
             saturation_reject,
             on_target_frames: 0,
             settled: false,
+            priority: false,
+            long_ceiling_us: shutter_max_us,
+            ceiling_us: shutter_max_us,
+            shortened: false,
+            frame_light: 0.0,
+            frame_rate_down: capture_rate_down,
+            frame_shutter_us: 0,
+        }
+    }
+
+    /// Turn the aurora priority on (audit IQ-4). The longest exposure is
+    /// capped by `npf_max_us` (NPF rule of the lens), then each frame
+    /// [`Self::aurora_step`] moves the ceiling towards 8 to 4 s during an
+    /// aurora and back to the long ceiling after it.
+    pub fn with_aurora_priority(mut self, npf_max_us: Option<u64>) -> Self {
+        self.priority = true;
+        self.long_ceiling_us = npf_max_us
+            .map_or(self.shutter_max_us, |n| n.min(self.shutter_max_us))
+            .max(self.shutter_min_us);
+        self.ceiling_us = self.long_ceiling_us;
+        let current = self.current;
+        self.set(current);
+        self
+    }
+
+    /// Exposure ceiling in force (µs).
+    pub fn ceiling_us(&self) -> u64 {
+        self.ceiling_us
+    }
+
+    /// Longest exposure outside an aurora (µs).
+    pub fn long_ceiling_us(&self) -> u64 {
+        self.long_ceiling_us
+    }
+
+    /// The aurora priority holds the exposure below the long ceiling.
+    pub fn priority_active(&self) -> bool {
+        self.priority && self.ceiling_us < self.long_ceiling_us
+    }
+
+    /// One frame of the aurora priority, after the detection: `strength`
+    /// is the confidence of a detected aurora, `None` without one. The
+    /// ceiling moves towards its target by at most [`CEILING_STEP`], then
+    /// exposure is traded for gain (or back) at equal light. Returns the
+    /// target. No effect when the priority is off.
+    pub fn aurora_step(&mut self, strength: Option<f64>) -> u64 {
+        if !self.priority {
+            return self.ceiling_us;
+        }
+        let target = aurora_ceiling_target(strength, self.long_ceiling_us, self.shutter_min_us);
+        let c = self.ceiling_us as f64;
+        let next = if (target as f64) < c {
+            (c / CEILING_STEP).max(target as f64)
+        } else {
+            (c * CEILING_STEP).min(target as f64)
+        };
+        self.ceiling_us = (next.round() as u64).clamp(self.shutter_min_us, self.long_ceiling_us);
+        self.rebalance();
+        target
+    }
+
+    /// Fit the exposure under the ceiling (more gain, same light), or give
+    /// the exposure back as the ceiling rises (less gain, same light).
+    fn rebalance(&mut self) {
+        let e = self.current;
+        let (shutter, iso) = (e.shutter_us as f64, e.iso as f64);
+        let light = shutter * iso;
+        let base_shutter = if self.frame_shutter_us > 0 { self.frame_shutter_us as f64 } else { shutter };
+        if e.shutter_us > self.ceiling_us {
+            // Shorter exposure: the gain makes up for it. Once the gain is at
+            // its maximum the frame gets darker, never beyond the metering
+            // limit of the frame (the light it started with × (1 - rate)).
+            let base = if self.frame_light > 0.0 { self.frame_light } else { light };
+            let floor = base * (1.0 - self.frame_rate_down) / self.iso_max as f64;
+            let new_shutter = (self.ceiling_us as f64).max(floor).max(base_shutter / CEILING_STEP).min(shutter);
+            let new_iso = (light / new_shutter).round().clamp(self.iso_min as f64, self.iso_max as f64);
+            self.current = ExposureSettings::new(new_iso as u32, new_shutter.round() as u64);
+            self.shortened = true;
+        } else if self.shortened && e.shutter_us < self.ceiling_us && e.iso > self.iso_min {
+            // Longer exposure again, less gain
+            let new_shutter = (light / self.iso_min as f64).min(self.ceiling_us as f64).min(base_shutter * CEILING_STEP).max(shutter);
+            let new_iso = (light / new_shutter).round().clamp(self.iso_min as f64, self.iso_max as f64);
+            self.current = ExposureSettings::new(new_iso as u32, new_shutter.round() as u64);
+        }
+        let e = self.current;
+        if self.ceiling_us >= self.long_ceiling_us && (e.shutter_us >= self.ceiling_us || e.iso <= self.iso_min) {
+            self.shortened = false;
         }
     }
 
@@ -141,7 +278,7 @@ impl ExposureController {
     /// left the first hours of the night underexposed.
     pub fn calibration_start(&mut self) -> ExposureSettings {
         let iso = ((self.iso_min as f64) * (self.iso_max as f64)).sqrt() as u32;
-        let shutter = ((self.shutter_min_us as f64) * (self.shutter_max_us as f64)).sqrt() as u64;
+        let shutter = ((self.shutter_min_us as f64) * (self.long_ceiling_us as f64)).sqrt() as u64;
         self.set(ExposureSettings::new(iso, shutter));
         self.on_target_frames = 0;
         self.settled = false;
@@ -164,11 +301,23 @@ impl ExposureController {
     /// Main entry point: update exposure based on histogram and current phase.
     /// Returns the new exposure settings.
     pub fn update(&mut self, histogram: &[u32; 256], phase: Phase) -> ExposureSettings {
+        self.update_with(histogram, phase, false)
+    }
+
+    /// [`Self::update`], with the twilight ramp (audit IQ-5): while the Sun
+    /// is still above [`crate::core::sky::LOCK_SUN_DEG`] the light falls
+    /// steadily, so the exposure follows it without smoothing, at the watch
+    /// limits (`detect_rate_*`, +15 % / -20 % per frame by default) in every
+    /// phase, instead of the timelapse ones.
+    pub fn update_with(&mut self, histogram: &[u32; 256], phase: Phase, twilight_ramp: bool) -> ExposureSettings {
         // Pick alpha and rate limits based on phase
         let (alpha, rate_up, rate_down) = match phase {
-            Phase::Run => (self.capture_alpha, self.capture_rate_up, self.capture_rate_down),
+            Phase::Run if !twilight_ramp => (self.capture_alpha, self.capture_rate_up, self.capture_rate_down),
             _ => (self.detect_alpha, self.detect_rate_up, self.detect_rate_down),
         };
+        self.frame_light = self.current.shutter_us as f64 * self.current.iso as f64;
+        self.frame_shutter_us = self.current.shutter_us;
+        self.frame_rate_down = rate_down;
 
         // Measure: robust percentile on histogram (rejecting saturated)
         let measured = self.compute_percentile(histogram);
@@ -194,7 +343,17 @@ impl ExposureController {
         // (exponential smoothing: no overshoot, no oscillation). The step
         // only depends on this frame: carrying the previous step over (as
         // before 1.11.1) made the exposure swing endlessly around the target.
-        let delta = alpha * err;
+        //
+        // Twilight ramp: the sky darkens steadily, smoothing would only lag
+        // behind it (with alpha 0.08 the exposure trails a sky halving every
+        // 7 frames by about 3×). The whole error, in linear light as in
+        // `jump()`, within the per-frame limits: the light is followed at a
+        // limited rate.
+        let delta = if twilight_ramp {
+            (srgb_to_linear(self.target_brightness) / srgb_to_linear(measured).max(1e-6)).ln()
+        } else {
+            alpha * err
+        };
 
         // Limit the change per frame (rate limiter)
         let clamped_delta = if delta > 0.0 {
@@ -252,7 +411,11 @@ impl ExposureController {
     fn apply_multiplier(&mut self, multiplier: f64) {
         // Adjust shutter first
         let new_shutter = (self.current.shutter_us as f64 * multiplier) as u64;
-        let clamped_shutter = new_shutter.clamp(self.shutter_min_us, self.shutter_max_us);
+        // Above a ceiling the aurora priority just lowered, the exposure may
+        // only go down: the priority brings it under the ceiling step by
+        // step (a clamp here would cut it in one frame).
+        let upper = self.ceiling_us.max(self.current.shutter_us.min(self.shutter_max_us));
+        let clamped_shutter = new_shutter.clamp(self.shutter_min_us, upper);
 
         // If shutter hit a limit, compensate with ISO
         let actual_shutter_mult = clamped_shutter as f64 / self.current.shutter_us.max(1) as f64;
@@ -267,6 +430,8 @@ impl ExposureController {
     /// Reset exposure to minimum (start of session).
     pub fn reset(&mut self) {
         self.current = ExposureSettings::new(self.iso_min, self.shutter_min_us);
+        self.ceiling_us = self.long_ceiling_us;
+        self.shortened = false;
         self.on_target_frames = 0;
         self.settled = false;
     }
@@ -275,7 +440,7 @@ impl ExposureController {
     pub fn set(&mut self, settings: ExposureSettings) {
         self.current = ExposureSettings::new(
             settings.iso.clamp(self.iso_min, self.iso_max),
-            settings.shutter_us.clamp(self.shutter_min_us, self.shutter_max_us),
+            settings.shutter_us.clamp(self.shutter_min_us, self.ceiling_us),
         );
     }
 }
@@ -535,6 +700,102 @@ mod tests {
     fn gain_is_the_same_for_night_preview_and_darks() {
         assert_eq!(rpicam_gain(800), "8.0");
         assert_eq!(rpicam_gain(1234), "12.3");
+    }
+
+    fn light(e: ExposureSettings) -> f64 {
+        e.shutter_us as f64 * e.iso as f64
+    }
+
+    #[test]
+    fn aurora_priority_off_changes_nothing() {
+        let mut ctrl = default_controller();
+        ctrl.set(ExposureSettings::new(400, 30_000_000));
+        for _ in 0..10 {
+            ctrl.aurora_step(Some(1.0));
+        }
+        assert_eq!(ctrl.current(), ExposureSettings::new(400, 30_000_000));
+        assert!(!ctrl.priority_active());
+    }
+
+    #[test]
+    fn aurora_priority_trades_exposure_for_gain_then_gives_it_back() {
+        let mut ctrl = default_controller().with_aurora_priority(None);
+        ctrl.set(ExposureSettings::new(400, 30_000_000));
+        let start = light(ctrl.current());
+        let mut prev = ctrl.current();
+        // Weak aurora: 8 s at the same light (ISO 1500, under the maximum)
+        for _ in 0..12 {
+            assert_eq!(ctrl.aurora_step(Some(0.0)), AURORA_CEILING_WEAK_US);
+            let e = ctrl.current();
+            assert!(e.shutter_us as f64 >= prev.shutter_us as f64 / CEILING_STEP - 1.0, "{:?} -> {:?}", prev, e);
+            assert!((light(e) / start - 1.0).abs() < 0.01, "same light: {:?}", e);
+            prev = e;
+        }
+        assert_eq!(ctrl.current().shutter_us, AURORA_CEILING_WEAK_US);
+        assert_eq!(ctrl.current().iso, 1500);
+        assert!(ctrl.priority_active());
+        // Aurora gone: back to 30 s and ISO 400, a third of a stop per frame
+        for _ in 0..12 {
+            assert_eq!(ctrl.aurora_step(None), 30_000_000);
+            let e = ctrl.current();
+            assert!(e.shutter_us as f64 <= prev.shutter_us as f64 * CEILING_STEP + 1.0, "{:?} -> {:?}", prev, e);
+            assert!((light(e) / start - 1.0).abs() < 0.01, "same light: {:?}", e);
+            prev = e;
+        }
+        assert_eq!(ctrl.current(), ExposureSettings::new(400, 30_000_000));
+        assert!(!ctrl.priority_active());
+    }
+
+    #[test]
+    fn aurora_priority_at_the_gain_maximum_darkens_within_the_run_limit() {
+        let mut ctrl = default_controller().with_aurora_priority(None);
+        ctrl.set(ExposureSettings::new(MAX_ANALOGUE_ISO, 30_000_000));
+        let mut prev = light(ctrl.current());
+        for _ in 0..60 {
+            ctrl.aurora_step(Some(1.0));
+            let l = light(ctrl.current());
+            assert!(l / prev >= 0.95 - 1e-3, "{} % in one frame", (1.0 - l / prev) * 100.0);
+            prev = l;
+        }
+        assert_eq!(ctrl.current(), ExposureSettings::new(MAX_ANALOGUE_ISO, AURORA_CEILING_STRONG_US));
+    }
+
+    #[test]
+    fn aurora_ceiling_follows_the_strength() {
+        assert_eq!(aurora_ceiling_target(None, 30_000_000, 1_000_000), 30_000_000);
+        assert_eq!(aurora_ceiling_target(Some(0.0), 30_000_000, 1_000_000), 8_000_000);
+        assert_eq!(aurora_ceiling_target(Some(1.0), 30_000_000, 1_000_000), 4_000_000);
+        let mid = aurora_ceiling_target(Some(0.5), 30_000_000, 1_000_000);
+        assert!((mid as f64 - 8e6 / 2f64.sqrt()).abs() < 2.0, "{}", mid);
+        // Never above the long ceiling (user maximum of 5 s)
+        assert_eq!(aurora_ceiling_target(Some(0.0), 5_000_000, 1_000_000), 5_000_000);
+    }
+
+    #[test]
+    fn npf_rule_caps_the_long_exposure() {
+        // 6 mm f/1.2: 14.75 s
+        let mut ctrl = default_controller().with_aurora_priority(Some(14_750_000));
+        assert_eq!(ctrl.long_ceiling_us(), 14_750_000);
+        for _ in 0..10 {
+            ctrl.jump(&make_histogram_for_brightness(0));
+        }
+        assert_eq!(ctrl.current(), ExposureSettings::new(MAX_ANALOGUE_ISO, 14_750_000));
+        // A rule above the user maximum changes nothing
+        let ctrl = default_controller().with_aurora_priority(Some(49_600_000));
+        assert_eq!(ctrl.long_ceiling_us(), 30_000_000);
+    }
+
+    #[test]
+    fn twilight_ramp_meters_with_the_watch_limits_in_run() {
+        let mut ramp = default_controller();
+        ramp.set(ExposureSettings::new(800, 10_000_000));
+        let mut normal = default_controller();
+        normal.set(ExposureSettings::new(800, 10_000_000));
+        let dark = make_histogram_for_brightness(10);
+        let r = ramp.update_with(&dark, Phase::Run, true);
+        let n = normal.update(&dark, Phase::Run);
+        assert!((light(r) / 8e9 - 1.15).abs() < 0.01, "{:?}", r);
+        assert!((light(n) / 8e9 - 1.03).abs() < 0.01, "{:?}", n);
     }
 
     #[test]

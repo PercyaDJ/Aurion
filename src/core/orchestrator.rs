@@ -115,7 +115,7 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
         // ─── Initialize core components ─────────────────────
         let mut sm = StateMachine::new(config.detection.consecutive_required);
         sm.set_phase(Phase::Calibration);
-        let mut exposure = ExposureController::from_config(&config.exposure);
+        let mut exposure = exposure_controller(&config);
         let detector = AuroraDetector::from_config(&config.detection);
 
         let storage_path = PathBuf::from(&config.storage.mount_point);
@@ -126,6 +126,7 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
         let mode = if is_safe_mode { "SAFE" } else { "FILTER" };
         self.log_effective_config(&config, &mut files, mode).await;
         self.calibrate(&config, &mut exposure, &mut files).await;
+        self.log_exposure_program(&config, &exposure, &mut files).await;
         self.enter_first_phase(is_safe_mode, &mut sm, &mut files).await;
         self.log_night_mode(&config, &mut files).await;
 
@@ -149,9 +150,11 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
             gate_reason: None,
             pretrigger: PretriggerBuffer::new(config.detection.pretrigger_frames),
             last_watch_thumb: None,
+            program: ProgramState::default(),
         };
         let interrupted = self.capture_loop(&config, &mut files, &mut night, mode).await;
 
+        *self.state.exposure_program.write().await = None;
         self.finish_night(&config, files, night.stats, &marker_path, interrupted).await;
         Ok(())
     }
@@ -226,7 +229,28 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
             self.log("Du crépuscule à l'aube : aucun lieu choisi, plage horaire réglée utilisée").await;
             return;
         };
-        match crate::core::sky::night_between(&self.now(), loc.place(), crate::core::sky::TWILIGHT_GATE_DEG) {
+        let night = crate::core::sky::night_between(&self.now(), loc.place(), crate::core::sky::TWILIGHT_GATE_DEG);
+        // Twilight ramp (IQ-5): start at the nautical twilight (-6°), the
+        // end of the night stays at -12°
+        let nautical = if config.time_range.nautical_start {
+            crate::core::sky::night_between(&self.now(), loc.place(), crate::core::sky::NAUTICAL_START_DEG)
+        } else {
+            None
+        };
+        if let Some((dusk, dawn6)) = nautical {
+            let dawn = night.as_ref().map(|(_, d)| d.clone()).unwrap_or(dawn6);
+            config.time_range.start = dusk.time();
+            config.time_range.end = dawn.time();
+            self.log(&format!(
+                "Du crépuscule nautique à l'aube ({}) : {} -> {} (Soleil sous {}° au début, sous {}° à la fin ; rampe crépusculaire)",
+                loc.name, dusk.strftime("%H:%M"), dawn.strftime("%H:%M"),
+                crate::core::sky::NAUTICAL_START_DEG,
+                if night.is_some() { crate::core::sky::TWILIGHT_GATE_DEG } else { crate::core::sky::NAUTICAL_START_DEG }
+            ))
+            .await;
+            return;
+        }
+        match night {
             Some((dusk, dawn)) => {
                 config.time_range.start = dusk.time();
                 config.time_range.end = dawn.time();
@@ -430,6 +454,101 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
         files.text(&calib_msg);
     }
 
+    /// Exposure program of the night in session.log: aurora priority (and
+    /// why it is off), long ceiling with the NPF rule, twilight ramp.
+    async fn log_exposure_program(&self, config: &AppConfig, exposure: &ExposureController, files: &mut NightFiles) {
+        let priority = if !config.exposure.aurora_priority {
+            "Priorité aurore : désactivée (réglage)".to_string()
+        } else if config.exposure.lock_in_run {
+            "Priorité aurore : sans effet, l'exposition est verrouillée (Réglages avancés)".to_string()
+        } else {
+            format!(
+                "Priorité aurore : active, pose longue jusqu'à {} s (pose maximale {} s, règle NPF {} s), pendant une aurore {} à {} s avec un gain jusqu'à ISO {}",
+                secs_fr(exposure.long_ceiling_us()),
+                secs_fr(config.exposure.shutter_max_us),
+                npf_us(config).map(secs_fr).unwrap_or_else(|| "sans limite".into()),
+                secs_fr(crate::core::exposure::AURORA_CEILING_WEAK_US),
+                secs_fr(crate::core::exposure::AURORA_CEILING_STRONG_US),
+                exposure.iso_max()
+            )
+        };
+        self.log(&priority).await;
+        files.text(&priority);
+        if config.location.is_some() {
+            let ramp = format!(
+                "Rampe crépusculaire : tant que le Soleil est au-dessus de {}°, l'exposition suit la lumière plus vite et le verrou attend",
+                crate::core::sky::LOCK_SUN_DEG
+            );
+            files.text(&ramp);
+        }
+    }
+
+    /// Aurora priority and twilight ramp after the analysis of a frame:
+    /// moves the exposure ceiling, logs the changes (session.log, home
+    /// screen) and returns what goes to event.jsonl.
+    async fn exposure_program(&self, files: &mut NightFiles, night: &mut NightLoop, det: &DetectionResult, ramp: bool) -> ProgramEvent {
+        let target = night.exposure.aurora_step(det.detected.then_some(det.confidence));
+        let long = night.exposure.long_ceiling_us();
+        let active = night.exposure.priority_active();
+        let priority = if target < long {
+            PriorityPhase::Shortening
+        } else if active {
+            PriorityPhase::Returning
+        } else {
+            PriorityPhase::Idle
+        };
+        let mut lines = Vec::new();
+        if priority != night.program.priority {
+            lines.push(match priority {
+                PriorityPhase::Shortening => format!(
+                    "Priorité aurore : aurore détectée (score {:.2}), pose ramenée vers {} s, gain jusqu'à ISO {}, au plus 1/3 IL par image",
+                    det.aurora_score, secs_fr(target), night.exposure.iso_max()
+                ),
+                PriorityPhase::Returning => format!(
+                    "Priorité aurore : plus d'aurore détectée, retour progressif vers la pose de {} s",
+                    secs_fr(long)
+                ),
+                PriorityPhase::Idle => {
+                    let e = night.exposure.current();
+                    format!("Priorité aurore : pose longue retrouvée ({} s, ISO {})", secs_fr(e.shutter_us), e.iso)
+                }
+            });
+            night.program.priority = priority;
+        }
+        if ramp != night.program.ramp {
+            lines.push(if ramp {
+                format!(
+                    "Rampe crépusculaire : l'exposition suit la baisse de lumière, verrou seulement sous {}°",
+                    crate::core::sky::LOCK_SUN_DEG
+                )
+            } else {
+                format!("Rampe crépusculaire terminée : Soleil sous {}°", crate::core::sky::LOCK_SUN_DEG)
+            });
+            night.program.ramp = ramp;
+        }
+        for line in &lines {
+            self.log(line).await;
+            files.text(line);
+        }
+        // Home screen
+        let e = night.exposure.current();
+        let home = match priority {
+            PriorityPhase::Shortening => Some(format!("Priorité aurore : pose raccourcie à {} s (ISO {}) pendant l'aurore", secs_fr(e.shutter_us), e.iso)),
+            PriorityPhase::Returning => Some(format!("Priorité aurore : retour vers la pose de {} s (actuellement {} s)", secs_fr(long), secs_fr(e.shutter_us))),
+            PriorityPhase::Idle if ramp => Some("Rampe crépusculaire : l'exposition suit la tombée de la nuit".to_string()),
+            PriorityPhase::Idle => None,
+        };
+        if home != night.program.home {
+            night.program.home = home.clone();
+            *self.state.exposure_program.write().await = home;
+        }
+        ProgramEvent {
+            ceiling_us: active.then_some(night.exposure.ceiling_us()),
+            target_us: (target < long || active).then_some(target),
+            ramp,
+        }
+    }
+
     /// SAFE mode captures all night (RUN), FILTER mode watches for an aurora.
     async fn enter_first_phase(&self, is_safe_mode: bool, sm: &mut StateMachine, files: &mut NightFiles) {
         let phase = first_phase(is_safe_mode);
@@ -520,7 +639,9 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
             let capture_ms = capture_started.elapsed().as_millis() as u64;
 
             let sky = self.update_gate(config, files, night).await;
-            let det_result = night.analyze(&analysis_frame, config, current_phase);
+            let ramp = night.twilight_ramp(sky.as_ref());
+            let det_result = night.analyze(&analysis_frame, config, current_phase, ramp);
+            let program = self.exposure_program(files, night, &det_result, ramp).await;
             let watch_thumb = if current_phase == Phase::Watch {
                 self.save_watch_thumbnail(config, files, night, &analysis_frame).await
             } else {
@@ -546,6 +667,9 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
                 event.moon_illumination = Some(round2(s.moon_illumination));
             }
             event.watch_thumb = watch_thumb;
+            event.shutter_ceiling_us = program.ceiling_us;
+            event.shutter_ceiling_target_us = program.target_us;
+            event.twilight_ramp = program.ramp;
             if let Some(ref mut logger) = files.logger {
                 if let Err(e) = logger.log_event(&event) {
                     warn!("Orchestrator: log event failed: {}", e);
@@ -1255,6 +1379,61 @@ struct NightLoop {
     pretrigger: PretriggerBuffer,
     /// Last watch thumbnail written.
     last_watch_thumb: Option<ZonedDateTime>,
+    /// Aurora priority and twilight ramp, as last logged.
+    program: ProgramState,
+}
+
+/// Where the aurora priority stands, for its messages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum PriorityPhase {
+    /// Long ceiling, no aurora.
+    #[default]
+    Idle,
+    /// Aurora: the ceiling goes down to 8 to 4 s.
+    Shortening,
+    /// No more aurora: the ceiling goes back up.
+    Returning,
+}
+
+#[derive(Debug, Clone, Default)]
+struct ProgramState {
+    priority: PriorityPhase,
+    ramp: bool,
+    /// The Sun went below `LOCK_SUN_DEG`: the twilight ramp is over.
+    ramp_over: bool,
+    home: Option<String>,
+}
+
+/// Exposure program values of one frame for event.jsonl.
+struct ProgramEvent {
+    ceiling_us: Option<u64>,
+    target_us: Option<u64>,
+    ramp: bool,
+}
+
+/// Exposure controller of a night: the aurora priority is on unless turned
+/// off, or the exposure lock is chosen (the user wants a fixed exposure).
+pub fn exposure_controller(config: &AppConfig) -> ExposureController {
+    let c = ExposureController::from_config(&config.exposure);
+    if config.exposure.aurora_priority && !config.exposure.lock_in_run {
+        c.with_aurora_priority(npf_us(config))
+    } else {
+        c
+    }
+}
+
+/// Longest exposure before the stars trail with the lens of the settings
+/// (NPF rule, `core::lens`), in µs.
+fn npf_us(config: &AppConfig) -> Option<u64> {
+    let n = config.capture.aperture.unwrap_or(crate::core::lens::DEFAULT_APERTURE);
+    let s = crate::core::lens::npf_max_exposure_s(config.capture.focal_length_mm, n, crate::core::lens::HQ_CAMERA_PIXEL_UM);
+    s.is_finite().then(|| (s * 1e6).round() as u64)
+}
+
+/// Seconds with a decimal comma, without a useless ",0": "8", "6,3".
+pub fn secs_fr(us: u64) -> String {
+    let s = format!("{:.1}", us as f64 / 1e6);
+    s.strip_suffix(".0").unwrap_or(&s).replace('.', ",")
 }
 
 /// Watch thumbnails: at most one every this many seconds (about one per
@@ -1330,15 +1509,27 @@ impl PretriggerBuffer {
 
 impl NightLoop {
     /// Exposure update (metering on the sky ROI only), then detection.
-    fn analyze(&mut self, frame: &CaptureFrame, config: &AppConfig, phase: Phase) -> DetectionResult {
+    /// Twilight ramp (audit IQ-5): in force while the Sun is above
+    /// `LOCK_SUN_DEG` at the chosen place, over once it went below. No
+    /// place: never (behaviour before 1.20.0).
+    fn twilight_ramp(&mut self, sky: Option<&crate::core::sky::SkyState>) -> bool {
+        let Some(s) = sky else { return false };
+        if s.sun_alt_deg <= crate::core::sky::LOCK_SUN_DEG {
+            self.program.ramp_over = true;
+        }
+        !self.program.ramp_over
+    }
+
+    fn analyze(&mut self, frame: &CaptureFrame, config: &AppConfig, phase: Phase, twilight_ramp: bool) -> DetectionResult {
         let roi_data = crop_roi(&frame.data, frame.width, frame.height, config.detection.roi_top_percent);
         let hist = compute_histogram(roi_data);
         // Timelapse: optionally freeze the exposure once capturing
         // (zero flicker; ramping can be done in post-processing). Only once
         // the exposure has reached the target: before 1.15.0 the lock froze
         // the underexposed end of the calibration for the whole night.
-        if !(phase == Phase::Run && config.exposure.lock_in_run && self.exposure.settled()) {
-            self.exposure.update(&hist, phase);
+        // The twilight ramp keeps the lock waiting until the Sun is low.
+        if !(phase == Phase::Run && config.exposure.lock_in_run && self.exposure.settled() && !twilight_ramp) {
+            self.exposure.update_with(&hist, phase, twilight_ramp);
         }
         // The detector extracts the ROI itself: give it the full frame
         // (passing the already-cropped ROI used to shrink the analysed
@@ -1835,12 +2026,13 @@ mod tests {
             gate_reason: None,
             pretrigger: PretriggerBuffer::new(3),
             last_watch_thumb: None,
+            program: ProgramState::default(),
         };
 
         // Not settled yet (calibration did not converge): the lock waits
         let mut unsettled = night(&config);
         let before = unsettled.exposure.current();
-        unsettled.analyze(&frame, &config, Phase::Run);
+        unsettled.analyze(&frame, &config, Phase::Run, false);
         assert_ne!(unsettled.exposure.current(), before, "RUN, lock but exposure not settled: still adjusting");
 
         // Settled (calibration converged on a sky at the target): frozen
@@ -1849,15 +2041,40 @@ mod tests {
         on_target[config.exposure.target_brightness as usize] = 1000;
         assert!(locked.exposure.calibration_step(&on_target));
         let before = locked.exposure.current();
-        locked.analyze(&frame, &config, Phase::Run);
+        locked.analyze(&frame, &config, Phase::Run, false);
         assert_eq!(locked.exposure.current(), before, "RUN with the lock: frozen");
+        // Twilight ramp (Sun above -15°): the lock waits, even settled
+        locked.analyze(&frame, &config, Phase::Run, true);
+        assert_ne!(locked.exposure.current(), before, "RUN, lock, Sun still high: adjusting");
 
         let mut watching = night(&config);
         let mut reference = ExposureController::from_config(&config.exposure);
         let hist = compute_histogram(crop_roi(&frame.data, frame.width, frame.height, config.detection.roi_top_percent));
         let expected = reference.update(&hist, Phase::Watch);
         assert_ne!(expected, before, "the test frame must move the exposure");
-        watching.analyze(&frame, &config, Phase::Watch);
+        watching.analyze(&frame, &config, Phase::Watch, false);
         assert_eq!(watching.exposure.current(), expected, "WATCH: metered on the sky ROI");
+    }
+
+    #[test]
+    fn seconds_are_written_with_a_decimal_comma() {
+        assert_eq!(secs_fr(8_000_000), "8");
+        assert_eq!(secs_fr(6_300_000), "6,3");
+        assert_eq!(secs_fr(14_750_000), "14,8");
+    }
+
+    #[test]
+    fn exposure_program_of_the_night_follows_the_settings() {
+        let mut config = AppConfig::default();
+        assert_eq!(exposure_controller(&config).long_ceiling_us(), 30_000_000, "2.7 mm f/2.5: NPF 49.6 s, maximum 30 s");
+        config.capture.focal_length_mm = 6.0;
+        config.capture.aperture = Some(1.2);
+        assert_eq!(exposure_controller(&config).long_ceiling_us(), 14_750_000, "6 mm f/1.2: NPF 14.75 s");
+        config.exposure.lock_in_run = true;
+        assert_eq!(exposure_controller(&config).long_ceiling_us(), 30_000_000, "lock: no priority, no cap");
+        assert!(!exposure_controller(&config).with_aurora_priority(None).priority_active());
+        config.exposure.lock_in_run = false;
+        config.exposure.aurora_priority = false;
+        assert_eq!(exposure_controller(&config).long_ceiling_us(), 30_000_000, "priority off: as before 1.20.0");
     }
 }

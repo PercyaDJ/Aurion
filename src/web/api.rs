@@ -59,6 +59,8 @@ pub struct StatusResponse {
     pub resume_in_secs: Option<u64>,
     /// Sun/Moon gate of the detection in force (night in progress).
     pub detection_gate: Option<String>,
+    /// Aurora priority or twilight ramp in force (night in progress).
+    pub exposure_program: Option<String>,
 }
 
 pub async fn get_status(State(state): State<AppState>) -> Json<StatusResponse> {
@@ -108,6 +110,7 @@ pub async fn get_status(State(state): State<AppState>) -> Json<StatusResponse> {
         time_synced: state.time_synced.load(std::sync::atomic::Ordering::Relaxed),
         resume_in_secs: resume_in_secs(&state).await,
         detection_gate: state.detection_gate.read().await.clone(),
+        exposure_program: state.exposure_program.read().await.clone(),
     })
 }
 
@@ -240,6 +243,8 @@ pub struct Preflight {
     pub wake_capable: bool,
     /// Sun/Moon gate of the detection in force (night in progress).
     pub detection_gate: Option<String>,
+    /// Aurora priority or twilight ramp in force (night in progress).
+    pub exposure_program: Option<String>,
 }
 
 fn check(id: &'static str, level: &'static str, title: impl Into<String>, detail: impl Into<String>) -> Check {
@@ -490,6 +495,7 @@ pub async fn get_preflight(State(state): State<AppState>) -> Json<Preflight> {
         nights_capacity,
         wake_capable,
         detection_gate: state.detection_gate.read().await.clone(),
+        exposure_program: state.exposure_program.read().await.clone(),
     })
 }
 
