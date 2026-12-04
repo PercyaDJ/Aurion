@@ -187,9 +187,11 @@ if [[ $APT -eq 1 ]]; then
     done
     # Lowest version carrying the security fixes (Lysbor plans): an older one means
     # the Debian security archive was not reached during the upgrade.
-    # openssl: binary packages of the source package Lysbor reports (13 CVE fixed in deb13u3).
-    for pv in "rsync 3.5.0+ds1-0+deb13u2" "libssl3t64 3.5.7-1~deb13u3" "openssl 3.5.7-1~deb13u3" \
-              "openssl-provider-legacy 3.5.7-1~deb13u3" "libpng16-16t64 1.6.48-1+deb13u6" \
+    # openssl: binary packages of the source package Lysbor reports (DSA-6682-1, 13 CVE fixed in
+    # 3.5.10-1~deb13u1, trixie-security). It outranks the Raspberry Pi archive build 3.5.9-1~deb13u1+rpt1,
+    # so the full-upgrade above installs it; a newer +rpt rebuild of 3.5.10 or later also passes.
+    for pv in "rsync 3.5.0+ds1-0+deb13u2" "libssl3t64 3.5.10-1~deb13u1" "openssl 3.5.10-1~deb13u1" \
+              "openssl-provider-legacy 3.5.10-1~deb13u1" "libpng16-16t64 1.6.48-1+deb13u6" \
               "curl 8.14.1-2+deb13u7" "libcurl4t64 8.14.1-2+deb13u7" "libcurl3t64-gnutls 8.14.1-2+deb13u7" \
               "libbrotli1 1.1.0-2+deb13u1" "libexpat1 2.9.0-1~deb13u1" \
               "vim-tiny 2:9.1.1230-2+deb13u1" "vim-common 2:9.1.1230-2+deb13u1" \

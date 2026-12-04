@@ -1,10 +1,10 @@
 import pathlib
-exec((pathlib.Path(__file__).with_name('triangulation_calc.py')).read_text().split('print("== Q1')[0])
-src=(pathlib.Path(__file__).with_name('triangulation_calc.py')).read_text()
-# reuse functions
-ns={}
-exec(src.replace('print(','(lambda *a,**k:None)('),ns)
-sigma_alt=ns['sigma_alt'];sigma_alt_arc=ns['sigma_alt_arc'];ecef=ns['ecef'];G=ns['G'];sites=ns['sites'];dist=ns['dist'];offset=ns['offset']
+import sys
+import numpy as np
+# reuse functions: triangulation_calc.py prints its results only when run as a script
+sys.dont_write_bytecode = True  # no __pycache__ left in docs/etudes
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from triangulation_calc import sigma_alt, sigma_alt_arc, ecef, G, sites, dist, offset
 print("refraction Bennett (arcmin / mrad), masse d'air Kasten-Young")
 for e in (1,2,3,5,10,20,30):
   r=1/np.tan(np.radians(e+7.31/(e+4.4)))
