@@ -1,5 +1,17 @@
 # Journal des versions
 
+## 1.20.1
+
+Objectif : corriger les vulnérabilités relevées par Lysbor dans l'application et dans l'image de la carte SD (plans
+des 04/12 et 09/12/2026). Rien ne change à l'usage.
+
+- Application : **serde_json 1.0.157** (RUSTSEC-2026-0649, RUSTSEC-2026-0650, RUSTSEC-2026-0659). La plus utile pour
+  Aurion : un JSON malveillant envoyé à l'interface web ne peut plus épuiser la pile du programme.
+- Image : **openssl 3.5.10-1~deb13u1** (DSA-6682-1, 13 CVE) et **dbus 1.16.6-0+deb13u1** (DSA-6692-1, 6 CVE). La
+  fabrication de l'image échoue si une version plus ancienne reste installée.
+- Scripts d'étude (`docs/etudes/`) : plus d'appel à `exec()`, les fonctions sont importées.
+- **À vérifier après la publication** : nouveau SBOM et nouvelle analyse Lysbor de l'image et de l'application.
+
 ## 1.20.0
 
 Objectif : des aurores rapides nettes sans perdre le ciel profond hors aurore, et une nuit qui commence dès le
