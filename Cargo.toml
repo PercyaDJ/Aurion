@@ -1,6 +1,6 @@
 [package]
 name = "aurion"
-version = "1.20.0"
+version = "1.20.1"
 edition = "2021"
 description = "Aurion — Autonomous aurora camera for Raspberry Pi"
 authors = ["Aurion"]
@@ -13,7 +13,7 @@ rpi = []
 tokio = { version = "1", features = ["full"] }
 axum = { version = "0.7", features = ["multipart"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = "1.0.157"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 clap = { version = "4", features = ["derive"] }
 thiserror = "2"
