@@ -233,6 +233,11 @@ l'interface web. Et c'est l'image entière qui est distribuée.
   trixie-security, publiée le 01/12/2026, après la fabrication de l'image analysée). Cette version Debian est plus
   récente que celle de l'archive Raspberry Pi : la mise à jour à la fabrication l'installe. Plancher imposé à la
   fabrication pour libssl3t64, openssl et openssl-provider-legacy.
+- Plans Lysbor du 09/12/2026. Application : serde_json 1.0.149 vers 1.0.157 (RUSTSEC-2026-0649, -0650, -0659). Le
+  plus sérieux pour Aurion est RUSTSEC-2026-0650 (débordement de pile en analysant un JSON non fiable) : l'API web
+  analyse le JSON envoyé par le téléphone. `RawValue` n'est pas utilisé (RUSTSEC-2026-0649 sans effet ici). Minimum
+  relevé dans Cargo.toml. Image : dbus 1.16.2-2, 6 CVE corrigées en 1.16.6-0+deb13u1 (DSA-6692-1, trixie-security) ;
+  plancher imposé à la fabrication pour les paquets binaires de dbus installés.
 
 #### Registre des risques acceptés (image carte SD)
 
