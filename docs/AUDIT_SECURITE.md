@@ -238,6 +238,12 @@ l'interface web. Et c'est l'image entière qui est distribuée.
   analyse le JSON envoyé par le téléphone. `RawValue` n'est pas utilisé (RUSTSEC-2026-0649 sans effet ici). Minimum
   relevé dans Cargo.toml. Image : dbus 1.16.2-2, 6 CVE corrigées en 1.16.6-0+deb13u1 (DSA-6692-1, trixie-security) ;
   plancher imposé à la fabrication pour les paquets binaires de dbus installés.
+- Plan Lysbor du 19/12/2026 (image 1.20.1, dont le SBOM confirme openssl 3.5.10-1~deb13u1+rpt1 et dbus
+  1.16.6-0+deb13u1). shadow 1:4.17.4-2+deb13u1 (login.defs, passwd) : CVE-2026-150246 corrigée en 1:4.17.5-0+deb13u1
+  (DSA-6714-1, trixie-security) ; plancher imposé à la fabrication. Sans correctif Debian : libcryptsetup12 2:2.7.5-2
+  (CVE-2026-154191 à CVE-2026-154198, en-têtes LUKS forgés) et less 668-1 (CVE-2026-145754, séquences d'échappement).
+  Aucun paquet de l'image n'en dépend d'après le SBOM, Aurion n'ouvre aucun volume chiffré et n'utilise pas de
+  pager : les deux sont retirés à la fabrication, qui échoue s'ils restent installés.
 
 #### Registre des risques acceptés (image carte SD)
 

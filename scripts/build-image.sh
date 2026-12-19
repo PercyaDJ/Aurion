@@ -137,12 +137,16 @@ if [[ $APT -eq 1 ]]; then
     # Also (1.13.3): udisks2 and the libblockdev libraries it alone pulls in (unfixed
     # CVE-2026-111581): desktop disk management; Aurion mounts its USB key with its own
     # udev rule and systemd-mount.
+    # Also (1.20.2): libcryptsetup12 (unfixed CVE-2026-154191 to 154198, crafted LUKS
+    # headers): no package of the image depends on it, Aurion never opens an encrypted
+    # volume. less (unfixed CVE-2026-145754, escape sequences): pager for a person at a
+    # terminal, no package of the image depends on it.
     unused=$(dpkg-query -W -f="\${Package} \${db:Status-Status}\n" rpi-connect-lite cloud-init mkvtoolnix gdb \
       cifs-utils bluez p7zip-full 7zip build-essential g++ g++-14 gcc gcc-14 dpkg-dev ssh-import-id \
       linux-headers-rpi-2712 linux-headers-rpi-v8 firmware-atheros firmware-mediatek firmware-realtek \
       firmware-libertas ppp rpi-update pastebinit python3-rich wget xdg-user-dirs bash-completion \
       python3-venv python3-pip-whl python3-setuptools-whl strace htop v4l-utils wireless-tools \
-      network-manager-l10n man-db ntfs-3g libsasl2-modules udisks2 2>/dev/null \
+      network-manager-l10n man-db ntfs-3g libsasl2-modules udisks2 libcryptsetup12 less 2>/dev/null \
       | awk "\$2 == \"installed\" {print \$1}")
     # Versioned kernel headers are protected from autoremove (APT::NeverAutoRemove):
     # name them, and the compiler they pull, explicitly.
@@ -159,6 +163,9 @@ if [[ $APT -eq 1 ]]; then
     fi
     if dpkg-query -W -f="\${db:Status-Status}\n" udisks2 libblockdev3 2>/dev/null | grep -qx installed; then
       echo "udisks2 ou libblockdev encore présents (CVE-2026-111581)"; exit 1
+    fi
+    if dpkg-query -W -f="\${db:Status-Status}\n" libcryptsetup12 less 2>/dev/null | grep -qx installed; then
+      echo "libcryptsetup12 ou less encore présents (CVE-2026-154191 à 154198, CVE-2026-145754)"; exit 1
     fi
     # Kernels replaced by a newer one: never booted (the boot partition holds the
     # newest), only scanned. Then the boot partition must hold exactly the kernel
@@ -190,6 +197,7 @@ if [[ $APT -eq 1 ]]; then
     # openssl: binary packages of the source package Lysbor reports (DSA-6682-1, 13 CVE fixed in
     # 3.5.10-1~deb13u1, trixie-security). It outranks the Raspberry Pi archive build 3.5.9-1~deb13u1+rpt1,
     # so the full-upgrade above installs it; a newer +rpt rebuild of 3.5.10 or later also passes.
+    # shadow: login.defs and passwd (DSA-6714-1, CVE-2026-150246 fixed in 1:4.17.5-0+deb13u1).
     # dbus: binary packages of the source package Lysbor reports (DSA-6692-1, 6 CVE fixed in
     # 1.16.6-0+deb13u1, trixie-security); only those installed are checked.
     for pv in "rsync 3.5.0+ds1-0+deb13u2" "libssl3t64 3.5.10-1~deb13u1" "openssl 3.5.10-1~deb13u1" \
@@ -202,7 +210,8 @@ if [[ $APT -eq 1 ]]; then
               "sudo 1.9.16p2-3+deb13u5" "parted 3.6-5+deb13u1" "libparted2t64 3.6-5+deb13u1" "libnghttp2-14 1.64.0-1.1+deb13u2" \
               "dbus 1.16.6-0+deb13u1" "dbus-bin 1.16.6-0+deb13u1" "dbus-daemon 1.16.6-0+deb13u1" \
               "dbus-session-bus-common 1.16.6-0+deb13u1" "dbus-system-bus-common 1.16.6-0+deb13u1" \
-              "dbus-user-session 1.16.6-0+deb13u1" "libdbus-1-3 1.16.6-0+deb13u1"; do
+              "dbus-user-session 1.16.6-0+deb13u1" "libdbus-1-3 1.16.6-0+deb13u1" \
+              "login.defs 1:4.17.5-0+deb13u1" "passwd 1:4.17.5-0+deb13u1"; do
       p=${pv% *}; min=${pv#* }
       v=$(dpkg-query -W -f="\${db:Status-Status} \${Version}" "$p" 2>/dev/null || true)
       case "$v" in
