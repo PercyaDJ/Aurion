@@ -1,5 +1,17 @@
 # Journal des versions
 
+## 1.20.2
+
+Objectif : corriger les vulnérabilités relevées par Lysbor dans l'image de la carte SD (plan du 19/12/2026). Rien ne
+change à l'usage.
+
+- Image : **shadow 1:4.17.5-0+deb13u1** (`login.defs`, `passwd` ; DSA-6714-1, CVE-2026-150246). La fabrication de
+  l'image échoue si une version plus ancienne reste installée.
+- Image : **libcryptsetup12** et **less** retirés. Debian n'a pas encore de correctif (CVE-2026-154191 à
+  CVE-2026-154198, CVE-2026-145754) ; aucun paquet de l'image n'en dépend, et Aurion n'ouvre pas de volume chiffré ni
+  de pager. En maintenance par SSH, `less` n'est plus disponible pour lire les journaux.
+- **À vérifier après la publication** : nouveau SBOM et nouvelle analyse Lysbor de l'image.
+
 ## 1.20.1
 
 Objectif : corriger les vulnérabilités relevées par Lysbor dans l'application et dans l'image de la carte SD (plans
