@@ -1,5 +1,14 @@
 # Journal des versions
 
+## 1.20.3
+
+Objectif : corriger les vulnérabilités relevées par Lysbor dans l'image de la carte SD (plan du 21/12/2026). Rien ne
+change à l'usage.
+
+- Image : **sudo 1.9.16p2-3+deb13u8** (DSA-6727-1 ; CVE-2026-149763, CVE-2026-150135, CVE-2026-155025,
+  CVE-2026-155918). La fabrication de l'image échoue si une version plus ancienne reste installée.
+- **À vérifier après la publication** : nouveau SBOM et nouvelle analyse Lysbor de l'image.
+
 ## 1.20.2
 
 Objectif : corriger les vulnérabilités relevées par Lysbor dans l'image de la carte SD (plan du 19/12/2026). Rien ne
