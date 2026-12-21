@@ -244,6 +244,9 @@ l'interface web. Et c'est l'image entière qui est distribuée.
   (CVE-2026-154191 à CVE-2026-154198, en-têtes LUKS forgés) et less 668-1 (CVE-2026-145754, séquences d'échappement).
   Aucun paquet de l'image n'en dépend d'après le SBOM, Aurion n'ouvre aucun volume chiffré et n'utilise pas de
   pager : les deux sont retirés à la fabrication, qui échoue s'ils restent installés.
+- Plan Lysbor du 21/12/2026. Image : sudo 1.9.16p2-3+deb13u5, CVE-2026-149763, CVE-2026-150135, CVE-2026-155025 et
+  CVE-2026-155918 (CVSS 7.5, 7.5, 7.3, 7.0) corrigées en 1.9.16p2-3+deb13u8 (DSA-6727-1, trixie-security) ; plancher
+  relevé à la fabrication.
 
 #### Registre des risques acceptés (image carte SD)
 
