@@ -198,6 +198,8 @@ if [[ $APT -eq 1 ]]; then
     # 3.5.10-1~deb13u1, trixie-security). It outranks the Raspberry Pi archive build 3.5.9-1~deb13u1+rpt1,
     # so the full-upgrade above installs it; a newer +rpt rebuild of 3.5.10 or later also passes.
     # shadow: login.defs and passwd (DSA-6714-1, CVE-2026-150246 fixed in 1:4.17.5-0+deb13u1).
+    # sudo: DSA-6727-1, CVE-2026-149763, CVE-2026-150135, CVE-2026-155025 and CVE-2026-155918
+    # fixed in 1.9.16p2-3+deb13u8 (trixie-security).
     # dbus: binary packages of the source package Lysbor reports (DSA-6692-1, 6 CVE fixed in
     # 1.16.6-0+deb13u1, trixie-security); only those installed are checked.
     for pv in "rsync 3.5.0+ds1-0+deb13u2" "libssl3t64 3.5.10-1~deb13u1" "openssl 3.5.10-1~deb13u1" \
@@ -207,7 +209,7 @@ if [[ $APT -eq 1 ]]; then
               "vim-tiny 2:9.1.1230-2+deb13u1" "vim-common 2:9.1.1230-2+deb13u1" \
               "apt 3.0.4" "apt-utils 3.0.4" "libapt-pkg7.0 3.0.4" "zlib1g 1:1.3.dfsg+really1.3.1-1+deb13u1" \
               "libkrb5-3 1.21.3-5+deb13u2" "libgssapi-krb5-2 1.21.3-5+deb13u2" "libk5crypto3 1.21.3-5+deb13u2" "libkrb5support0 1.21.3-5+deb13u2" \
-              "sudo 1.9.16p2-3+deb13u5" "parted 3.6-5+deb13u1" "libparted2t64 3.6-5+deb13u1" "libnghttp2-14 1.64.0-1.1+deb13u2" \
+              "sudo 1.9.16p2-3+deb13u8" "parted 3.6-5+deb13u1" "libparted2t64 3.6-5+deb13u1" "libnghttp2-14 1.64.0-1.1+deb13u2" \
               "dbus 1.16.6-0+deb13u1" "dbus-bin 1.16.6-0+deb13u1" "dbus-daemon 1.16.6-0+deb13u1" \
               "dbus-session-bus-common 1.16.6-0+deb13u1" "dbus-system-bus-common 1.16.6-0+deb13u1" \
               "dbus-user-session 1.16.6-0+deb13u1" "libdbus-1-3 1.16.6-0+deb13u1" \
