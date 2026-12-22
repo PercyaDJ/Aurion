@@ -5,13 +5,13 @@
 #   bash tests/banc/banc.sh                 # tous les scénarios, en parallèle
 #   bash tests/banc/banc.sh nuit maj        # certains seulement (aussi : endurance)
 #
-# Compter 8 minutes. Demande docker et root. BINAIRE= et ANCIEN= : dossiers des programmes déjà
+# Compter 15 minutes. Demande docker et root. BINAIRE= et ANCIEN= : dossiers des programmes déjà
 # construits (sinon construits ici). ANCIEN contient la version précédente.
 # Ce que le banc ne prouve pas : caméra, Wi-Fi, clé et consommation réels.
 set -euo pipefail
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 ICI="$REPO/tests/banc"
-SCENARIOS=(nuit coupure gel maj)
+SCENARIOS=(nuit coupure gel maj pleine wifi expedition)
 [[ $# -gt 0 ]] && SCENARIOS=("$@")
 W=$(mktemp -d)
 IMAGE=aurion-banc
@@ -151,7 +151,7 @@ scenario_coupure() {
   docker kill "$C" >/dev/null; docker start "$C" >/dev/null
   attendre 90 "rallumé après la coupure" "curl -fsS http://127.0.0.1:8080/api/status"
   attendre 40 "clé remontée" "mountpoint -q /mnt/capture"
-  verifier "aucune photo tronquée" 'for f in /mnt/capture/sessions/*/JPG/*.jpg; do cmp -s "$f" /banc/ciel.jpg || exit 1; done'
+  intactes "aucune photo tronquée"
   local avant; avant=$(photos)
   attendre 420 "la nuit reprend seule (5 min)" "test \$(find /mnt/capture/sessions -path '*/JPG/*.jpg' | wc -l) -gt $((avant + 3))"
   [[ "$(nuits)" == 1 ]] && ok "même dossier de nuit" || rate "même dossier de nuit"
@@ -217,6 +217,75 @@ scenario_maj() {
   attendre 260 "Wi-Fi en panne : version retirée au bout de 3 min" "test -e /opt/aurion/aurion.rolled-back || grep -q 'non confirmée' /banc/journal.txt"
 }
 
+intactes() { verifier "$1" 'for f in /mnt/capture/sessions/*/JPG/*.jpg; do cmp -s "$f" /banc/ciel.jpg || exit 1; done'; }
+
+# Clé pleine en pleine nuit : arrêt propre, photos intactes, puis clé vidée
+scenario_pleine() {
+  demarrer neuf
+  regler 0.5
+  lancer_nuit
+  dans 'libre=$(df --output=avail -B1 /mnt/capture | tail -n1); fallocate -l $((libre - 40000000)) /mnt/capture/films.bin' || rate "remplissage de la clé"
+  eteint 90
+  docker start "$C" >/dev/null
+  attendre 90 "rallumé, interface joignable" "curl -fsS http://127.0.0.1:8080/api/status"
+  attendre 40 "clé pleine montée" "mountpoint -q /mnt/capture"
+  verifier "bilan : la clé pleine est signalée" 'curl -fsS http://127.0.0.1:8080/api/night/report | grep -q "clé USB est pleine"'
+  verifier "contrôle avant départ : clé pleine signalée" "curl -fsS http://127.0.0.1:8080/api/preflight | jq -e '[.checks[] | select(.id==\"usb\" and .level==\"error\")] | length == 1'"
+  intactes "aucune photo tronquée"
+  verifier "nuit finie : pas de reprise" 'test ! -e /opt/aurion/config/night.json'
+  local avant; avant=$(photos)
+  dans 'rm /mnt/capture/films.bin'
+  attendre 40 "clé vidée : nouvelle nuit lancée" "curl -fsS -X POST http://127.0.0.1:8080/api/disconnect"
+  attendre 90 "les photos reprennent" "test \$(find /mnt/capture/sessions -path '*/JPG/*.jpg' | wc -l) -gt $((avant + 3))"
+}
+
+# Wi-Fi qui rate son démarrage : sans lui, Aurion est injoignable
+scenario_wifi() {
+  demarrer neuf
+  dans 'touch /banc/wifi-en-panne'
+  docker restart "$C" >/dev/null
+  attendre 90 "rallumé sans Wi-Fi" "curl -fsS http://127.0.0.1:8080/api/status && ! test -e /run/faux-ap"
+  verifier "panne notée, pas de « Wi-Fi prêt »" 'l=$(curl -fsS http://127.0.0.1:8080/api/logs); grep -q "non démarré" <<<"$l" && ! grep -q "Wi-Fi Aurion prêt" <<<"$l"'
+  sleep 40
+  dans 'rm /banc/wifi-en-panne'
+  attendre 60 "le Wi-Fi revient seul" "test -e /run/faux-ap"
+  regler 0.5
+  lancer_nuit
+}
+
+# Expédition sur Pi 5 : première nuit lancée du téléphone, la suivante sans
+# personne. Pas d'appel à l'interface la deuxième nuit : ce serait un visiteur.
+scenario_expedition() {
+  demarrer neuf
+  regler null
+  dans "curl -fsS http://127.0.0.1:8080/api/config | jq '.expedition.enabled=true' >/tmp/c.json; curl -fsS -X POST -H 'Content-Type: application/json' -d @/tmp/c.json http://127.0.0.1:8080/api/config" >/dev/null || rate "mode expédition"
+  docker cp -q "$ICI/pi5.sh" "$C:/banc/pi5.sh"; docker cp -q "$ICI/banc-pi5.service" "$C:/etc/systemd/system/banc-pi5.service"
+  dans 'echo "-1 3" >/banc/plage; mkdir -p /etc/systemd/system/aurion.service.d
+        printf "[Service]\nEnvironment=AURION_MODEL_FILE=/banc/modele\n" >/etc/systemd/system/aurion.service.d/pi5.conf
+        systemctl daemon-reload; systemctl stop aurion; systemctl enable -q banc-pi5; systemctl start aurion' || rate "faux Raspberry Pi 5"
+  attendre 60 "Raspberry Pi 5 reconnu" "curl -fsS http://127.0.0.1:8080/api/preflight | jq -e '.wake_capable and .expedition'"
+  lancer_nuit
+  fin_de_nuit 1
+  # Le lendemain soir : l'horloge rallume le Pi, personne n'est là
+  echo "6 9" >"$W/plage"; docker cp -q "$W/plage" "$C:/banc/plage"
+  docker start "$C" >/dev/null
+  attendre 60 "nuit 2 : Pi rallumé, clé montée" "mountpoint -q /mnt/capture"
+  dans 'cd /mnt/capture/sessions && find . -type f -path "*/JPG/*" -exec md5sum {} + >/banc/nuit1.md5'
+  attendre 700 "nuit 2 : démarrée sans personne" 'test $(find /mnt/capture/sessions -path "*/JPG/*.jpg" -newer /banc/nuit1.md5 | wc -l) -ge 5'
+  [[ "$(nuits)" == 2 ]] && ok "un dossier par nuit" || rate "un dossier par nuit"
+  verifier "photos de la nuit 1 intactes" 'cd /mnt/capture/sessions && test -s /banc/nuit1.md5 && md5sum --quiet -c /banc/nuit1.md5'
+  fin_de_nuit 2
+}
+fin_de_nuit() { # <n° de nuit> : éteint, réveil demain 10 min avant le début
+  local debut alarme attendu
+  debut=$(dans 'jq -r .time_range.start /opt/aurion/config/aurion.json')
+  attendu=$(( $(dans "date -d 'tomorrow $debut' +%s") - 600 ))
+  eteint 330
+  docker cp -q "$C:/banc/rtc/rtc0/wakealarm" "$W/$S.alarme"; alarme=$(cat "$W/$S.alarme")
+  if (( ${alarme:-0} >= attendu - 5 && ${alarme:-0} <= attendu + 5 )); then ok "nuit $1 : réveil programmé demain, 10 min avant"
+  else rate "nuit $1 : réveil programmé (${alarme:-aucun}, attendu $attendu)"; fi
+}
+
 # Sur demande (13 min) : autant de photos qu'une longue nuit, RAW et JPEG. La
 # mémoire et les fichiers ouverts ne doivent pas grandir au fil des photos.
 scenario_endurance() {
@@ -228,12 +297,14 @@ scenario_endurance() {
   lancer_nuit
   local mesure='p=$(systemctl show -p MainPID --value aurion); echo "$(awk "/VmRSS/{print \$2}" /proc/$p/status) $(ls /proc/$p/fd | wc -l)"'
   sleep 60
-  local m0 f0 m1 f1 n
+  local m0 f0 mi _ m1 f1 n
   read -r m0 f0 < <(dans "$mesure")
-  sleep 600
+  sleep 300
+  read -r mi _ < <(dans "$mesure")
+  sleep 300
   read -r m1 f1 < <(dans "$mesure"); n=$(photos)
-  ok "$n photos ; mémoire $m0 puis $m1 ko ; fichiers ouverts $f0 puis $f1"
-  (( m1 < m0 + 30000 )) || rate "la mémoire grandit"
+  ok "$n photos ; mémoire $m0, $mi puis $m1 ko ; fichiers ouverts $f0 puis $f1"
+  (( m1 < mi + 3000 )) || rate "la mémoire grandit"
   (( f1 <= f0 + 5 )) || rate "des fichiers restent ouverts"
   eteint 240
 }

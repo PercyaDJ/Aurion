@@ -328,7 +328,7 @@ fn now_text() -> String {
 }
 
 fn board_model() -> String {
-    std::fs::read("/proc/device-tree/model")
+    std::fs::read(crate::sys::model_file())
         .map(|m| String::from_utf8_lossy(&m).trim_end_matches('\0').trim().to_string())
         .unwrap_or_else(|_| if cfg!(feature = "rpi") { "Raspberry Pi".into() } else { "PC (dev)".into() })
 }

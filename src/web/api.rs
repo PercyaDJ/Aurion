@@ -392,19 +392,23 @@ pub async fn get_preflight(State(state): State<AppState>) -> Json<Preflight> {
             checks.push(check("usb", "error", "Clé USB absente",
                 "Branchez une clé USB (512 Go conseillés pour plusieurs nuits de RAW)."));
         }
-    } else if let Some((_, free)) = crate::sys::disk_usage(&mount) {
+    } else if let Some((total, free)) = crate::sys::disk_usage(&mount) {
+        let usable = crate::core::orchestrator::usable_bytes(total, free, config.storage.critical_percent as f64);
         let m = mount.clone();
         let (images, rate) = tokio::task::spawn_blocking(move || crate::web::gallery::capacity_inputs(&m))
             .await
             .unwrap_or_default();
         // Measured throughput of the last night first, model otherwise
         let hours = match rate {
-            Some(bytes_per_hour) if bytes_per_hour > 0.0 => round1(free as f64 / bytes_per_hour),
-            _ => capacity_hours(&config, free, bytes_per_capture(&config, &images), measured_capture_secs(&state, &config)),
+            Some(bytes_per_hour) if bytes_per_hour > 0.0 => round1(usable as f64 / bytes_per_hour),
+            _ => capacity_hours(&config, usable, bytes_per_capture(&config, &images), measured_capture_secs(&state, &config)),
         };
         capacity = Some(hours);
         let free_gb = free as f64 / 1e9;
-        if hours < planned {
+        if usable == 0 {
+            checks.push(check("usb", "error", "Clé USB pleine",
+                "La nuit s'arrêterait aussitôt. Videz la clé (Photos) ou branchez-en une autre."));
+        } else if hours < planned {
             checks.push(check("usb", "warn", format!("Place limitée : environ {} de capture", fmt_hours(hours)),
                 format!("{:.0} Go libres pour une nuit prévue de {}. Libérez de la place (Photos) ou espacez les prises.", free_gb, fmt_hours(planned))));
         } else {

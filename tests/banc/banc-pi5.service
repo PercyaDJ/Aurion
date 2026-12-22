@@ -1,0 +1,11 @@
+[Unit]
+Description=Fausse horloge de Raspberry Pi 5
+Before=aurion.service
+
+[Service]
+Type=notify
+NotifyAccess=all
+ExecStart=/bin/bash /banc/pi5.sh
+
+[Install]
+RequiredBy=aurion.service

@@ -113,6 +113,7 @@ async fn start_hotspot(state: &AppState) {
             tracing::warn!("Failed to start Wi-Fi AP: {} — continuing", e);
             state.add_log(format!("Hotspot Wi-Fi non démarré: {}", e)).await;
             *state.hotspot_error.lock().unwrap() = Some(e.to_string());
+            return; // tried again by the orchestrator
         }
     }
     if let Some(up) = aurion::sys::uptime_secs() {

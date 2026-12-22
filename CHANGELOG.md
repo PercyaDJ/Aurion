@@ -16,6 +16,10 @@ Objectif : une nuit qui survit aux pannes et le dit au réveil, une batterie mie
   30 minutes, il s'éteint proprement pour garder la batterie.
 - Clé abîmée passée en lecture seule par Linux : démontée puis remontée. Défaut trouvé par le nouveau banc d'essai
   virtuel (`tests/banc/`), qui installe Aurion comme sur un Pi et joue pannes, coupures et mises à jour.
+- Wi-Fi Aurion qui rate son démarrage : nouvel essai toutes les 30 s jusqu'à la nuit (avant : un seul essai, caméra
+  injoignable, et le journal annonçait quand même « Wi-Fi Aurion prêt »).
+- Clé USB pleine : l'accueil le dit en rouge et bloque le lancement (avant : la nuit partait puis s'arrêtait aussitôt).
+  La durée de capture annoncée ne compte plus la réserve de 5 % qu'Aurion ne remplit jamais.
 - Une nuit figée est relancée : jusqu'ici, le programme se déclarait vivant même si la nuit n'avançait plus.
 - Ciel saturé (blanc) : l'exposition baisse vraiment. L'analyse ignorait les pixels saturés et pouvait rester bloquée
   sur une image toute blanche.

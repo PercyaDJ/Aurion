@@ -54,6 +54,9 @@ pub const AURORA_RAW_HOLD_SECS: i64 = 600;
 /// key, remount. The exposure and the pause between photos come on top.
 const STEP_BUDGET: Duration = Duration::from_secs(15 * 60);
 
+/// Aurion Wi-Fi that did not start at power-on: new attempt this often.
+pub const HOTSPOT_RETRY: Duration = Duration::from_secs(30);
+
 /// One file written on the key: beyond, the key is considered faulty.
 const SAVE_TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -1410,7 +1413,9 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
             RESUME_DELAY_SECS / 60
         ))
         .await;
+        let mut hotspot_tried = tokio::time::Instant::now();
         let by_user = loop {
+            self.retry_hotspot(&mut hotspot_tried).await;
             let phase = *self.state.phase.read().await;
             if phase == Phase::Shutdown {
                 *self.state.resume_at.write().await = None;
@@ -1453,6 +1458,29 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
         }
     }
 
+    /// The Aurion Wi-Fi did not start at power-on (chip not ready, driver):
+    /// try again every [`HOTSPOT_RETRY`] until the night starts. It is the
+    /// only way in, a phone cannot fix it. Called from the waiting loops, so
+    /// never at the same time as the switch-off of the night.
+    async fn retry_hotspot(&self, last: &mut tokio::time::Instant) {
+        let failed = self.state.hotspot_error.lock().unwrap().is_some();
+        let Some(network) = self.network.as_ref().filter(|_| failed && last.elapsed() >= HOTSPOT_RETRY) else { return };
+        let net = self.state.config.read().await.network.clone();
+        let result = network.start_ap(&net.ssid, &net.password, net.channel).await;
+        *last = tokio::time::Instant::now();
+        match result {
+            Ok(()) => {
+                *self.state.hotspot_error.lock().unwrap() = None;
+                *self.state.hotspot_ready_at.lock().unwrap() = crate::sys::uptime_secs();
+                self.log("Wi-Fi Aurion démarré après un nouvel essai").await;
+            }
+            Err(e) => {
+                warn!("Orchestrator: Wi-Fi Aurion: {}", e);
+                *self.state.hotspot_error.lock().unwrap() = Some(e.to_string());
+            }
+        }
+    }
+
     /// ARM phase: wait for "Lancer la nuit". In expedition mode the night
     /// also starts on its own once nobody has used the interface for
     /// [`AUTO_START_IDLE_SECS`], provided the clock is reliable and the key
@@ -1460,7 +1488,9 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
     async fn wait_for_start(&self) {
         let idle_needed = Duration::from_secs(AUTO_START_IDLE_SECS);
         let mut announced = false;
+        let mut hotspot_tried = tokio::time::Instant::now();
         loop {
+            self.retry_hotspot(&mut hotspot_tried).await;
             let phase = *self.state.phase.read().await;
             if phase != Phase::Arm {
                 break;
@@ -1916,6 +1946,12 @@ pub enum StorageVerdict {
     StopCritical,
 }
 
+/// Bytes the night can really use: it stops before eating into the reserve
+/// (see [`storage_verdict`]).
+pub fn usable_bytes(total: u64, free: u64, critical_percent: f64) -> u64 {
+    free.saturating_sub(MIN_FREE_BYTES.max((total as f64 * critical_percent / 100.0) as u64))
+}
+
 pub fn storage_verdict(free_bytes: u64, status: StorageStatus) -> StorageVerdict {
     if free_bytes < MIN_FREE_BYTES {
         StorageVerdict::StopNearlyFull
@@ -2205,6 +2241,14 @@ mod tests {
             wake_before(at(22, 0), hm(21, 0)),
             local_earliest(jiff::civil::date(2026, 1, 16).at(20, 50, 0, 0), &local_tz()).unwrap()
         );
+    }
+
+    #[test]
+    fn announced_space_leaves_the_reserve_out() {
+        let gb = 1_000_000_000;
+        assert_eq!(usable_bytes(100 * gb, 30 * gb, 5.0), 25 * gb);
+        assert_eq!(usable_bytes(100 * gb, 4 * gb, 5.0), 0, "the night would stop at once");
+        assert_eq!(usable_bytes(300_000_000, 60_000_000, 0.0), 10_000_000);
     }
 
     #[test]

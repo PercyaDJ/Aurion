@@ -199,7 +199,13 @@ pub struct RtcInfo {
 }
 
 pub fn rtc_info() -> RtcInfo {
-    rtc_info_at(Path::new("/sys/class/rtc/rtc0"), Path::new("/proc/device-tree/model"))
+    rtc_info_at(Path::new("/sys/class/rtc/rtc0"), &model_file())
+}
+
+/// Board model given by the kernel. `AURION_MODEL_FILE` (set by root in the
+/// systemd unit) lets the virtual test bench play a Raspberry Pi 5.
+pub fn model_file() -> std::path::PathBuf {
+    std::env::var_os("AURION_MODEL_FILE").map(Into::into).unwrap_or_else(|| "/proc/device-tree/model".into())
 }
 
 pub fn rtc_info_at(rtc: &Path, model: &Path) -> RtcInfo {

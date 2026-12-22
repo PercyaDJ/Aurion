@@ -40,6 +40,15 @@ fn setup(configure: impl FnOnce(&mut AppConfig)) -> (Night, AppConfig) {
     (Night { _dir: dir, capture, state, system: SystemMock::new() }, config)
 }
 
+/// Network mock still visible to the test once given to the orchestrator.
+struct Shared(Arc<NetworkMock>);
+#[async_trait::async_trait]
+impl NetworkApPort for Shared {
+    async fn start_ap(&self, s: &str, p: &str, c: u32) -> Result<(), aurion::ports::NetworkError> { self.0.start_ap(s, p, c).await }
+    async fn stop_ap(&self) -> Result<(), aurion::ports::NetworkError> { self.0.stop_ap().await }
+    fn is_ap_active(&self) -> bool { self.0.is_ap_active() }
+}
+
 fn clock() -> Arc<TokioClock> {
     Arc::new(TokioClock::new(utc(jiff::civil::date(2026, 1, 15).at(21, 0, 0, 0))))
 }
@@ -298,13 +307,6 @@ async fn hotspot_is_switched_off_when_the_night_starts() {
     storage.mount().await.unwrap();
     *night.state.phase.write().await = Phase::Disconnect;
 
-    struct Shared(Arc<NetworkMock>);
-    #[async_trait::async_trait]
-    impl NetworkApPort for Shared {
-        async fn start_ap(&self, s: &str, p: &str, c: u32) -> Result<(), aurion::ports::NetworkError> { self.0.start_ap(s, p, c).await }
-        async fn stop_ap(&self) -> Result<(), aurion::ports::NetworkError> { self.0.stop_ap().await }
-        fn is_ap_active(&self) -> bool { self.0.is_ap_active() }
-    }
     let shared = Arc::new(network);
     let orch = Orchestrator::new(night.state.clone(), CameraMock::with_pattern(SkyPattern::Dark), storage, night.system.clone())
         .with_clock(clock())
@@ -1344,4 +1346,24 @@ async fn an_interrupted_night_keeps_its_report() {
     assert_eq!((r.stop, r.resumes), (StopReason::TimeUp, 1));
     assert!(r.photos > before.photos + 20);
     assert!(r.view().problems[0].contains("a repris seule"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_wifi_that_failed_at_power_on_is_tried_again() {
+    let (night, _) = setup(|_| {});
+    *night.state.hotspot_error.lock().unwrap() = Some("puce Wi-Fi occupée".into()); // seen by main at boot
+    let network = Arc::new(NetworkMock::failing(3));
+    let storage = StorageMock::new(night.capture.clone());
+    storage.mount().await.unwrap();
+    let orch = Orchestrator::new(night.state.clone(), CameraMock::with_pattern(SkyPattern::Dark), storage, night.system.clone())
+        .with_clock(clock())
+        .with_network(Box::new(Shared(network.clone())));
+    let run = tokio::spawn(async move { orch.run().await });
+    tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+    assert!(!network.is_ap_active() && night.state.hotspot_error.lock().unwrap().is_some());
+    tokio::time::sleep(std::time::Duration::from_secs(120)).await;
+    assert!(network.is_ap_active(), "the only way in must come back by itself");
+    assert!(night.state.hotspot_error.lock().unwrap().is_none(), "a version on trial can be confirmed");
+    assert_eq!(night.state.current_phase().await, Phase::Arm);
+    run.abort();
 }
