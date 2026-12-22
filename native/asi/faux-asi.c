@@ -1,0 +1,157 @@
+/*
+ * Fake ZWO library for the tests: a night sky seen by an "ASI585MC".
+ * Same functions as libASICamera2.so, no hardware. $AURION_FAUX_ASI points to
+ * a folder; files in it change the behaviour: "absente" (unplugged), "refus"
+ * (permission), "perdue" (every frame lost), "une-perdue" (removed after one
+ * lost frame), "bloquee" (the library never answers), "usb2", "mono".
+ */
+#define _DEFAULT_SOURCE
+#include <math.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "ASICamera2.h"
+
+#define BLACK 200 /* 12-bit ADU */
+static long gain, exposure = 10000, w = 3840, h = 2160, org_x, org_y;
+static double end;
+
+static const char *flag_path(const char *name)
+{
+	static char p[4096];
+	const char *d = getenv("AURION_FAUX_ASI");
+	snprintf(p, sizeof p, "%s/%s", d ? d : "/nonexistent", name);
+	return p;
+}
+static int flag(const char *name) { return access(flag_path(name), F_OK) == 0; }
+static double now(void)
+{
+	struct timespec t;
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return (double)t.tv_sec + (double)t.tv_nsec / 1e9;
+}
+
+int ASIGetNumOfConnectedCameras(void) { return flag("absente") ? 0 : 1; }
+ASI_ERROR_CODE ASIGetCameraProperty(ASI_CAMERA_INFO *i, int n)
+{
+	if (n != 0)
+		return ASI_ERROR_INVALID_INDEX;
+	memset(i, 0, sizeof *i);
+	strcpy(i->Name, flag("mono") ? "ZWO ASI585MM" : "ZWO ASI585MC");
+	i->MaxWidth = 3840;
+	i->MaxHeight = 2160;
+	i->IsColorCam = flag("mono") ? ASI_FALSE : ASI_TRUE;
+	i->BayerPattern = ASI_BAYER_RG;
+	i->PixelSize = 2.9;
+	i->BitDepth = 12;
+	i->IsUSB3Host = flag("usb2") ? ASI_FALSE : ASI_TRUE;
+	return ASI_SUCCESS;
+}
+ASI_ERROR_CODE ASIOpenCamera(int id) { (void)id; return flag("refus") ? ASI_ERROR_CAMERA_REMOVED : ASI_SUCCESS; }
+ASI_ERROR_CODE ASIInitCamera(int id) { (void)id; return ASI_SUCCESS; }
+ASI_ERROR_CODE ASICloseCamera(int id) { (void)id; return ASI_SUCCESS; }
+
+static const struct { ASI_CONTROL_TYPE t; long min, max; } CAPS[] = {
+	{ASI_GAIN, 0, 600}, {ASI_EXPOSURE, 32, 2000000000}, {ASI_OFFSET, 0, 80},
+	{ASI_BANDWIDTHOVERLOAD, 40, 100}, {ASI_TEMPERATURE, -500, 1000}, {ASI_HIGH_SPEED_MODE, 0, 1},
+};
+ASI_ERROR_CODE ASIGetNumOfControls(int id, int *n) { (void)id; *n = sizeof CAPS / sizeof *CAPS; return ASI_SUCCESS; }
+ASI_ERROR_CODE ASIGetControlCaps(int id, int i, ASI_CONTROL_CAPS *c)
+{
+	(void)id;
+	memset(c, 0, sizeof *c);
+	c->ControlType = CAPS[i].t;
+	c->MinValue = CAPS[i].min;
+	c->MaxValue = CAPS[i].max;
+	c->IsWritable = CAPS[i].t == ASI_TEMPERATURE ? ASI_FALSE : ASI_TRUE;
+	return ASI_SUCCESS;
+}
+ASI_ERROR_CODE ASIGetControlValue(int id, ASI_CONTROL_TYPE t, long *v, ASI_BOOL *a)
+{
+	(void)id;
+	*a = ASI_FALSE;
+	switch (t) {
+	case ASI_GAIN: *v = gain; break;
+	case ASI_EXPOSURE: *v = exposure; break;
+	case ASI_OFFSET: *v = 10; break;
+	case ASI_TEMPERATURE: *v = -125; break;
+	default: return ASI_ERROR_INVALID_CONTROL_TYPE;
+	}
+	return ASI_SUCCESS;
+}
+ASI_ERROR_CODE ASISetControlValue(int id, ASI_CONTROL_TYPE t, long v, ASI_BOOL a)
+{
+	(void)id, (void)a;
+	if (t == ASI_GAIN)
+		gain = v;
+	if (t == ASI_EXPOSURE)
+		exposure = v;
+	return ASI_SUCCESS;
+}
+ASI_ERROR_CODE ASISetROIFormat(int id, int ww, int hh, int bin, ASI_IMG_TYPE t)
+{
+	(void)id;
+	if (ww % 8 || hh % 2 || ww > 3840 || hh > 2160 || bin != 1 || t != ASI_IMG_RAW16)
+		return ASI_ERROR_INVALID_SIZE;
+	w = ww;
+	h = hh;
+	return ASI_SUCCESS;
+}
+ASI_ERROR_CODE ASISetStartPos(int id, int x, int y)
+{
+	(void)id;
+	if (x < 0 || y < 0 || x + w > 3840 || y + h > 2160)
+		return ASI_ERROR_OUTOF_BOUNDARY;
+	org_x = x;
+	org_y = y;
+	return ASI_SUCCESS;
+}
+ASI_ERROR_CODE ASIStartExposure(int id, ASI_BOOL dark)
+{
+	(void)id, (void)dark;
+	while (flag("bloquee"))
+		sleep(1);
+	end = now() + (double)exposure / 1e6;
+	return ASI_SUCCESS;
+}
+ASI_ERROR_CODE ASIStopExposure(int id) { (void)id; return ASI_SUCCESS; }
+ASI_ERROR_CODE ASIGetExpStatus(int id, ASI_EXPOSURE_STATUS *s)
+{
+	(void)id;
+	*s = now() < end ? ASI_EXP_WORKING : ASI_EXP_SUCCESS;
+	if (*s == ASI_EXP_SUCCESS && (flag("perdue") || flag("une-perdue"))) {
+		*s = ASI_EXP_FAILED;
+		unlink(flag_path("une-perdue"));
+	}
+	return ASI_SUCCESS;
+}
+/* Sky brighter towards the horizon, a green band, stars, noise */
+ASI_ERROR_CODE ASIGetDataAfterExp(int id, unsigned char *buf, long size)
+{
+	(void)id;
+	if (size < w * h * 2)
+		return ASI_ERROR_BUFFER_TOO_SMALL;
+	uint16_t *p = (uint16_t *)(void *)buf;
+	double light = (double)exposure / 1e6 * pow(10, (double)gain / 200);
+	uint32_t r = 12345;
+	for (long y = 0; y < h; y++)
+		for (long x = 0; x < w; x++) {
+			long sx = x + org_x, sy = y + org_y;
+			int c = (int)((sy & 1) + (sx & 1)); /* RGGB: 0 red, 1 green, 2 blue */
+			static const double sky[3] = {6, 10, 7};
+			double v = sky[c] * (1 + (double)sy / 2160);
+			double d = ((double)sy - 700) / 180;
+			if (c == 1)
+				v += 40 * exp(-d * d);
+			long cx = sx % 240 - 120, cy = sy % 180 - 90;
+			v += 900 * exp(-(double)(cx * cx + cy * cy) / 4.5);
+			r = r * 1664525u + 1013904223u;
+			v = BLACK + v * light + (double)(r >> 29) - 3.5;
+			p[y * w + x] = (uint16_t)((int)(v < 0 ? 0 : v > 4095 ? 4095 : v) << 4);
+		}
+	return ASI_SUCCESS;
+}

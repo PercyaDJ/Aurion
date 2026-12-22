@@ -122,6 +122,9 @@ vendu pour la HQ Camera annonce 140° de large.
 
 « Idéal », « correct » et « à éviter » sont des conseils de photographe, pas des mesures faites avec Aurion.
 
+**Une caméra astronomique USB ?** Aurion reconnaît la ZWO ASI585MC (capteur plus grand, pixels 3,5 fois plus grands en
+surface), mais **personne ne l'a encore essayée en vrai** : voir [docs/CAMERA_ZWO.md](docs/CAMERA_ZWO.md) avant tout achat.
+
 **Vous avez déjà une HQ Camera M12 ?** Gardez-la : c'est la version de la configuration testée. Regardez son objectif dans les deux tableaux : vers 2 à 4 mm et
 f/2.5 ou moins, il convient. Sinon, l'objectif M12 [2,7 mm f/2.5 pour HQ Camera](https://www.kubii.com/en/objectives-supports/3881-1694-m12-mount-lenses-for-official-hq-camera-3272496313767.html)
 (28,20 €, fisheye 140°) est fait pour elle.
@@ -349,4 +352,4 @@ Guides : [docs/GUIDE_DEVELOPPEMENT.md](docs/GUIDE_DEVELOPPEMENT.md), [docs/DAT.m
 
 ## Licence
 
-MIT
+MIT. La bibliothèque des caméras ZWO (`native/asi/`) est aussi sous licence MIT, © ZWO Company.

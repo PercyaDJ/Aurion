@@ -13,14 +13,14 @@ reste ce qu'il simule : la caméra, le Wi-Fi, la clé USB, l'horloge et la conso
       vraie mise à jour. Pourquoi deux cartes : [PROTOCOLE_TEST_PI5.md](PROTOCOLE_TEST_PI5.md), étape 0.
 - [ ] Deux clés USB de test, sans photo à garder.
 - [ ] Un testeur USB qui affiche les Wh.
-- [ ] La version 1.21.0 publiée (merge de la PR, puis accord donné à la publication dans GitHub Actions).
+- [ ] La dernière version publiée (merge de la PR, puis accord donné à la publication dans GitHub Actions).
 
 ## Matin : les fondations (environ 2 h)
 
 | N° | Essai | Réussi si | Plan |
 |---|---|---|---|
 | 1 | Allumer la carte TEST en 1.20.3, rejoindre le Wi-Fi, lancer la vérification d'Aurion | *Prêt*, une vraie photo et son RAW sur la clé | V1, V2 |
-| 2 | Mettre à jour depuis GitHub avec le partage de connexion du téléphone, attendre 5 min | *Diagnostics* affiche 1.21.0, réglages conservés, version confirmée | V12, V17, V18 |
+| 2 | Mettre à jour depuis GitHub avec le partage de connexion du téléphone, attendre 5 min | *Diagnostics* affiche la dernière version, réglages conservés, version confirmée | V12, V17, V18 |
 | 3 | Créer un mot de passe unique, enregistrer l'étiquette, scanner le QR code avec un autre téléphone | l'autre téléphone rejoint le Wi-Fi sans rien taper | nouveau |
 | 4 | Cocher *Photos de surveillance réduites*, lancer 10 min en *Aurores seulement*, regarder le journal | aucune ligne « small watch frame refused » | V20 |
 | 5 | Objectif vers une lampe forte, puis bouché, 5 min de nuit chacun | l'exposition baisse, puis remonte | nouveau |
@@ -41,6 +41,17 @@ reste ce qu'il simule : la caméra, le Wi-Fi, la clé USB, l'horloge et la conso
 |---|---|---|---|
 | 11 | Mesures d'énergie, séries 3 à 6 de [PROTOCOLE_ENERGIE.md](PROTOCOLE_ENERGIE.md) (8 h, un autre jour si besoin) | tableau rempli | E1 |
 | 12 | Une nuit complète dehors, sur batterie, avec les réglages habituels | bilan vert au réveil, Wh relevés | V1, E1 |
+
+## Si vous avez l'ASI585MC
+
+| N° | Essai | Réussi si | Plan |
+|---|---|---|---|
+| 13 | La brancher sur un port USB bleu, allumer, faire un aperçu de jour | *Caméra ZWO ASI585MC détectée*, image nette, couleurs crédibles | nouveau |
+| 14 | Lancer la vérification d'Aurion, puis ouvrir le RAW dans votre logiciel habituel | *Prêt*, RAW lisible, durée d'une photo notée | nouveau |
+| 15 | Nuit de 30 min ; débrancher la caméra 2 min, la rebrancher | les photos reprennent, le journal parle du câble | nouveau |
+| 16 | Une heure sur batterie, puis la même heure avec la HQ Camera | Wh relevés pour les deux caméras | E1 |
+
+Mode d'emploi : [CAMERA_ZWO.md](CAMERA_ZWO.md).
 
 ## Au retour
 

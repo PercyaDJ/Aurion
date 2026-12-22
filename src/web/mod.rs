@@ -303,6 +303,7 @@ impl AppState {
 pub fn build_router(state: AppState) -> Router<()> {
     let api = Router::new()
         .route("/api/status", get(api::get_status))
+        .route("/api/camera", get(api::get_camera))
         .route("/api/preflight", get(api::get_preflight))
         .route("/api/night/last", get(gallery::get_last_night))
         .route("/api/night/report", get(api::get_night_report))

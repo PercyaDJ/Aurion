@@ -6,7 +6,8 @@ use tokio::time::{timeout, Duration};
 use crate::core::models::{CaptureFormat, CaptureFrame, ExposureSettings, FrameMetadata};
 use crate::ports::camera::{CameraError, CameraPort};
 
-/// Raspberry Pi camera adapter using rpicam-still.
+/// Raspberry Pi camera adapter using rpicam-still, or `aurion zwo-still` when
+/// a ZWO USB camera is plugged in (see [`crate::camera`]).
 /// Uses async tokio::process::Command so captures never block the Tokio runtime.
 ///
 /// Requires: rpicam-apps installed on the Pi.
@@ -49,7 +50,7 @@ impl CameraRpi {
         if connected {
             info!("CameraRpi: rpicam-still detected");
         } else {
-            error!("CameraRpi: rpicam-still NOT found — camera unavailable");
+            error!("CameraRpi: rpicam-still NOT found: only a USB camera can work");
         }
 
         Self { connected, isp_denoise: "cdn_hq".into(), awb: "daylight".into(), immediate: false, small_watch: false.into() }
@@ -90,7 +91,9 @@ impl CameraRpi {
         raw: bool,
         metadata_path: &std::path::Path,
     ) -> Command {
-        let mut cmd = Command::new("rpicam-still");
+        let (program, first) = crate::camera::still_program();
+        let mut cmd = Command::new(program);
+        cmd.args(first);
         cmd.arg("--nopreview");
         cmd.arg("-o").arg(output_path);
         // Values really applied (exposure, gains) and sensor temperature
@@ -128,6 +131,11 @@ impl CameraRpi {
         cmd
     }
 
+    /// For the messages (`core::camera_info` reads them).
+    fn program_name() -> &'static str {
+        if crate::camera::is_zwo() { "zwo-still" } else { "rpicam-still" }
+    }
+
     /// Compute a safe async timeout. With long exposures libcamera needs
     /// several frames of the requested duration before the capture, so
     /// allow three times the shutter time plus 20 s of headroom.
@@ -153,7 +161,7 @@ impl CameraRpi {
 
     /// One JPEG, with these extra `rpicam-still` arguments.
     async fn take_jpg(&self, exposure: &ExposureSettings, extra: &[&str]) -> Result<CaptureFrame, CameraError> {
-        if !self.connected {
+        if !self.is_connected() {
             return Err(CameraError::NotConnected);
         }
 
@@ -172,13 +180,14 @@ impl CameraRpi {
             self.build_capture_command(exposure, &tmp_path_str, false, &Self::metadata_path()).args(extra).kill_on_drop(true).output(),
         )
         .await
-        .map_err(|_| CameraError::CaptureFailed(crate::core::camera_info::explain(&format!("rpicam-still timeout after {}s", timeout_secs))))?
+        .map_err(|_| CameraError::CaptureFailed(crate::core::camera_info::explain(&format!("{} timeout after {}s", Self::program_name(), timeout_secs))))?
         .map_err(|e| CameraError::CaptureFailed(e.to_string()))?;
 
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
             return Err(CameraError::CaptureFailed(format!(
-                "rpicam-still failed: {}",
+                "{} failed: {}",
+                Self::program_name(),
                 crate::core::camera_info::explain(&stderr)
             )));
         }
@@ -223,7 +232,7 @@ impl CameraPort for CameraRpi {
     }
 
     async fn capture_raw(&self, exposure: &ExposureSettings, _tmp_dir: &std::path::Path) -> Result<CaptureFrame, CameraError> {
-        if !self.connected {
+        if !self.is_connected() {
             return Err(CameraError::NotConnected);
         }
 
@@ -245,13 +254,14 @@ impl CameraPort for CameraRpi {
             self.build_capture_command(exposure, &tmp_jpg_str, true, &Self::metadata_path()).kill_on_drop(true).output(),
         )
         .await
-        .map_err(|_| CameraError::CaptureFailed(crate::core::camera_info::explain(&format!("rpicam-still RAW timeout after {}s", timeout_secs))))?
+        .map_err(|_| CameraError::CaptureFailed(crate::core::camera_info::explain(&format!("{} RAW timeout after {}s", Self::program_name(), timeout_secs))))?
         .map_err(|e| CameraError::CaptureFailed(e.to_string()))?;
 
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
             return Err(CameraError::CaptureFailed(format!(
-                "rpicam-still raw failed: {}",
+                "{} raw failed: {}",
+                Self::program_name(),
                 crate::core::camera_info::explain(&stderr)
             )));
         }
@@ -305,6 +315,6 @@ impl CameraPort for CameraRpi {
     }
 
     fn is_connected(&self) -> bool {
-        self.connected
+        self.connected || crate::camera::is_zwo()
     }
 }

@@ -110,6 +110,9 @@ preflight() {
   SERVICE_SRC=$(find_file "$HERE/deploy/aurion.service" "$HERE/../deploy/aurion.service") || die "aurion.service introuvable"
   UDEV_SRC=$(find_file "$HERE/deploy/99-aurion-usb.rules" "$HERE/../deploy/99-aurion-usb.rules") || die "règle udev introuvable"
   DEFAULT_CFG=$(find_file "$HERE/config/default.json" "$HERE/../config/default.json") || die "config/default.json introuvable"
+  # ZWO USB cameras: only in the release packages (arm64 program and library)
+  ASI_SRC=""
+  [[ -d "$HERE/asi" ]] && ASI_SRC="$HERE/asi"
   KEYS_SRC=$(find_file "$HERE/keys" "$HERE/../keys") || die "clés publiques (keys/) introuvables"
 }
 
@@ -120,7 +123,8 @@ install_packages() {
   # dosfstools / exfatprogs: repair of the USB key after a power cut
   # util-linux-extra: hwclock, to write the phone time into the RTC module
   # openssl: signature check of update packages by the root helper
-  local pkgs=(rpicam-apps iw nftables rfkill dosfstools exfatprogs curl util-linux-extra openssl)
+  # libusb: ZWO USB cameras
+  local pkgs=(rpicam-apps libusb-1.0-0 iw nftables rfkill dosfstools exfatprogs curl util-linux-extra openssl)
   if systemctl is-active --quiet NetworkManager 2>/dev/null; then
     pkgs+=(dnsmasq-base)
   else
@@ -203,6 +207,15 @@ install_files() {
   fi
   install -o root -g root -m 0755 "$BINARY" "$INSTALL_DIR/aurion.new"
   mv -fT "$INSTALL_DIR/aurion.new" "$INSTALL_DIR/aurion"
+
+  if [[ -n "$ASI_SRC" ]]; then
+    install -d -o root -g root -m 0755 "$INSTALL_DIR/asi"
+    install -o root -g root -m 0755 "$ASI_SRC/aurion-asi" "$INSTALL_DIR/asi/aurion-asi.new"
+    install -o root -g root -m 0644 "$ASI_SRC/libASICamera2.so" "$INSTALL_DIR/asi/libASICamera2.so.new"
+    mv -fT "$INSTALL_DIR/asi/aurion-asi.new" "$INSTALL_DIR/asi/aurion-asi"
+    mv -fT "$INSTALL_DIR/asi/libASICamera2.so.new" "$INSTALL_DIR/asi/libASICamera2.so"
+    install -o root -g root -m 0644 "$ASI_SRC/LICENCE-ZWO.txt" "$INSTALL_DIR/asi/"
+  fi
 
   install -D -o root -g root -m 0755 "$HELPER_SRC" "$HELPER"
   # Project public keys: the helper only installs update packages they signed

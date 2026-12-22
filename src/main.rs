@@ -31,6 +31,12 @@ enum Commands {
     Simulate,
     /// Check the configuration file and print it (password masked)
     CheckConfig,
+    /// One photo from a ZWO USB camera, with the options of rpicam-still
+    #[command(hide = true)]
+    ZwoStill {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
     /// Measure the CPU cost of the image treatments on this machine
     Bench {
         #[arg(long, default_value_t = 4056)]
@@ -166,6 +172,12 @@ async fn main() -> anyhow::Result<()> {
     let paths = Paths::from_config_dir(&config_dir(&cli));
 
     match cli.command {
+        Commands::ZwoStill { args } => {
+            if let Err(e) = aurion::cli::zwo_still::run(&args) {
+                eprintln!("{}", e);
+                std::process::exit(1);
+            }
+        }
         // ─── RUN: production mode ───────────────────────────
         Commands::Run => {
             tracing::info!("Aurion {}: production mode (config: {})", aurion::VERSION, paths.config_file.display());

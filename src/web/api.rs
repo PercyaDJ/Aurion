@@ -94,7 +94,7 @@ pub async fn get_status(State(state): State<AppState>) -> Json<StatusResponse> {
     }
     if crate::core::lens::stars_trail(config.capture.focal_length_mm, config.capture.aperture, config.exposure.shutter_max_us) {
         let n = config.capture.aperture.unwrap_or(crate::core::lens::DEFAULT_APERTURE);
-        let max = crate::core::lens::npf_max_exposure_s(config.capture.focal_length_mm, n, crate::core::lens::HQ_CAMERA_PIXEL_UM);
+        let max = crate::core::lens::npf_max_exposure_s(config.capture.focal_length_mm, n, crate::camera::pixel_um());
         warnings.push(format!("Pose maximale au-delà de la règle NPF ({:.0} s pour cet objectif) : risque d'étoiles filées", max));
     }
 
@@ -291,7 +291,7 @@ pub fn bytes_per_capture(config: &AppConfig, images: &[(String, u64)]) -> u64 {
     // Typical: JPEG ~4 MB, night DNG 12 to 15 MB (field measurement);
     // replaced by the real sizes after the first night.
     let jpg = avg("jpg", 4_000_000);
-    let dng = avg("dng", 14_000_000);
+    let dng = avg("dng", crate::camera::typical_dng_bytes());
     use crate::core::models::OutputFormat::*;
     let thumb = 20_000;
     match config.capture.output_format {
@@ -329,6 +329,16 @@ pub async fn camera_detected(state: &AppState) -> bool {
             return ok;
         }
     }
+    if crate::camera::is_zwo() {
+        let found = crate::camera::detect_zwo().await;
+        if let Err(e) = &found {
+            tracing::warn!("Caméra USB ZWO : {}", crate::core::camera_info::explain(e));
+        }
+        let ok = found.is_ok();
+        *state.camera_models.write().await = found.map(|z| vec![z.name]).unwrap_or_default();
+        *state.camera_check.write().await = Some((std::time::Instant::now(), ok));
+        return ok;
+    }
     let out = crate::sys::run("rpicam-hello", &["--list-cameras"], Duration::from_secs(15)).await;
     let ok = out.as_ref().map(|o| o.contains("Available cameras") && !o.contains("No cameras")).unwrap_or(false);
     *state.camera_models.write().await =
@@ -362,6 +372,30 @@ pub fn camera_check_for(detected: bool, models: &[String]) -> Check {
     }
 }
 
+/// Same check for a ZWO USB camera (`None`: plugged in but not answering).
+pub fn zwo_check(camera: Option<&crate::camera::ZwoCamera>) -> Check {
+    use crate::core::camera_info::CameraFailure;
+    let Some(z) = camera else {
+        return check("camera", "error", "Caméra USB ne répond pas", CameraFailure::UsbLost.advice());
+    };
+    if !z.color {
+        return check("camera", "error", format!("{} : caméra monochrome", z.name), CameraFailure::UsbMono.advice());
+    }
+    let title = format!("Caméra {} détectée", z.name);
+    if !z.usb3 {
+        return check("camera", "warn", title,
+            "Elle est sur un port USB 2 : chaque photo met plus longtemps à arriver. Utilisez un port USB bleu (USB 3) \
+             du Raspberry Pi, et le câble fourni avec la caméra.");
+    }
+    check("camera", "ok", title, format!("Caméra USB, {} x {} pixels de {} µm.", z.sensor_width, z.sensor_height,
+        z.pixel_um.to_string().replace('.', ",")))
+}
+
+/// Camera in use, for the settings page (pixel size of the NPF rule).
+pub async fn get_camera() -> Json<serde_json::Value> {
+    Json(serde_json::json!({ "name": crate::camera::instrument(), "pixel_um": crate::camera::pixel_um() }))
+}
+
 /// Everything the user must know before leaving the camera for the night,
 /// in plain words, ordered by importance.
 pub async fn get_preflight(State(state): State<AppState>) -> Json<Preflight> {
@@ -372,7 +406,10 @@ pub async fn get_preflight(State(state): State<AppState>) -> Json<Preflight> {
 
     // Camera
     let detected = camera_detected(&state).await;
-    checks.push(camera_check_for(detected, &state.camera_models.read().await));
+    checks.push(match crate::camera::is_zwo() {
+        true => zwo_check(crate::camera::zwo().filter(|_| detected).as_ref()),
+        false => camera_check_for(detected, &state.camera_models.read().await),
+    });
 
     // USB key and capacity
     let health = crate::sys::storage_health(&mount);
@@ -554,8 +591,7 @@ async fn rpicam_still(
     let gain = crate::core::exposure::rpicam_gain(settings.iso);
     let out = output.to_string_lossy().to_string();
     let timeout = Duration::from_secs(settings.shutter_us.div_ceil(1_000_000) * 3 + 20);
-    crate::sys::run(
-        "rpicam-still",
+    crate::camera::still(
         // Small EXIF thumbnail: the auto-exposure meters it, not the 12 MP image
         &["--nopreview", "-o", &out, "-t", "100", "--shutter", &shutter, "--gain", &gain, "--awb", awb,
           "--thumb", "320:240:90"],
@@ -684,7 +720,7 @@ pub async fn focus_shot(State(state): State<AppState>, body: Option<Json<FocusRe
         let args = focus::rpicam_args(&tmp.to_string_lossy(), &awb, shutter_us, gain);
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let timeout = Duration::from_secs(shutter_us.div_ceil(1_000_000) * 3 + 20);
-        if let Err(e) = crate::sys::run("rpicam-still", &args, timeout).await {
+        if let Err(e) = crate::camera::still(&args, timeout).await {
             return err(StatusCode::INTERNAL_SERVER_ERROR, format!("Caméra indisponible : {}", crate::core::camera_info::explain(&e))).into_response();
         }
         match tokio::fs::read(&tmp).await {
@@ -1045,7 +1081,7 @@ pub async fn capture_darks(
                 temp_source,
                 hot_k,
                 date_obs: started,
-                instrument: "Raspberry Pi HQ Camera (IMX477)".into(),
+                instrument: crate::camera::instrument(),
             };
             build_master_dark(&st, &mount_root, series.files, params).await;
         }
@@ -1102,8 +1138,7 @@ async fn dark_series(
         let _ = std::fs::remove_file(&tmp_dng);
         let _ = std::fs::remove_file(&tmp_meta);
         let timeout = Duration::from_secs(shutter_us.div_ceil(1_000_000) * 3 + 20);
-        let res = crate::sys::run(
-            "rpicam-still",
+        let res = crate::camera::still(
             &["--nopreview", "--raw", "-o", &out, "-t", "100", "--shutter", &shutter, "--gain", &gain,
               "--awb", "daylight", "--denoise", "off", "--thumb", "none",
               "--metadata", &meta, "--metadata-format", "json"],

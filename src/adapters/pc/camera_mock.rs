@@ -126,7 +126,7 @@ impl CameraMock {
                 256 + frame.data[(i * 3 + c) as usize] as u16 * 14
             })
             .collect();
-        crate::core::dng::test_dng_bytes(w, h, &px, &crate::core::dng::TestDngOptions::default())
+        crate::core::dng::test_dng_bytes(w, h, &px, &crate::core::dng::DngLayout::default())
     }
 
     /// Captures take their exposure time, like the real sensor.

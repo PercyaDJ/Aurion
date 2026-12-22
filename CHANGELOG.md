@@ -1,5 +1,19 @@
 # Journal des versions
 
+## 1.22.0
+
+**Nouvelle caméra : ZWO ASI585MC** (et les caméras couleur USB de la même marque)
+- Branchée en USB, elle est reconnue et prend les photos à la place de la HQ Camera, sans réglage. Aperçu, mise au point,
+  nuit, RAW, darks et vérification fonctionnent de la même façon. Mode d'emploi et limites : [CAMERA_ZWO.md](docs/CAMERA_ZWO.md).
+- Son logiciel est livré avec Aurion et tourne à part : s'il plante ou se bloque, la nuit continue.
+- Câble débranché en pleine nuit : les photos reprennent dès que la caméra répond, et le journal dit quoi vérifier.
+- Caméra en panne la nuit (HQ Camera aussi) : les attentes entre les essais commencent à 30 secondes et montent
+  jusqu'à 5 minutes. Avant : 5 minutes dès la première.
+- La règle NPF (étoiles filées) et la place sur la clé tiennent compte de la caméra branchée.
+
+**À faire sur le matériel** : jamais essayée sur une vraie caméra. Essais 13 à 16 de la
+[fiche de janvier](docs/ESSAIS_JANVIER_2027.md).
+
 ## 1.21.0
 
 Objectif : une nuit qui survit aux pannes et le dit au réveil, une batterie mieux employée, et deux failles fermées.

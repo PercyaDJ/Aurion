@@ -303,7 +303,7 @@ n'est presque jamais écrite.
 | Blocage | watchdog systemd (`WatchdogSec=180`, battement toutes les 30 s) et watchdog matériel ; depuis la 1.21.0, plus de battement si la nuit dépasse l'échéance de son étape (`AppState::night_is_alive`) |
 | Clé USB perdue pendant la nuit | nouvel essai toutes les 30 s (`orchestrator::recover_key`), arrêt propre après 30 min |
 | Sous-tension persistante | `aurion-power-watch` : 3 contrôles de suite, puis `sync` et extinction propre |
-| Caméra en panne | 5 échecs consécutifs : pause 5 min puis nouvel essai, la nuit continue |
+| Caméra en panne | 5 échecs consécutifs : pauses de 30 s, 1, 2 puis 5 min entre les essais, la nuit continue |
 
 Énergie : analyse sur miniature, aucun ré-encodage par défaut, Wi-Fi coupé la nuit, Bluetooth, audio et LED
 désactivés, services inutiles arrêtés, 2 threads, rafraîchissement de l'interface suspendu quand l'écran du

@@ -918,21 +918,18 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
             Err(e) => e,
         };
         let n = failures.failure();
-        let (kind, label, pause_msg) = if wants_raw {
-            ("RAW", "Capture RAW echouee", "5 erreurs RAW consecutives - pause 5min")
-        } else {
-            ("JPG", "Capture echouee", "5 erreurs consecutives - pause 5min")
-        };
+        let (kind, label) = if wants_raw { ("RAW", "Capture RAW echouee") } else { ("JPG", "Capture echouee") };
         let fail_msg = format!("CAPTURE ECHEC {}: {} ({}/{})", kind, e, n, MAX_CAMERA_FAILURES);
         error!("Orchestrator: {}", fail_msg);
         self.log(&format!("{}: {} ({}/{})", label, e, n, MAX_CAMERA_FAILURES)).await;
         files.text(&fail_msg);
         if failures.needs_pause() {
-            self.log(pause_msg).await;
-            files.text(pause_msg);
-            warn!("Orchestrator: 5 consecutive camera errors → pausing 5min for auto-recovery");
-            sleep(Duration::from_secs(300)).await;
-            failures.reset();
+            let pause = failures.start_pause();
+            let pause_msg = format!("{} erreurs consecutives ({}) - pause {} s", MAX_CAMERA_FAILURES, kind, pause.as_secs());
+            self.log(&pause_msg).await;
+            files.text(&pause_msg);
+            warn!("Orchestrator: {}", pause_msg);
+            sleep(pause).await;
         }
         sleep(Duration::from_secs(5)).await;
         None
@@ -1755,7 +1752,7 @@ pub fn exposure_controller(config: &AppConfig) -> ExposureController {
 /// (NPF rule, `core::lens`), in µs.
 fn npf_us(config: &AppConfig) -> Option<u64> {
     let n = config.capture.aperture.unwrap_or(crate::core::lens::DEFAULT_APERTURE);
-    let s = crate::core::lens::npf_max_exposure_s(config.capture.focal_length_mm, n, crate::core::lens::HQ_CAMERA_PIXEL_UM);
+    let s = crate::core::lens::npf_max_exposure_s(config.capture.focal_length_mm, n, crate::camera::pixel_um());
     s.is_finite().then(|| (s * 1e6).round() as u64)
 }
 
@@ -1994,15 +1991,22 @@ impl AuroraConfirmation {
 /// Camera failures in a row before a recovery pause.
 pub const MAX_CAMERA_FAILURES: u32 = 5;
 
+/// Recovery pauses, one after the other until a photo succeeds: short at
+/// first (a USB cable knocked by the wind costs 30 s of aurora, not 5 min).
+const CAMERA_PAUSES_SECS: [u64; 4] = [30, 60, 120, 300];
+
 #[derive(Debug, Clone, Default)]
 pub struct CameraFailures {
     count: u32,
     total: u64,
+    /// Pauses since the last photo.
+    pauses: usize,
 }
 
 impl CameraFailures {
     pub fn success(&mut self) {
         self.count = 0;
+        self.pauses = 0;
     }
 
     /// Record a failure; returns the number in a row.
@@ -2021,8 +2025,12 @@ impl CameraFailures {
         self.count >= MAX_CAMERA_FAILURES
     }
 
-    pub fn reset(&mut self) {
+    /// Length of the pause to make now; the count starts again after it.
+    pub fn start_pause(&mut self) -> Duration {
+        let secs = CAMERA_PAUSES_SECS[self.pauses.min(CAMERA_PAUSES_SECS.len() - 1)];
         self.count = 0;
+        self.pauses += 1;
+        Duration::from_secs(secs)
     }
 }
 
@@ -2285,8 +2293,11 @@ mod tests {
             f.failure();
         }
         assert!(f.needs_pause());
-        f.reset();
+        let pauses: Vec<u64> = (0..5).map(|_| f.start_pause().as_secs()).collect();
+        assert_eq!(pauses, [30, 60, 120, 300, 300]);
         assert!(!f.needs_pause());
+        f.success();
+        assert_eq!(f.start_pause().as_secs(), 30, "a photo makes the next pause short again");
     }
 
     #[test]

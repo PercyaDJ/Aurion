@@ -368,9 +368,10 @@
         }
 
         // NPF rule (Frédéric Michaud, Société Astronomique du Havre), simplified
-        // form: t = (35 N + 30 p) / f, p = 1.55 µm for the HQ Camera (same
-        // formula as core::lens on the server)
-        const PIXEL_UM = 1.55;
+        // form: t = (35 N + 30 p) / f (same formula as core::lens on the
+        // server); p = 1.55 µm for the HQ Camera, else given by /api/camera
+        let PIXEL_UM = 1.55;
+        fetch('/api/camera').then(r => r.json()).then(c => { PIXEL_UM = c.pixel_um; updateNpf(); }).catch(() => {});
         let customFocal = 2.7;
         function lensFocal() {
             const v = document.getElementById('lensFocal').value;

@@ -24,14 +24,30 @@ echo "▶ Compilation $TARGET (release)"
 CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=aarch64-linux-gnu-gcc \
   cargo build --release --locked --features rpi --target "$TARGET"
 
+# ZWO USB cameras: a small glibc program next to the static binary (the ZWO
+# library only exists for glibc), see native/asi/README.md
+echo "▶ Programme des caméras USB ZWO"
+ASI=target/asi-arm64
+mkdir -p "$ASI"
+( cd native/asi && sha256sum --check --quiet SHA256SUMS )
+aarch64-linux-gnu-gcc -std=c11 -O2 -Wall -Wextra -Werror -D_FORTIFY_SOURCE=2 -fstack-protector-strong \
+  -fPIE -pie -Wl,-z,relro,-z,now -s -o "$ASI/aurion-asi" native/asi/aurion-asi.c -ldl
+# Raspberry Pi OS Bookworm has glibc 2.36: nothing newer may be required
+if aarch64-linux-gnu-objdump -T "$ASI/aurion-asi" | grep -E 'GLIBC_2\.(3[7-9]|[4-9][0-9])'; then
+  echo "aurion-asi demande une glibc trop récente"; exit 1
+fi
+
 echo "▶ Assemblage de $NAME"
-rm -rf "$OUT" && mkdir -p "$OUT/deploy" "$OUT/config" "$OUT/keys"
+rm -rf "$OUT" && mkdir -p "$OUT/deploy" "$OUT/config" "$OUT/keys" "$OUT/asi"
 install -m 0755 "target/$TARGET/release/aurion" "$OUT/aurion"
 install -m 0755 scripts/install.sh "$OUT/install.sh"
 install -m 0755 scripts/aurion-helper "$OUT/aurion-helper"
 install -m 0644 deploy/aurion.service deploy/99-aurion-usb.rules "$OUT/deploy/"
 install -m 0644 config/default.json "$OUT/config/"
 install -m 0644 keys/*.pub "$OUT/keys/"
+install -m 0755 "$ASI/aurion-asi" "$OUT/asi/aurion-asi"
+install -m 0644 native/asi/libASICamera2-arm64.so "$OUT/asi/libASICamera2.so"
+install -m 0644 native/asi/LICENCE-ZWO.txt "$OUT/asi/"
 cat >"$OUT/LISEZMOI.txt" <<TXT
 # Aurion $VERSION pour Raspberry Pi (64 bits)
 
@@ -70,7 +86,7 @@ Architecture: arm64
 Maintainer: PercyaDJ <noreply@users.noreply.github.com>
 Section: graphics
 Priority: optional
-Depends: bash, sudo, iw, nftables, rfkill, dosfstools, exfatprogs, curl, util-linux-extra
+Depends: bash, sudo, iw, nftables, rfkill, dosfstools, exfatprogs, curl, util-linux-extra, libusb-1.0-0, libstdc++6
 Recommends: rpicam-apps | rpicam-apps-lite, network-manager | hostapd, dnsmasq-base | dnsmasq
 Description: Caméra autonome d'aurores boréales pour Raspberry Pi
  Hotspot Wi-Fi, interface web pour smartphone, capture RAW/JPEG de nuit

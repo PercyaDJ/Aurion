@@ -11,7 +11,7 @@
 set -euo pipefail
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 ICI="$REPO/tests/banc"
-SCENARIOS=(nuit coupure gel maj pleine wifi expedition)
+SCENARIOS=(nuit coupure gel maj pleine wifi expedition asi)
 [[ $# -gt 0 ]] && SCENARIOS=("$@")
 W=$(mktemp -d)
 IMAGE=aurion-banc
@@ -45,6 +45,12 @@ paquet() {
   cp "$2"/deploy/aurion.service "$2"/deploy/99-aurion-usb.rules "$p/deploy/"
   cp "$2/config/default.json" "$p/config/"
   cp "$W/banc.pub" "$p/keys/"
+  if [[ -d "$2/native/asi" ]]; then # vrai programme de capture, fausse bibliothèque ZWO
+    mkdir -p "$p/asi"
+    cc -std=c11 -O2 -o "$p/asi/aurion-asi" "$2/native/asi/aurion-asi.c" -ldl
+    cc -std=c11 -O2 -shared -fPIC -o "$p/asi/libASICamera2.so" "$2/native/asi/faux-asi.c" -lm
+    cp "$2/native/asi/LICENCE-ZWO.txt" "$p/asi/"
+  fi
   tar -C "$p" --owner=0 --group=0 -czf "$W/$1.tar.gz" .
   signer "$W/$1.tar.gz" "$W/$1.sig"
 }
@@ -141,6 +147,28 @@ scenario_nuit() {
   attendre 90 "rallumé, interface joignable" "curl -fsS http://127.0.0.1:8080/api/status"
   verifier "bilan : la clé perdue est signalée" 'curl -fsS http://127.0.0.1:8080/api/night/report | grep -q "Clé USB perdue"'
   verifier "nuit finie : pas de reprise" 'test ! -e /opt/aurion/config/night.json'
+}
+
+# Caméra USB ZWO à la place de la caméra à nappe, débranchée en pleine nuit
+scenario_asi() {
+  demarrer neuf
+  dans 'mkdir -p /banc/asi /banc/usb/2-1; echo 03c3 >/banc/usb/2-1/idVendor; echo ASI585MC >/banc/usb/2-1/product
+        mkdir -p /etc/systemd/system/aurion.service.d
+        printf "[Service]\nEnvironment=AURION_USB_DIR=/banc/usb AURION_FAUX_ASI=/banc/asi\n" >/etc/systemd/system/aurion.service.d/banc.conf
+        systemctl daemon-reload; systemctl restart aurion'
+  attendre 60 "caméra USB reconnue" 'curl -fsS http://127.0.0.1:8080/api/preflight | grep -q "Caméra ZWO ASI585MC détectée"'
+  verifier "aperçu par la caméra USB" 'curl -fsS -m 60 -X POST http://127.0.0.1:8080/api/preview/capture -o /dev/null'
+  regler 0.07
+  lancer_nuit
+  verifier "photos prises par la caméra USB" 'grep -qa "ZWO ASI585MC" $(ls /mnt/capture/sessions/*/JPG/*.jpg | head -1)'
+  dans 'touch /banc/asi/absente'
+  attendre 40 "câble débranché : le journal dit quoi faire" 'grep -q "La caméra USB ne répond pas" /banc/journal.txt'
+  sleep 10
+  local avant; avant=$(photos)
+  dans 'mv /banc/asi/absente /banc/asi/rebranchee'
+  attendre 90 "câble rebranché : les photos reprennent" "test \$(find /mnt/capture/sessions -path '*/JPG/*.jpg' | wc -l) -gt $((avant + 3))"
+  verifier "un seul programme tient la caméra" 'test $(pgrep -c aurion-asi) -le 1'
+  eteint 300
 }
 
 # Alimentation coupée en pleine nuit, puis rallumage sans téléphone

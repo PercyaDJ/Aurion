@@ -163,6 +163,83 @@ pub fn build_exif_with_thumbnail(thumb: &[u8], little_endian: bool) -> Vec<u8> {
     seg
 }
 
+/// Exposure data written in a JPEG made by Aurion itself.
+#[derive(Debug, Clone)]
+pub struct ExifPhoto {
+    pub make: String,
+    pub model: String,
+    /// `YYYY:MM:DD HH:MM:SS`, local time.
+    pub date_time: String,
+    pub exposure_us: u64,
+    pub iso: u32,
+}
+
+/// APP1 EXIF segment of a photo, with an optional thumbnail (a small JPEG;
+/// left out when the segment would exceed the 64 kB of the format).
+pub fn build_exif(photo: &ExifPhoto, thumb: Option<&[u8]>) -> Vec<u8> {
+    type Entry = (u16, u16, u32, Vec<u8>);
+    let long = |v: u32| v.to_le_bytes().to_vec();
+    let text = |tag: u16, t: &str| -> Entry {
+        let mut v: Vec<u8> = t.bytes().filter(|b| (32..127).contains(b)).take(64).collect();
+        v.push(0);
+        (tag, 2, v.len() as u32, v)
+    };
+    // One IFD at `at`: entries, then the values longer than 4 bytes
+    let ifd = |at: usize, entries: &[Entry], next: u32| -> Vec<u8> {
+        let mut out = (entries.len() as u16).to_le_bytes().to_vec();
+        let mut extra = Vec::new();
+        let extra_at = at + 2 + entries.len() * 12 + 4;
+        for (tag, typ, count, data) in entries {
+            out.extend_from_slice(&tag.to_le_bytes());
+            out.extend_from_slice(&typ.to_le_bytes());
+            out.extend_from_slice(&count.to_le_bytes());
+            if data.len() <= 4 {
+                let mut inline = data.clone();
+                inline.resize(4, 0);
+                out.extend_from_slice(&inline);
+            } else {
+                out.extend_from_slice(&((extra_at + extra.len()) as u32).to_le_bytes());
+                extra.extend_from_slice(data);
+                if extra.len() % 2 == 1 {
+                    extra.push(0);
+                }
+            }
+        }
+        out.extend_from_slice(&next.to_le_bytes());
+        out.extend_from_slice(&extra);
+        out
+    };
+    let thumb = thumb.filter(|t| t.len() < 60_000);
+    let ifd0 = |exif_at: u32, next: u32| {
+        ifd(8, &[text(0x010F, &photo.make), text(0x0110, &photo.model),
+            text(0x0131, &format!("Aurion {}", crate::VERSION)), text(0x0132, &photo.date_time),
+            (0x8769, 4, 1, long(exif_at))], next)
+    };
+    let exposure = [(photo.exposure_us.min(u32::MAX as u64) as u32).to_le_bytes(), 1_000_000u32.to_le_bytes()].concat();
+    let exif_at = 8 + ifd0(0, 0).len();
+    let exif = ifd(exif_at, &[
+        (0x829A, 5, 1, exposure),
+        (0x8827, 3, 1, (photo.iso.min(65_535) as u16).to_le_bytes().to_vec()),
+        (0x9000, 7, 4, b"0230".to_vec()),
+        text(0x9003, &photo.date_time),
+    ], 0);
+    let ifd1_at = exif_at + exif.len();
+    let mut tiff = b"II*\0\x08\0\0\0".to_vec();
+    tiff.extend(ifd0(exif_at as u32, if thumb.is_some() { ifd1_at as u32 } else { 0 }));
+    tiff.extend(exif);
+    if let Some(t) = thumb {
+        let data_at = ifd1_at + 2 + 3 * 12 + 4;
+        tiff.extend(ifd(ifd1_at, &[(0x0103, 3, 1, vec![6, 0]), (0x0201, 4, 1, long(data_at as u32)),
+            (0x0202, 4, 1, long(t.len() as u32))], 0));
+        tiff.extend_from_slice(t);
+    }
+    let mut seg = vec![0xFF, 0xE1];
+    seg.extend_from_slice(&((2 + 6 + tiff.len()) as u16).to_be_bytes());
+    seg.extend_from_slice(b"Exif\0\0");
+    seg.extend(tiff);
+    seg
+}
+
 /// Insert an APP1 segment right after the SOI of `jpeg`.
 pub fn insert_segment(jpeg: &[u8], segment: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(jpeg.len() + segment.len());

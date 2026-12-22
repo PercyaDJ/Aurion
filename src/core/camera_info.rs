@@ -58,6 +58,14 @@ pub enum CameraFailure {
     Timeout,
     Memory,
     NotInstalled,
+    /// USB camera (ZWO): not found, or lost during the photo.
+    UsbLost,
+    /// USB camera seen, but Aurion may not open it.
+    UsbRefused,
+    /// ZWO library or its program missing or unusable.
+    UsbLibrary,
+    /// Monochrome USB camera.
+    UsbMono,
 }
 
 impl CameraFailure {
@@ -74,6 +82,15 @@ impl CameraFailure {
                 revient, envoyez le rapport (Diagnostics).",
             CameraFailure::NotInstalled => "Logiciel de la caméra (rpicam-apps) absent : regravez la carte SD \
                 avec l'image Aurion.",
+            CameraFailure::UsbLost => "La caméra USB ne répond pas : débranchez puis rebranchez son câble, directement \
+                sur un port bleu (USB 3) du Raspberry Pi, sans rallonge ni multiprise USB. Un câble long ou fin, ou \
+                une alimentation trop faible, suffit à la perdre.",
+            CameraFailure::UsbRefused => "La caméra USB est vue mais ne s'ouvre pas : débranchez puis rebranchez son \
+                câble. Si cela dure, réinstallez Aurion (accès USB non autorisé).",
+            CameraFailure::UsbLibrary => "Logiciel de la caméra USB absent ou inutilisable : mettez Aurion à jour avec \
+                le paquet complet (Diagnostics), ou regravez la carte SD avec l'image Aurion.",
+            CameraFailure::UsbMono => "Caméra monochrome : Aurion ne gère que les caméras couleur (nom en MC) pour \
+                l'instant.",
         }
     }
 }
@@ -82,7 +99,21 @@ impl CameraFailure {
 /// `rpicam-still`, or Aurion's own wrapping of it).
 pub fn classify(text: &str) -> Option<CameraFailure> {
     let t = text.to_ascii_lowercase();
-    if t.contains("no cameras available") {
+    // ZWO camera first: its messages come from `aurion-asi` and `zwo-still`
+    if t.contains("asi: camera not opened") || t.contains("asi: camera not initialised") {
+        Some(CameraFailure::UsbRefused)
+    } else if t.contains("asi: library unusable") || t.contains("asi: program missing") || t.contains("aurion-asi: no such file") {
+        Some(CameraFailure::UsbLibrary)
+    } else if t.contains("asi: monochrome") {
+        Some(CameraFailure::UsbMono)
+    } else if t.contains("asi: no camera")
+        || t.contains("asi: camera lost")
+        || t.contains("asi: exposure")
+        || t.contains("asi: library stopped")
+        || (t.contains("zwo-still") && (t.contains("timeout after") || t.contains("délai dépassé")))
+    {
+        Some(CameraFailure::UsbLost)
+    } else if t.contains("no cameras available") {
         Some(CameraFailure::NoCamera)
     } else if t.contains("failed to acquire camera") || t.contains("pipeline handler in use by another process") {
         Some(CameraFailure::Busy)
@@ -158,6 +189,13 @@ mod tests {
             ("ERROR: dmaHeap allocation failure for rpicam-apps0", CameraFailure::Memory),
             ("ERROR: *** failed to allocate capture buffers for stream ***", CameraFailure::Memory),
             ("rpicam-still: No such file or directory (os error 2)", CameraFailure::NotInstalled),
+            ("asi: no camera (code 0)", CameraFailure::UsbLost),
+            ("asi: exposure failed (code 3)", CameraFailure::UsbLost),
+            ("zwo-still timeout after 32s", CameraFailure::UsbLost),
+            ("zwo-still: délai dépassé (32 s)", CameraFailure::UsbLost),
+            ("asi: camera not opened (code 5)", CameraFailure::UsbRefused),
+            ("asi: library unusable: libusb-1.0.so.0: cannot open shared object file", CameraFailure::UsbLibrary),
+            ("asi: monochrome: ZWO ASI585MM", CameraFailure::UsbMono),
         ];
         for (text, kind) in cases {
             assert_eq!(classify(text), Some(kind), "{}", text);
