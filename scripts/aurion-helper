@@ -480,8 +480,15 @@ cmd_mount_usb() {
 }
 
 cmd_umount_usb() {
-  run sync
-  if have systemd-umount; then run systemd-umount "$MOUNT_POINT"; else run umount "$MOUNT_POINT"; fi
+  # Asked at each attempt to get a lost key back: nothing mounted is fine
+  if [[ "$DRYRUN" != "1" ]] && ! findmnt -n "$MOUNT_POINT" >/dev/null; then
+    echo "aucune clé montée"; return 0
+  fi
+  run timeout 10 sync || true
+  if have systemd-umount && run systemd-umount "$MOUNT_POINT"; then return 0; fi
+  # File still open on a key pulled out: detached anyway, so that it can be
+  # mounted again
+  run umount "$MOUNT_POINT" || run umount -l "$MOUNT_POINT"
 }
 
 # ─── Prepare a new USB key (erase + exFAT) ───────────────────

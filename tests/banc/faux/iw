@@ -1,0 +1,3 @@
+#!/bin/sh
+[ -e /run/faux-ap ] && printf 'Interface wlan0\n\ttype AP\n'
+exit 0

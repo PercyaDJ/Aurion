@@ -5,6 +5,8 @@ Effort : S (moins d'une demi-journée), M (1 à 2 jours), L (plus).
 
 ## Validation sur le matériel (P0)
 
+Ordre conseillé, sur une journée et une nuit : [ESSAIS_JANVIER_2027.md](ESSAIS_JANVIER_2027.md).
+
 | ID | Action | Effort | Critère de réussite |
 |---|---|---|---|
 | V1 | Premier essai complet sur le Pi : installation avec l'image carte SD (docs/GUIDE_DEMARRAGE.md), hotspot, portail captif iOS et Android, preview, darks, nuit courte en mode minuteur (0,5 h) | S | Wi-Fi visible, page ouverte seule, DNG + JPEG + miniatures sur la clé, `sudo journalctl -u aurion` sans erreur |

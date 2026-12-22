@@ -662,7 +662,9 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
         }
         // Open files would prevent the key from being unmounted
         files.logger = None;
-        if night.key.needs_remount() {
+        // Also when it is "not available": a damaged key is turned read-only by
+        // Linux and stays mounted, and only comes back once unmounted
+        if night.key.needs_remount() || !self.storage.is_available() {
             let _ = self.storage.unmount().await;
         }
         let path = PathBuf::from(&config.storage.mount_point);

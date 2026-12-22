@@ -1039,6 +1039,8 @@ enum Fault {
     Unplugged,
     /// Still mounted, but every write fails until it is mounted again.
     Refuses,
+    /// Turned read-only by Linux: mounted but unusable, until unmounted.
+    ReadOnly,
 }
 
 /// A key with a fault from `from` to `to` (since the creation).
@@ -1048,14 +1050,18 @@ struct FaultyKey {
     start: Instant,
     from: Duration,
     to: Duration,
+    unmounted: std::sync::atomic::AtomicBool,
 }
 
 impl FaultyKey {
     fn new(night: &Night, fault: Fault, from: u64, to: u64) -> Self {
         let inner = StorageMock::new(night.capture.clone());
-        Self { inner, fault, start: Instant::now(), from: Duration::from_secs(from), to: Duration::from_secs(to) }
+        Self { inner, fault, start: Instant::now(), from: Duration::from_secs(from), to: Duration::from_secs(to), unmounted: false.into() }
     }
     fn faulty(&self) -> bool {
+        if self.fault == Fault::ReadOnly {
+            return self.start.elapsed() >= self.from && !self.unmounted.load(std::sync::atomic::Ordering::Relaxed);
+        }
         (self.from..self.to).contains(&self.start.elapsed())
     }
 }
@@ -1069,6 +1075,9 @@ impl StoragePort for FaultyKey {
         self.inner.mount().await
     }
     async fn unmount(&self) -> Result<(), StorageError> {
+        if self.start.elapsed() >= self.to {
+            self.unmounted.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
         self.inner.unmount().await
     }
     fn info(&self) -> Result<StorageInfo, StorageError> {
@@ -1084,7 +1093,7 @@ impl StoragePort for FaultyKey {
         Ok(())
     }
     fn is_available(&self) -> bool {
-        !(self.faulty() && self.fault == Fault::Unplugged) && self.inner.is_available()
+        !(self.faulty() && self.fault != Fault::Refuses) && self.inner.is_available()
     }
 }
 
@@ -1104,7 +1113,7 @@ fn report(night: &Night) -> NightReport {
 
 #[tokio::test(start_paused = true)]
 async fn a_key_pulled_out_then_back_continues_the_same_night() {
-    for fault in [Fault::Unplugged, Fault::Refuses] {
+    for fault in [Fault::Unplugged, Fault::Refuses, Fault::ReadOnly] {
         let (night, _) = setup(|_| {});
         let key = FaultyKey::new(&night, fault, 600, 900); // 5 min
         run_with(&night, CameraMock::with_pattern(SkyPattern::Dark), key).await;

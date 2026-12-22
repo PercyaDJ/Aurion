@@ -14,6 +14,8 @@ Objectif : une nuit qui survit aux pannes et le dit au réveil, une batterie mie
 **Stabilité**
 - Clé USB débranchée ou en panne la nuit : Aurion la remonte seul et continue dans le même dossier. Sans clé pendant
   30 minutes, il s'éteint proprement pour garder la batterie.
+- Clé abîmée passée en lecture seule par Linux : démontée puis remontée. Défaut trouvé par le nouveau banc d'essai
+  virtuel (`tests/banc/`), qui installe Aurion comme sur un Pi et joue pannes, coupures et mises à jour.
 - Une nuit figée est relancée : jusqu'ici, le programme se déclarait vivant même si la nuit n'avançait plus.
 - Ciel saturé (blanc) : l'exposition baisse vraiment. L'analyse ignorait les pixels saturés et pouvait rester bloquée
   sur une image toute blanche.
@@ -27,8 +29,8 @@ Objectif : une nuit qui survit aux pannes et le dit au réveil, une batterie mie
 - La première photo suit la confirmation de l'aurore, sans attendre une minute de plus.
 - Photos de surveillance réduites : option expérimentale des *Réglages experts*, désactivée, gain à mesurer.
 
-**À faire sur le matériel** : rien de cette version n'a encore tourné sur un Pi (V18 à V20 du
-[plan d'action](docs/PLAN_ACTION.md)). [Protocole de mesure de l'énergie](docs/PROTOCOLE_ENERGIE.md) à suivre avec un
+**À faire sur le matériel** : rien de cette version n'a encore tourné sur un Pi. Liste des essais :
+[mi-janvier 2027](docs/ESSAIS_JANVIER_2027.md). [Protocole de mesure de l'énergie](docs/PROTOCOLE_ENERGIE.md) à suivre avec un
 testeur USB ; le processus caméra permanent attend ses résultats.
 
 ## 1.20.3

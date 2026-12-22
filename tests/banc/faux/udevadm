@@ -1,0 +1,9 @@
+#!/bin/bash
+# Fausse règle udev : monte la clé (image disque) si elle est « branchée »
+# (/banc/cle-branchee), par systemd-mount comme aurion-helper usb-add.
+[[ "$1" == "trigger" ]] || exit 0
+[[ -e /banc/cle-branchee ]] || exit 0
+mountpoint -q /mnt/capture && exit 0
+# Clé abîmée : Linux la passe en lecture seule (/banc/cle-lecture-seule)
+acces=rw; [[ -e /banc/cle-lecture-seule ]] && acces=ro
+systemd-mount --no-block --collect --fsck=no -t ext4 -o "$acces,loop,noatime" /banc/cle.img /mnt/capture
