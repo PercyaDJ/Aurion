@@ -9,6 +9,7 @@ pub mod validate;
 pub mod denoise;
 pub mod jpeg;
 pub mod night;
+pub mod night_report;
 pub mod layout;
 pub mod dark_reminder;
 pub mod time;

@@ -42,6 +42,12 @@ const darkReminder = {
 };
 fs.writeFileSync(path.join(configDir, 'dark_reminder.json'), JSON.stringify(darkReminder));
 
+// The same night, with a key that came loose
+fs.writeFileSync(path.join(configDir, 'night_report.json'), JSON.stringify({
+  night: '2026-03-05_21-30', stop: 'time_up', photos: 412, auroras: 37, remounts: 1, save_failures: 2,
+  timed_photos: 2, capture_ms_sum: 28200, exposure_ms_sum: 20000,
+}));
+
 // ─── Server ─────────────────────────────────────────────────
 const server = spawn(binary, ['--config-dir', configDir, 'serve', '--port', String(port)], {
   stdio: ['ignore', 'pipe', 'pipe'],
@@ -146,6 +152,20 @@ try {
     assert(await page.locator('#darkReminder').isHidden(), 'still hidden after reload');
   });
 
+  await step('accueil : bilan de la nuit, puis vu', async () => {
+    await page.goto(base + '/index.html');
+    await page.waitForSelector('#nightReport:not([hidden])');
+    const text = await page.textContent('#nightReport');
+    for (const part of ['À vérifier', '412 photos', '37 avec aurore', 'Clé USB perdue puis retrouvée', '2 photos prises', '14,1 s, dont 10 s']) {
+      assert(text.includes(part), `"${part}" missing: ${text}`);
+    }
+    await page.click('#reportDismissBtn');
+    await page.waitForSelector('#nightReport[hidden]', { state: 'attached' });
+    await page.reload();
+    await page.waitForLoadState('networkidle');
+    assert(await page.locator('#nightReport').isHidden(), 'still hidden after reload');
+  });
+
   await step('accueil : résumé de la dernière nuit et lien RAW', async () => {
     await page.goto(base + '/index.html');
     await page.waitForSelector('#lastNight:not([hidden])');
@@ -178,7 +198,7 @@ try {
     await page.click('#onboarding .btn-primary');
     await page.waitForSelector('.toast.error');
     assert(JSON.parse(fs.readFileSync(path.join(configDir, 'aurion.json'), 'utf8')).network.password === 'aurora2024', 'short password refused');
-    await page.click('#onboarding .btn-outline');
+    await page.click('#skipPasswordBtn');
     assert(await page.locator('#onboarding').isHidden(), 'later hides the banner');
   });
 
@@ -199,6 +219,47 @@ try {
     assert(await page.locator('#wifiQrPanel [data-qr]').isVisible(), 'QR shown on demand');
     const saved = JSON.parse(fs.readFileSync(path.join(configDir, 'aurion.json'), 'utf8'));
     assert(saved.network.password === 'MonMotDePasse2026', 'password saved');
+  });
+
+  await step('accueil : mot de passe unique et étiquette à imprimer', async () => {
+    const file = path.join(configDir, 'aurion.json');
+    // Same page, factory password again
+    await page.evaluate(() => { document.getElementById('onboarding').hidden = false; });
+    await page.click('#uniquePasswordBtn');
+    const first = await page.inputValue('#newWifiPassword');
+    await page.click('#uniquePasswordBtn');
+    const pw = await page.inputValue('#newWifiPassword');
+    assert(/^[a-hjkmnp-z2-9]{4}(-[a-hjkmnp-z2-9]{4}){2}$/.test(pw) && pw !== first, `${first} ${pw}`);
+    await page.click('#onboarding .btn-primary');
+    await page.waitForFunction(p => document.querySelector('#wifiQrPanel [data-password]')?.textContent === p, pw);
+    const [download] = await Promise.all([page.waitForEvent('download'), page.click('#wifiQrPanel [data-label]')]);
+    assert(download.suggestedFilename() === 'etiquette-aurion.png', download.suggestedFilename());
+    const png = fs.readFileSync(await download.path());
+    assert(png.length > 5000 && png.readUInt32BE(16) === 1000 && png.readUInt32BE(20) === 460, 'label size');
+    if (process.env.AURION_LABEL_OUT) fs.writeFileSync(process.env.AURION_LABEL_OUT, png);
+    const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+    assert(saved.network.password === pw, 'unique password saved');
+    // The other steps expect the previous one
+    await page.evaluate(async () => {
+      const cfg = await (await apiFetch('/api/config')).json();
+      cfg.network.password = 'MonMotDePasse2026';
+      await apiFetch('/api/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cfg) });
+    });
+  });
+
+  await step('réglages : économie de batterie enregistrée et relue', async () => {
+    const read = () => JSON.parse(fs.readFileSync(path.join(configDir, 'aurion.json'), 'utf8'));
+    await page.goto(base + '/settings.html');
+    await page.waitForLoadState('networkidle');
+    assert(await page.inputValue('#watchAgain') === '45' && await page.inputValue('#idleOff') === '60', 'defaults');
+    await page.selectOption('#watchAgain', '0');
+    await page.selectOption('#idleOff', '180');
+    await page.evaluate(() => saveSettings());
+    await page.waitForSelector('.toast.success');
+    assert(read().detection.watch_again_minutes === 0 && read().power.idle_off_minutes === 180, 'saved');
+    await page.reload();
+    await page.waitForLoadState('networkidle');
+    assert(await page.inputValue('#watchAgain') === '0' && await page.inputValue('#idleOff') === '180', 'read back');
   });
 
   await step('réglages rapides : sauvegarde et persistance', async () => {

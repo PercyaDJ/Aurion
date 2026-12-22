@@ -328,7 +328,7 @@ fn now_text() -> String {
 }
 
 fn board_model() -> String {
-    std::fs::read("/proc/device-tree/model")
+    std::fs::read(crate::sys::model_file())
         .map(|m| String::from_utf8_lossy(&m).trim_end_matches('\0').trim().to_string())
         .unwrap_or_else(|_| if cfg!(feature = "rpi") { "Raspberry Pi".into() } else { "PC (dev)".into() })
 }
@@ -649,6 +649,11 @@ pub async fn get_report(State(state): State<AppState>) -> Response {
     match &stored.wake {
         Some(w) => r.push_str(&format!("{} : {} {}\n", w.at, if w.ok { "OK" } else { "ÉCHEC" }, w.detail)),
         None => r.push_str("jamais testé\n"),
+    }
+    r.push_str("\n== Dernière nuit ==\n");
+    match crate::core::night_report::NightReport::load(&state.paths.night_report) {
+        Some(n) => r.push_str(&format!("{} : {}\n", n.night.as_deref().unwrap_or("-"), n.text())),
+        None => r.push_str("aucun bilan (déjà lu ou aucune nuit)\n"),
     }
     r.push_str("\n== Journal ==\n");
     for l in logs.iter().rev().take(200).rev() {

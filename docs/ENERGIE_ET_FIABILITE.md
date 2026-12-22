@@ -12,14 +12,17 @@
 | Services inutiles arrêtés (bluetooth, ModemManager, triggerhappy) | `install.sh` | moins de réveils |
 | Runtime limité à 2 threads | `main.rs` | moins de réveils CPU |
 | Journaux en RAM | `install.sh` | pas d'écriture sur la carte SD |
-| Surveillance (*Aurores seulement*) : petite photo JPEG par minute, aucun RAW tant que l'aurore n'est pas confirmée ; processeur au minimum | `orchestrator`, `aurion-helper power-profile watch` | moins de calcul et d'écriture par photo de surveillance |
+| Surveillance (*Aurores seulement*) : une photo JPEG par minute (12 Mpx par défaut, seule sa vignette est analysée), aucun RAW tant que l'aurore n'est pas confirmée ; processeur au minimum | `orchestrator`, `aurion-helper power-profile watch` | moins de calcul et d'écriture par photo de surveillance |
+| *Aurores seulement* : retour en surveillance 45 min après la dernière aurore (réglable, 0 = jamais) | `orchestrator::watch_again` (1.21.0) | plus de capture à la suite jusqu'au matin pour une aurore de 10 minutes |
+| Photos de surveillance réduites (2028×1520, même cadrage), option des *Réglages experts*, désactivée par défaut | `capture_watch`, `capture.small_watch` (1.21.0) | gain **non mesuré** : voir [PROTOCOLE_ENERGIE.md](PROTOCOLE_ENERGIE.md) |
+| Caméra oubliée allumée : extinction après 1 h sans utilisation hors nuit (réglable, 0 = jamais). En expédition, seulement si le Pi 5 a pu programmer son réveil | `orchestrator::idle_power_off` (1.21.0) | la batterie ne se vide plus au fond du sac |
 | Port Ethernet coupé la nuit sans câble | `aurion-helper power-profile` | un circuit de moins alimenté |
 | Rien le jour : extinction à la fin de chaque nuit ; Pi 5 éteint jusqu'au soir (réveil par son horloge) au lieu d'attendre allumé | `orchestrator`, `aurion-helper rtc-wake` | toute la batterie sert aux nuits (détail : GUIDE_EXPEDITION.md) |
 | Interface : rafraîchissement suspendu quand l'écran du téléphone est éteint ou l'onglet caché | `js/common.js` (`aurionPoll`) | moins de requêtes, moins de réveils du Pi pendant la préparation |
 
 Pour aller plus loin (non appliqué automatiquement, faute de mesure sur le matériel) : débrancher l'écran HDMI, limiter la fréquence CPU
 (`arm_freq`), utiliser un Pi 4 plutôt qu'un Pi 5 (consommation au repos plus faible). Ordres de grandeur et mesure :
-voir PLAN_ACTION.md (tâche E1, mesure réelle avec un testeur USB).
+voir [PROTOCOLE_ENERGIE.md](PROTOCOLE_ENERGIE.md) (tâche E1, mesure réelle avec un testeur USB).
 
 ## 2. Coupures de courant : ce qui est garanti
 
@@ -33,6 +36,9 @@ voir PLAN_ACTION.md (tâche E1, mesure réelle avec un testeur USB).
 | Carte SD | journaux en RAM, `noatime`, pas de mises à jour automatiques | très peu d'écritures, donc très peu de risque |
 | Batterie qui s'épuise | arrêt propre sur sous-tension persistante (3 contrôles de suite) | `sync` puis extinction |
 | Blocage du système | watchdog matériel (redémarrage) et watchdog systemd (relance du service) | reprise automatique |
+| Nuit figée alors que le programme répond encore (1.21.0) | le battement envoyé à systemd s'arrête si la nuit n'avance plus : chaque étape a une échéance (15 min de plus que sa durée prévue) | relance du service, puis reprise de la nuit |
+| Clé USB débranchée ou qui refuse les écritures (1.21.0) | nouvel essai de montage toutes les 30 s, journaux rouverts, numérotation continuée ; rien n'est écrit sur la carte SD à la place | la nuit continue ; après 30 min sans clé, arrêt propre pour garder la batterie |
+| Bilan de la nuit (1.21.0) | `night_report.json`, écrit toutes les 30 min et à la fin | l'accueil dit au réveil si tout s'est bien passé, et sinon pourquoi |
 | Nuit interrompue (batterie vide, changée, câble arraché) | `night.json` écrit au lancement, supprimé en fin normale | au redémarrage : Wi-Fi 5 min (annulable depuis le téléphone), puis la nuit reprend seule jusqu'à la fin prévue, 3 fois au plus, **dans le même dossier avec la numérotation qui continue** |
 | Fichiers incomplets d'une coupure (`.nom.part`) | jamais listés, supprimés au démarrage de la nuit suivante | la clé ne se remplit pas de fichiers inutilisables |
 | Plusieurs semaines de photos | un dossier par nuit (création de fichiers rapide même avec des dizaines de milliers d'images), galerie limitée aux images récentes par requête | pas de ralentissement ni de page figée au fil de l'expédition |

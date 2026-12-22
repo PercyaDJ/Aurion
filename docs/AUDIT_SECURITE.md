@@ -32,6 +32,8 @@ Surfaces analysées : API HTTP (42 routes, dont 9 de portail captif), pages web,
 | S11 | Faible | Pas d'en-têtes de sécurité, pas de limite de taille | CSP, `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy` ; corps limité à 1 Mo (128 Mo pour la mise à jour) | `security_headers_present`, `oversized_body_rejected` |
 | S12 | Faible | Config écrite en place, lisible par tous | écriture atomique (fsync + renommage), droits 0600 | `test_save_is_atomic_and_private` |
 | S13 | Faible | Réglage de l'heure : chaîne libre passée à `date -s` | époque Unix bornée (2024 à 2100), fuseau vérifié dans `/usr/share/zoneinfo` | `time_sync_rules`, `helper_test.sh` |
+| S14 | Critique | la sauvegarde de la version précédente (`/var/lib/aurion/prev`) était dans le dossier personnel du compte du service sur l'image : ce compte pouvait remplacer le helper sauvegardé, que `aurion-rollback.service` lance en root | état du helper dans `/var/lib/aurion-systeme`, 0700 root (1.21.0) | `helper_test.sh`, `install_test.sh` |
+| S15 | Critique | le dossier `/opt/aurion` appartenait au service, et root y exécutait `aurion --version` et y écrivait des marqueurs : programme remplacé ou lien symbolique suivi en root | dossier et programme à root ; mise à jour par fichier revérifiée par le helper (`app-install`) ; écriture par fichier temporaire et renommage ; version installée lue sous le compte du service (1.21.0) | `helper_test.sh`, `install_test.sh` |
 
 ## 3. Revue de la 1.6.0
 
@@ -81,21 +83,25 @@ et clé de secours) ; en 1.13.0, le paquet de mise à jour est revérifié par l
 ## 4. Le helper root (`scripts/aurion-helper`)
 
 Seul programme exécutable en root par le service. Principes :
-- une liste fermée de commandes (`ap-start`, `ap-stop`, `wifi-scan`, `wifi-connect`, `set-time`, `set-timezone`, `shutdown`, `rtc-wake`, `power-profile`, `mount-usb`, `umount-usb`, `usb-add`, `usb-format`, `app-update`, `app-rollback`, `version`) ;
+- une liste fermée de commandes (`ap-start`, `ap-stop`, `wifi-scan`, `wifi-connect`, `set-time`, `set-timezone`, `shutdown`, `rtc-wake`, `power-profile`, `mount-usb`, `umount-usb`, `usb-add`, `usb-format`, `app-update`, `app-install`, `app-confirm`, `app-ack`, `app-rollback`, `version`) ;
 - chaque argument validé par expression régulière avant usage ;
 - secrets lus sur l'entrée standard ;
 - `PATH` et `LC_ALL` fixés ; `umask 077` ;
 - les crochets de test (`AURION_HELPER_DRYRUN`, `AURION_ENV_FILE`) sont ignorés dès qu'il est appelé via sudo.
 
 Depuis la 1.13.0, `app-update <paquet> <signature>` installe un paquet de mise à jour, fichiers système compris. C'est
-la seule commande qui écrit du code exécuté en root : elle copie d'abord paquet et signature dans son propre dossier
-(`/var/lib/aurion/update`, 0700) pour qu'ils ne puissent plus changer, puis vérifie la signature avec `openssl` et les
+la seule commande qui remplace le helper lui-même : elle copie d'abord paquet et signature dans son propre dossier
+(`/var/lib/aurion-systeme/update`, 0700) pour qu'ils ne puissent plus changer, puis vérifie la signature avec `openssl` et les
 clés de `/usr/local/share/aurion/keys` (root, 0644). Le service ne peut ni fournir ni modifier ces clés ; une
 interface compromise ne peut donc installer qu'un paquet publié par le projet. Taille limitée à 64 Mo, liens
 symboliques refusés, contenu attendu contrôlé, sauvegarde des fichiers remplacés avant installation.
 `app-rollback` remet cette sauvegarde (lancé par le helper sauvegardé lorsqu'il existe).
 
-107 cas testés en mode simulation (dont les injections et 25 pour les paquets de mise à jour : paquet altéré, autre
+Depuis la 1.21.0 (helper version 6), une version signée mais antérieure à la 1.21.0 est refusée : elle rouvrirait S14 et
+S15. Seule exception : revenir à la version que la 1.21.0 vient de remplacer, tant qu'aucune autre mise à jour n'a été
+faite.
+
+130 cas testés en mode simulation (dont les injections et 25 pour les paquets de mise à jour : paquet altéré, autre
 clé, signature tronquée, lien symbolique, paquet incomplet, retour arrière complet). Incident pendant la revue : un test lancé en root a réellement réglé
 l'horloge du conteneur de développement ; le test a été remplacé par une commande sans effet réel et le mode simulation
 n'écrit plus rien dans `/run`.
@@ -293,7 +299,7 @@ Réévaluation : à chaque relevé Lysbor (release ou renvoi manuel) ; tout corr
 
 | Risque | Niveau | Pourquoi il reste | Piste |
 |---|---|---|---|
-| Image carte SD : mot de passe Wi-Fi d'usine commun (`aurora2024`) jusqu'à ce que l'utilisateur le change | Moyen | choix d'accessibilité pour un public non technique (le mot de passe est imprimé dans le guide). Depuis la 1.6.0, l'accueil propose de le changer dès la première connexion (appliqué aussitôt) et la vérification avant la nuit le signale en orange. L'installation par script ou paquet génère toujours un mot de passe unique | rendre le changement obligatoire avant la première nuit, si le terrain montre que l'encadré est ignoré |
+| Image carte SD : mot de passe Wi-Fi d'usine commun (`aurora2024`) jusqu'à ce que l'utilisateur le change | Moyen | choix d'accessibilité pour un public non technique (le mot de passe est imprimé dans le guide). Depuis la 1.6.0, l'accueil propose de le changer dès la première connexion, et depuis la 1.21.0 d'en créer un unique avec son étiquette à imprimer (appliqué aussitôt) et la vérification avant la nuit le signale en orange. L'installation par script ou paquet génère toujours un mot de passe unique | rendre le changement obligatoire avant la première nuit, si le terrain montre que l'encadré est ignoré |
 | Réinitialisation du mot de passe par un fichier sur la clé USB | Faible | qui peut brancher une clé et rallumer le Pi a de toute façon l'accès physique (carte SD, photos) ; le fichier n'agit qu'une fois et la remise à zéro est journalisée | aucune |
 | Pas d'authentification applicative | Moyen | choix d'ergonomie : le Wi-Fi WPA2 fait office de clé | PIN optionnel (plan d'action A3) |
 | Hotspot en WPA2-PSK (pas WPA3) | Faible | compatibilité avec tous les téléphones | option WPA3-SAE |

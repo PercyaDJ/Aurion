@@ -113,6 +113,7 @@ async fn start_hotspot(state: &AppState) {
             tracing::warn!("Failed to start Wi-Fi AP: {} — continuing", e);
             state.add_log(format!("Hotspot Wi-Fi non démarré: {}", e)).await;
             *state.hotspot_error.lock().unwrap() = Some(e.to_string());
+            return; // tried again by the orchestrator
         }
     }
     if let Some(up) = aurion::sys::uptime_secs() {
@@ -226,6 +227,7 @@ async fn main() -> anyhow::Result<()> {
                     .with_isp_denoise(&cfg.capture.denoise.isp_denoise)
                     .with_awb(&cfg.capture.awb)
                     .with_immediate(cfg.capture.immediate)
+                    .with_small_watch(cfg.capture.small_watch)
             };
             #[cfg(not(feature = "rpi"))]
             let camera = aurion::adapters::pc::CameraMock::synthetic();
@@ -271,9 +273,17 @@ async fn main() -> anyhow::Result<()> {
                 _ = async {
                     // systemd watchdog (WatchdogSec in aurion.service)
                     let mut interval = tokio::time::interval(std::time::Duration::from_secs(30));
+                    let mut reported = false;
                     loop {
                         interval.tick().await;
-                        sd_notify("WATCHDOG=1");
+                        // Only while the night moves on: a frozen one is
+                        // restarted by systemd, then resumes (night.json)
+                        if state.night_is_alive() {
+                            sd_notify("WATCHDOG=1");
+                        } else if !reported {
+                            tracing::error!("La nuit ne progresse plus : le service va être relancé");
+                            reported = true;
+                        }
                     }
                 } => {}
                 _ = shutdown_signal() => {

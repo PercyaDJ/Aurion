@@ -213,15 +213,76 @@ async function aurionWifiQr(password, ssid) {
     return URL.createObjectURL(await res.blob());
 }
 
-function aurionQrPanel(container, url) {
+// Mot de passe unique, facile à recopier : 3 groupes de 4 caractères sans
+// ceux qui se confondent (0/o, 1/l/i). 31 signes, 12 tirages : 59 bits.
+function aurionNewPassword() {
+    const signs = 'abcdefghjkmnpqrstuvwxyz23456789';
+    const out = [];
+    while (out.length < 12) {
+        const b = crypto.getRandomValues(new Uint8Array(1))[0];
+        if (b < 248) out.push(signs[b % 31]); // 248 = 8 x 31 : aucun signe favorisé
+    }
+    return [0, 4, 8].map(i => out.slice(i, i + 4).join('')).join('-');
+}
+
+// Étiquette à coller sur le boîtier : image faite par le téléphone (rien ne
+// sort d'Aurion), à enregistrer puis à imprimer.
+async function aurionLabelImage(qrUrl, net) {
+    const img = new Image();
+    img.src = qrUrl;
+    await img.decode();
+    const c = document.createElement('canvas');
+    c.width = 1000;
+    c.height = 460;
+    const g = c.getContext('2d');
+    g.fillStyle = '#fff';
+    g.fillRect(0, 0, c.width, c.height);
+    g.imageSmoothingEnabled = false;
+    g.drawImage(img, 30, 30, 400, 400);
+    g.fillStyle = '#000';
+    const line = (text, y, font) => {
+        let size = font;
+        do { g.font = `${size >= 40 ? 'bold ' : ''}${size}px sans-serif`; size -= 2; } while (g.measureText(text).width > 520 && size > 14);
+        g.fillText(text, 460, y);
+    };
+    line('Aurion', 90, 56);
+    line('Wi-Fi : ' + net.ssid, 160, 34);
+    line('Mot de passe :', 220, 28);
+    line(net.password, 270, 40);
+    line('Puis ouvrir :', 340, 28);
+    line(location.origin, 385, 34);
+    return new Promise((ok, ko) => c.toBlob(b => b ? ok(b) : ko(new Error('image impossible')), 'image/png'));
+}
+
+async function aurionSaveLabel(qrUrl, net) {
+    try {
+        const url = URL.createObjectURL(await aurionLabelImage(qrUrl, net));
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'etiquette-aurion.png';
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (e) {
+        showToast('Étiquette impossible : ' + e.message + '. Notez le mot de passe.', 'error');
+    }
+}
+
+function aurionQrPanel(container, url, net) {
     if (!container || !url) return;
-    container.innerHTML = '<p class="muted small">Pour connecter un autre téléphone : il suffit de scanner ce code ' +
+    container.innerHTML = (net ? '<p>Votre mot de passe : <b data-password style="font-size:1.15rem;"></b></p>' +
+        '<button class="btn btn-primary btn-block" type="button" data-label style="margin-bottom:0.75rem;">Enregistrer l\'étiquette (image)</button>' +
+        '<p class="muted small">À imprimer et à coller dans le boîtier : elle porte le QR code et le mot de passe.</p>' : '') +
+        '<p class="muted small">Pour connecter un autre téléphone : il suffit de scanner ce code ' +
         'avec son appareil photo.</p>' +
         '<button class="btn btn-outline" type="button" data-qr-toggle>Afficher le QR code du Wi-Fi</button>' +
         '<div data-qr hidden style="margin-top:0.75rem;text-align:center;">' +
         '<img alt="QR code du Wi-Fi Aurion" style="width:100%;max-width:280px;background:#fff;padding:8px;border-radius:8px;">' +
         '<p class="muted small">Ce code contient le mot de passe : ne le montrez qu\'aux personnes de confiance.</p></div>';
     container.querySelector('img').src = url;
+    if (net) {
+        container.querySelector('[data-password]').textContent = net.password;
+        container.querySelector('[data-label]').onclick = () => aurionSaveLabel(url, net);
+    }
     const btn = container.querySelector('[data-qr-toggle]');
     const box = container.querySelector('[data-qr]');
     btn.onclick = () => {

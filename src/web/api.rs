@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::core::dark_reminder::DarkReminder;
 use crate::core::config::{AppConfig, Preset, DEFAULT_WIFI_PASSWORD, PASSWORD_MASK};
 use crate::core::models::Phase;
+use crate::core::night_report::{NightReport, ReportView};
 use crate::core::validate;
 use crate::web::AppState;
 
@@ -245,6 +246,8 @@ pub struct Preflight {
     pub detection_gate: Option<String>,
     /// Aurora priority or twilight ramp in force (night in progress).
     pub exposure_program: Option<String>,
+    /// Powers off after this many minutes without use (`None`: never).
+    pub idle_off_minutes: Option<u32>,
 }
 
 fn check(id: &'static str, level: &'static str, title: impl Into<String>, detail: impl Into<String>) -> Check {
@@ -389,19 +392,23 @@ pub async fn get_preflight(State(state): State<AppState>) -> Json<Preflight> {
             checks.push(check("usb", "error", "Clé USB absente",
                 "Branchez une clé USB (512 Go conseillés pour plusieurs nuits de RAW)."));
         }
-    } else if let Some((_, free)) = crate::sys::disk_usage(&mount) {
+    } else if let Some((total, free)) = crate::sys::disk_usage(&mount) {
+        let usable = crate::core::orchestrator::usable_bytes(total, free, config.storage.critical_percent as f64);
         let m = mount.clone();
         let (images, rate) = tokio::task::spawn_blocking(move || crate::web::gallery::capacity_inputs(&m))
             .await
             .unwrap_or_default();
         // Measured throughput of the last night first, model otherwise
         let hours = match rate {
-            Some(bytes_per_hour) if bytes_per_hour > 0.0 => round1(free as f64 / bytes_per_hour),
-            _ => capacity_hours(&config, free, bytes_per_capture(&config, &images), measured_capture_secs(&state, &config)),
+            Some(bytes_per_hour) if bytes_per_hour > 0.0 => round1(usable as f64 / bytes_per_hour),
+            _ => capacity_hours(&config, usable, bytes_per_capture(&config, &images), measured_capture_secs(&state, &config)),
         };
         capacity = Some(hours);
         let free_gb = free as f64 / 1e9;
-        if hours < planned {
+        if usable == 0 {
+            checks.push(check("usb", "error", "Clé USB pleine",
+                "La nuit s'arrêterait aussitôt. Videz la clé (Photos) ou branchez-en une autre."));
+        } else if hours < planned {
             checks.push(check("usb", "warn", format!("Place limitée : environ {} de capture", fmt_hours(hours)),
                 format!("{:.0} Go libres pour une nuit prévue de {}. Libérez de la place (Photos) ou espacez les prises.", free_gb, fmt_hours(planned))));
         } else {
@@ -494,6 +501,7 @@ pub async fn get_preflight(State(state): State<AppState>) -> Json<Preflight> {
         auto_start_blocked,
         nights_capacity,
         wake_capable,
+        idle_off_minutes: Some(config.power.idle_off_minutes).filter(|&m| m > 0 && state.system_actions && !config.expedition.enabled),
         detection_gate: state.detection_gate.read().await.clone(),
         exposure_program: state.exposure_program.read().await.clone(),
     })
@@ -1203,6 +1211,17 @@ pub async fn dismiss_dark_reminder(State(state): State<AppState>) -> StatusCode 
     StatusCode::NO_CONTENT
 }
 
+/// How the last night went (home screen), or null.
+pub async fn get_night_report(State(state): State<AppState>) -> Json<Option<ReportView>> {
+    Json(NightReport::load(&state.paths.night_report).map(|r| r.view()))
+}
+
+/// The report was read.
+pub async fn dismiss_night_report(State(state): State<AppState>) -> StatusCode {
+    let _ = std::fs::remove_file(&state.paths.night_report);
+    StatusCode::NO_CONTENT
+}
+
 // ─── Disconnect ────────────────────────────────────────────
 
 /// Start the night: the orchestrator notices the DISCONNECT phase, waits
@@ -1665,13 +1684,11 @@ pub fn validate_update_binary(data: &[u8]) -> Result<(), String> {
 
 /// Upload a new Aurion binary from the phone.
 ///
-/// 1. multipart field `binary`, ELF + architecture check
-/// 2. written next to the current binary (`.new`), made executable and
-///    test-run with `--version`
-/// 3. current binary kept as `.prev`, new binary atomically renamed in place
-/// 4. the process exits: systemd (`Restart=always`) starts the new version
-///
-/// No root access is needed: the binary belongs to the service user.
+/// 1. multipart field `binary`, ELF + architecture check, signature check
+/// 2. handed over to the root helper (`app-install`), which checks the
+///    signature again, test-runs it, keeps the current one as `.prev` and
+///    puts it in place: the service cannot write its own program
+/// 3. the process exits: systemd (`Restart=always`) starts the new version
 pub async fn system_update(
     State(state): State<AppState>,
     mut multipart: axum::extract::Multipart,
@@ -1715,6 +1732,15 @@ pub(crate) async fn install_binary(state: &AppState, data: &[u8], signature: &[u
     validate_update_binary(data)?;
     // Only the project's releases: signed with the release (or backup) key
     crate::web::signing::verify(data, signature, &state.update.trusted_keys)?;
+    if crate::web::update::helper_installs(state).await {
+        let version = crate::web::update::helper_install_files(state, "app-install", data, signature).await?;
+        let version = version.lines().last().unwrap_or("").trim().to_string();
+        state.add_log(format!("Mise à jour installée : {} ({} Mo). Redémarrage…", version, data.len() / 1_048_576)).await;
+        schedule_restart(state);
+        return Ok(version);
+    }
+    // PC and tests, or a helper before version 6 (the folder still belongs to
+    // the service): replaced here
     let target = update_target(state)?;
     let staged = target.with_extension("new");
     let backup = target.with_extension("prev");

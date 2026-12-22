@@ -32,6 +32,8 @@ CONFIG_DIR="$INSTALL_DIR/config"
 HELPER="$R/usr/local/sbin/aurion-helper"
 # Keys the root helper checks update packages against
 KEYS_DIR="$R/usr/local/share/aurion/keys"
+# Root-only state of the helper (previous version, update in progress)
+STATE_DIR="$R/var/lib/aurion-systeme"
 MOUNT_POINT=/mnt/capture
 WEB_PORT=8080
 
@@ -152,19 +154,55 @@ random_password() {
   printf '%s' "$pw"
 }
 
+# The config folder belongs to the service: root never writes through it (a
+# link there could point to a system file).
+as_service() { sudo -u "$SERVICE_USER" "$@"; }
+# shellcheck disable=SC2016  # expanded by the inner shell
+write_config() { as_service sh -c 'umask 077; cat >"$1"' sh "$1"; }
+
+# Update from a version before 1.21: its helper has just saved the previous
+# files in /var/lib/aurion, a folder the service may own. They are copied to the
+# root-only folder read by the new helper, so that a failed trial still
+# comes back. Checked from inside the folder: it cannot be swapped meanwhile.
+adopt_old_snapshot() {
+  local old="$R/var/lib/aurion/prev" new="$STATE_DIR/prev" want
+  install -d -o root -g root -m 0700 "$STATE_DIR"
+  [[ -d "$old" && ! -L "$old" ]] || return 0
+  want=$("$BINARY" --version | head -n1)
+  (
+    cd -P "$old" || exit 0
+    [[ "$(stat -c %u .)" == 0 && "$(stat -c %a .)" == 700 ]] || exit 0
+    [[ -f pour-version && "$(cat pour-version)" == "$want" ]] || exit 0
+    rm -rf "$new"
+    install -d -o root -g root -m 0700 "$new"
+    cp -a pour-version "$new/"
+    [[ -f fichiers.tar ]] && cp -a fichiers.tar "$new/"
+    [[ -f aurion ]] && cp -a aurion "$new/"
+    touch "$new/avant-1.21"
+  )
+}
+
 install_files() {
   info "Installation dans $INSTALL_DIR (utilisateur du service : $SERVICE_USER)"
   local group
   group=$(id -gn "$SERVICE_USER")
-  install -d -o "$SERVICE_USER" -g "$group" -m 0755 "$INSTALL_DIR"
+  # Program folder owned by root: the service only changes its own config
+  # folder. Before 1.21 it owned everything here, and root ran or wrote files
+  # it could replace. What it may have left (markers, links) is dropped.
+  [[ ! -L "$INSTALL_DIR" && ! -L "$CONFIG_DIR" ]] || die "$INSTALL_DIR ou $CONFIG_DIR est un lien : installation refusée"
+  install -d -o root -g root -m 0755 "$INSTALL_DIR"
+  local f
+  for f in "$INSTALL_DIR"/aurion.* "$INSTALL_DIR"/.aurion.*; do
+    if [[ -f "$f" || -L "$f" ]]; then rm -f "$f"; fi
+  done
   install -d -o "$SERVICE_USER" -g "$group" -m 0700 "$CONFIG_DIR"
 
-  # Binary owned by the service user: web updates (OTA) need no root.
-  if [[ -f "$INSTALL_DIR/aurion" ]]; then
-    cp -a "$INSTALL_DIR/aurion" "$INSTALL_DIR/aurion.prev"
+  # Updates from the phone go through the root helper, which checks their signature.
+  if [[ -f "$INSTALL_DIR/aurion" && ! -L "$INSTALL_DIR/aurion" ]]; then
+    install -o root -g root -m 0755 "$INSTALL_DIR/aurion" "$INSTALL_DIR/aurion.prev"
   fi
-  install -o "$SERVICE_USER" -g "$group" -m 0755 "$BINARY" "$INSTALL_DIR/aurion.new"
-  mv -f "$INSTALL_DIR/aurion.new" "$INSTALL_DIR/aurion"
+  install -o root -g root -m 0755 "$BINARY" "$INSTALL_DIR/aurion.new"
+  mv -fT "$INSTALL_DIR/aurion.new" "$INSTALL_DIR/aurion"
 
   install -D -o root -g root -m 0755 "$HELPER_SRC" "$HELPER"
   # Project public keys: the helper only installs update packages they signed
@@ -188,30 +226,30 @@ EOF
   old="$home/Aurion/config/aurion.json"
   if [[ ! -f "$cfg" && -f "$old" ]]; then
     info "Reprise de la configuration existante ($old)"
-    cp "$old" "$cfg"
-    [[ -d "$home/Aurion/config/presets" ]] && cp -r "$home/Aurion/config/presets" "$CONFIG_DIR/" || true
+    as_service cp "$old" "$cfg"
+    [[ -d "$home/Aurion/config/presets" ]] && as_service cp -r "$home/Aurion/config/presets" "$CONFIG_DIR/" || true
   fi
   if [[ ! -f "$cfg" ]]; then
     if [[ $RANDOM_PASSWORD -eq 1 ]]; then
       WIFI_PASSWORD=$(random_password)
-      sed "s/\"password\": \"aurora2024\"/\"password\": \"$WIFI_PASSWORD\"/" "$DEFAULT_CFG" >"$cfg"
+      sed "s/\"password\": \"aurora2024\"/\"password\": \"$WIFI_PASSWORD\"/" "$DEFAULT_CFG" | write_config "$cfg"
       NEW_PASSWORD=1
     else
-      cp "$DEFAULT_CFG" "$cfg"
+      write_config "$cfg" <"$DEFAULT_CFG"
     fi
   fi
   chown -R "$SERVICE_USER:$group" "$CONFIG_DIR"
-  chmod 0600 "$cfg"
+  as_service chmod 0600 "$cfg"
   if ! sudo -u "$SERVICE_USER" "$INSTALL_DIR/aurion" --config-dir "$CONFIG_DIR" check-config >/dev/null 2>&1; then
     # Never replace the settings (and the Wi-Fi password) during an update
     # from the phone: the helper puts the previous version back instead
     [[ $UPDATE -eq 1 ]] && die "La nouvelle version refuse la configuration en place : mise à jour annulée"
     warn "La configuration $cfg est invalide : sauvegarde en .invalid et remplacement par les valeurs par défaut"
-    mv "$cfg" "$cfg.invalid"
+    as_service mv "$cfg" "$cfg.invalid"
     WIFI_PASSWORD=$(random_password)
-    sed "s/\"password\": \"aurora2024\"/\"password\": \"$WIFI_PASSWORD\"/" "$DEFAULT_CFG" >"$cfg"
+    sed "s/\"password\": \"aurora2024\"/\"password\": \"$WIFI_PASSWORD\"/" "$DEFAULT_CFG" | write_config "$cfg"
     NEW_PASSWORD=1
-    chown "$SERVICE_USER:$group" "$cfg"; chmod 0600 "$cfg"
+    chown -h "$SERVICE_USER:$group" "$cfg"
   fi
 
   # Camera access
@@ -281,7 +319,7 @@ install_service() {
 Description=Aurion : retour automatique à la version précédente après un échec
 [Service]
 Type=oneshot
-ExecStart=/bin/sh -c 'h=/var/lib/aurion/prev/aurion-helper; [ -x "$h" ] || h=/usr/local/sbin/aurion-helper; exec "$h" app-rollback'
+ExecStart=/bin/sh -c 'h=/var/lib/aurion-systeme/prev/aurion-helper; [ -x "$h" ] || h=/usr/local/sbin/aurion-helper; exec "$h" app-rollback'
 EOF
   chmod 0644 "$R/etc/systemd/system/aurion-rollback.service"
   systemctl daemon-reload
@@ -455,7 +493,7 @@ uninstall() {
   "$HELPER" ap-stop >/dev/null 2>&1 || true
   rm -f "$R"/etc/systemd/system/aurion.service "$R"/etc/systemd/system/aurion-rollback.service "$R"/etc/systemd/system/aurion-flush.* "$R"/etc/systemd/system/aurion-power-watch.*
   rm -f "$R/etc/sudoers.d/aurion" "$R/etc/udev/rules.d/99-aurion-usb.rules" "$R/etc/aurion.env" "$HELPER" "$R/usr/local/sbin/aurion-power-watch"
-  rm -rf "$R/usr/local/share/aurion" "$R/var/lib/aurion"
+  rm -rf "$R/usr/local/share/aurion" "$R/var/lib/aurion" "$STATE_DIR"
   local bc
   for bc in "$R/boot/firmware/config.txt" "$R/boot/config.txt"; do
     [[ -f "$bc" ]] && sed -i "/^$POWER_BEGIN/,/^$POWER_END/d" "$bc"
@@ -476,6 +514,7 @@ update_files() {
   [[ -n "$SERVICE_USER" ]] || die "--user manquant"
   preflight
   info "Mise à jour : $("$BINARY" --version)"
+  adopt_old_snapshot
   install_files
   install_sudoers
   install_usb_automount

@@ -38,9 +38,12 @@ pub const BUNDLE_ASSET: &str = "aurion-update.tar.gz";
 /// `aurion-helper version` this application expects. From version 5 the
 /// helper installs update packages, so it is updated from the phone too;
 /// an older one needs the SD image or the .deb once.
-pub const EXPECTED_HELPER_VERSION: &str = "5";
+pub const EXPECTED_HELPER_VERSION: &str = "6";
 /// First helper version able to install an update package.
 pub const BUNDLE_HELPER_VERSION: u32 = 5;
+/// First helper version owning the application folder: the service only
+/// changes its program and its trial markers through it.
+pub const ROOT_OWNED_HELPER_VERSION: u32 = 6;
 /// Largest binary or package accepted, uploaded or downloaded (the real
 /// ones are a few MB).
 pub const MAX_BINARY_BYTES: u64 = 64 * 1024 * 1024;
@@ -160,9 +163,46 @@ pub fn rollback_marker(target: &std::path::Path) -> std::path::PathBuf {
     target.with_extension("rolled-back")
 }
 
-/// Why the application itself asked for a rollback (shown with it).
-pub fn rollback_reason(target: &std::path::Path) -> std::path::PathBuf {
-    target.with_extension("rollback-reason")
+/// Why the application itself asked for a rollback (shown with it), next to
+/// the settings: the application folder belongs to root.
+pub fn rollback_reason(state: &AppState) -> std::path::PathBuf {
+    state.paths.config_file.with_file_name("rollback-reason")
+}
+
+/// The application folder belongs to root: programs and markers go through the helper.
+pub async fn helper_installs(state: &AppState) -> bool {
+    helper_version(state).await.is_some_and(|v| v >= ROOT_OWNED_HELPER_VERSION)
+}
+
+/// Remove a marker of the application folder (`aurion-helper <command>`).
+async fn clear_marker(state: &AppState, marker: &std::path::Path, command: &str) -> bool {
+    if helper_installs(state).await {
+        return match crate::sys::helper(&[command], None, Duration::from_secs(30)).await {
+            Ok(_) => true,
+            Err(e) => {
+                state.add_log(format!("aurion-helper {} : {}", command, first_line(&e))).await;
+                false
+            }
+        };
+    }
+    std::fs::remove_file(marker).is_ok()
+}
+
+/// Hand a signed file over to the root helper (`app-update`, `app-install`).
+pub(crate) async fn helper_install_files(state: &AppState, command: &str, data: &[u8], signature: &[u8]) -> Result<String, String> {
+    let file = state.paths.tmp_dir.join(format!("aurion-{}-{}", command, std::process::id()));
+    let sig = file.with_extension("sig");
+    let result = match std::fs::write(&file, data).and_then(|_| std::fs::write(&sig, signature)) {
+        Ok(()) => {
+            crate::sys::helper(&[command, &file.to_string_lossy(), &sig.to_string_lossy()], None, Duration::from_secs(300))
+                .await
+                .map_err(|e| first_line(&e).to_string())
+        }
+        Err(e) => Err(format!("écriture du fichier impossible : {}", e)),
+    };
+    let _ = std::fs::remove_file(&file);
+    let _ = std::fs::remove_file(&sig);
+    result
 }
 
 /// At startup: report an automatic rollback, then confirm the running
@@ -173,9 +213,9 @@ pub async fn startup_checks(state: AppState, confirm_after: Duration) {
     let Ok(target) = crate::web::api::update_target(&state) else { return };
     let rolled = rollback_marker(&target);
     if let Ok(failed) = std::fs::read_to_string(&rolled) {
-        let _ = std::fs::remove_file(&rolled);
-        let reason = std::fs::read_to_string(rollback_reason(&target)).ok();
-        let _ = std::fs::remove_file(rollback_reason(&target));
+        clear_marker(&state, &rolled, "app-ack").await;
+        let reason = std::fs::read_to_string(rollback_reason(&state)).ok();
+        let _ = std::fs::remove_file(rollback_reason(&state));
         let why = match reason.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
             Some(r) => r.to_string(),
             None => "elle ne démarrait pas".to_string(),
@@ -200,14 +240,14 @@ pub async fn startup_checks(state: AppState, confirm_after: Duration) {
         let reason = format!("son Wi-Fi Aurion ne démarrait pas : {}", first_line(&e));
         state.add_log(format!("Version {} non confirmée : {}", crate::VERSION, reason)).await;
         note(&state, Level::Error, &format!("Version {} non confirmée : {}", crate::VERSION, reason)).await;
-        let _ = std::fs::write(rollback_reason(&target), &reason);
+        let _ = std::fs::write(rollback_reason(&state), &reason);
         match crate::sys::helper(&["app-rollback"], None, Duration::from_secs(120)).await {
             Ok(_) => crate::web::api::schedule_restart(&state),
             Err(e) => state.add_log(format!("Retour arrière impossible : {}", first_line(&e))).await,
         }
         return;
     }
-    if std::fs::remove_file(&trial).is_ok() {
+    if clear_marker(&state, &trial, "app-confirm").await {
         state.add_log(format!("Version {} confirmée : elle démarre et fonctionne", crate::VERSION)).await;
         if read_raw_status(&state).outcome == "essai" {
             let msg = format!("{} validée : elle fonctionne depuis {} s, Wi-Fi Aurion compris", crate::VERSION, confirm_after.as_secs());
@@ -516,26 +556,10 @@ async fn install_bundle(state: &AppState, tag: &str, url: &str, sum_url: &str, s
     crate::web::signing::verify(&data, &signature, &state.update.trusted_keys)?;
     note(state, Level::Ok, &format!("Paquet téléchargé ({} Ko), empreinte et signature vérifiées", data.len() / 1024)).await;
 
-    let dir = &state.paths.tmp_dir;
-    let bundle = dir.join(format!("aurion-update-{}.tar.gz", std::process::id()));
-    let sig = bundle.with_extension("sig");
-    let written = std::fs::write(&bundle, &data).and_then(|_| std::fs::write(&sig, &signature));
-    let result = match written {
-        Ok(()) => {
-            state.add_log(format!("Installation de {} (programme et fichiers système)…", tag)).await;
-            crate::sys::helper(
-                &["app-update", &bundle.to_string_lossy(), &sig.to_string_lossy()],
-                None,
-                Duration::from_secs(300),
-            )
-            .await
-            .map_err(|e| format!("Installation de {} refusée : {}", tag, first_line(&e)))
-        }
-        Err(e) => Err(format!("Écriture du paquet impossible : {}", e)),
-    };
-    let _ = std::fs::remove_file(&bundle);
-    let _ = std::fs::remove_file(&sig);
-    let output = result?;
+    state.add_log(format!("Installation de {} (programme et fichiers système)…", tag)).await;
+    let output = helper_install_files(state, "app-update", &data, &signature)
+        .await
+        .map_err(|e| format!("Installation de {} refusée : {}", tag, e))?;
     for line in output.lines().filter(|l| !l.trim().is_empty()) {
         note(state, Level::Info, &format!("installation : {}", line.trim())).await;
     }
@@ -689,14 +713,22 @@ pub async fn rollback(State(state): State<AppState>) -> Result<String, ApiError>
     }
     let target = crate::web::api::update_target(&state).map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e))?;
     // Installed from a package: the root helper puts back the previous
-    // application AND system files (exit code 3: no such copy, swap below)
-    if helper_version(&state).await.is_some_and(|v| v >= BUNDLE_HELPER_VERSION)
-        && crate::sys::helper(&["app-rollback", "manual"], None, Duration::from_secs(120)).await.is_ok()
-    {
-        let _ = std::fs::remove_file(trial_marker(&target));
-        state.add_log("Retour à la version précédente (programme et fichiers système), redémarrage…".into()).await;
-        crate::web::api::schedule_restart(&state);
-        return Ok("Version précédente rétablie. Rechargez la page dans 15 secondes.".into());
+    // application AND system files. Without such a copy, it swaps the
+    // programs itself from version 6, an older one leaves it to the code below.
+    let helper = helper_version(&state).await;
+    if helper.is_some_and(|v| v >= BUNDLE_HELPER_VERSION) {
+        match crate::sys::helper(&["app-rollback", "manual"], None, Duration::from_secs(120)).await {
+            Ok(_) => {
+                let _ = std::fs::remove_file(trial_marker(&target));
+                state.add_log("Retour à la version précédente, redémarrage…".into()).await;
+                crate::web::api::schedule_restart(&state);
+                return Ok("Version précédente rétablie. Rechargez la page dans 15 secondes.".into());
+            }
+            Err(e) if helper.is_some_and(|v| v >= ROOT_OWNED_HELPER_VERSION) => {
+                return Err(err(StatusCode::NOT_FOUND, format!("Retour arrière impossible : {}", first_line(&e))));
+            }
+            Err(_) => {}
+        }
     }
     let previous = target.with_extension("prev");
     if !previous.is_file() {

@@ -1,0 +1,3 @@
+#!/bin/sh
+echo "Available cameras"
+echo "0 : imx477 [4056x3040 12-bit RGGB] (/base/soc/i2c0mux/i2c@1/imx477@1a)"

@@ -84,6 +84,8 @@ stateDiagram-v2
     CALIBRATION --> RUN: mode Toute la nuit (SAFE)
     CALIBRATION --> WATCH: mode Aurores seulement (FILTER)
     WATCH --> RUN: N détections consécutives
+    RUN --> WATCH: mode Aurores seulement, 45 min sans aurore
+    ARM --> [*]: 1 h sans utilisation, extinction
     RUN --> SHUTDOWN: fin de plage, minuteur ou clé pleine
     WATCH --> SHUTDOWN: fin de plage, minuteur ou clé pleine
     DISCONNECT --> SHUTDOWN: Pi 5, nuit dans plus de 2 h : réveil programmé
@@ -98,7 +100,7 @@ stateDiagram-v2
 | DISCONNECT | 15 s pour que la réponse arrive au téléphone, puis arrêt du hotspot | `orchestrator::disconnect` |
 | CALIBRATION | 3 poses d'essai pour caler ISO et temps de pose | `orchestrator::calibrate`, `exposure.rs` |
 | WATCH | une pose JPEG toutes les `watch_interval_secs` (60 s), jamais de RAW, rien n'est enregistré ; profil d'énergie « watch » | `orchestrator::watch_step`, `AuroraConfirmation`, `detection.rs` |
-| RUN | poses à la suite (pause `capture_interval_secs`, 0 par défaut ; plancher de sécurité de 1 s par cycle), profil « capture », enregistrement JPEG et/ou DNG, marquage `_AURORA` ; en FILTER, une fois l'aurore confirmée la capture continue jusqu'à la fin (pas de retour en WATCH) | `orchestrator::run_step`, `run_pause`, `keeps_raw`, `save_frame`, `NightStats` |
+| RUN | poses à la suite (pause `capture_interval_secs`, 0 par défaut ; plancher de sécurité de 1 s par cycle), profil « capture », enregistrement JPEG et/ou DNG, marquage `_AURORA` ; en FILTER, une fois l'aurore confirmée la capture continue jusqu'à `watch_again_minutes` (45) sans aurore, puis retour en WATCH (1.21.0) | `orchestrator::run_step`, `run_pause`, `keeps_raw`, `save_frame`, `NightStats` |
 | SHUTDOWN | réglages moyens de la nuit écrits dans `dark_reminder.json` (rappel des darks), journal vidé, `sync`, suppression de `night.json`, extinction ; déclenché aussi quand la clé passe sous le seuil critique (5 % ou 50 Mo libres) | `orchestrator::finish_night`, `storage_verdict` |
 
 Attente : en mode plage horaire, si la nuit est lancée avant l'heure de début, l'orchestrateur attend (contrôle
@@ -249,12 +251,14 @@ le format n'ont pas changé.
 
 | Chemin | Contenu | Droits |
 |---|---|---|
-| `/opt/aurion/aurion` (+ `.prev`) | binaire (et version précédente après mise à jour) | 0755 |
+| `/opt/aurion/aurion` (+ `.prev`) | binaire (et version précédente après mise à jour) ; dossier et fichiers à root depuis la 1.21.0 | 0755 root |
+| `/var/lib/aurion-systeme/` | sauvegarde de la version précédente et paquet en cours de vérification, réservés au helper | 0700 root |
 | `/opt/aurion/config/aurion.json` | configuration | 0600, service |
 | `/opt/aurion/config/presets/` | presets utilisateur | 0700 |
 | `/opt/aurion/config/.reglages-utilisateur` | présent dès que des réglages ont été enregistrés sur cette carte : la copie de la clé n'est alors plus reprise | 0600 |
 | `/opt/aurion/config/night.json` | nuit en cours (reprise après coupure), supprimé en fin normale | 0600 |
 | `/opt/aurion/config/dark_reminder.json` | darks à faire après la dernière nuit (ISO, pose, température moyens), supprimé quand ils sont faits ou ignorés | 0600 |
+| `/opt/aurion/config/night_report.json` | bilan de la dernière nuit, supprimé par « J'ai vu » | 0600 |
 | `/usr/local/sbin/aurion-helper` | helper root | 0755 root |
 | `/etc/sudoers.d/aurion` | autorise uniquement le helper | 0440 |
 | `/etc/systemd/system/aurion.service` | service | 0644 |
@@ -296,7 +300,8 @@ n'est presque jamais écrite.
 | Des dizaines de milliers de photos (expédition) | un dossier par nuit ; galerie paginée (1000 images récentes, filtre par nuit) ; estimation de capacité sur un échantillon de la dernière nuit |
 | Démarrage automatique en plein jour | jamais sans heure fiable (téléphone ou horloge matérielle) ; la plage horaire décide de la capture |
 | Horloge fausse après coupure (Pi 4 sans horloge sauvegardée) | réévaluation après la fenêtre de 5 min (le téléphone corrige l'heure s'il se connecte) ; durée reprise plafonnée |
-| Blocage | watchdog systemd (`WatchdogSec=180`, battement toutes les 30 s) et watchdog matériel |
+| Blocage | watchdog systemd (`WatchdogSec=180`, battement toutes les 30 s) et watchdog matériel ; depuis la 1.21.0, plus de battement si la nuit dépasse l'échéance de son étape (`AppState::night_is_alive`) |
+| Clé USB perdue pendant la nuit | nouvel essai toutes les 30 s (`orchestrator::recover_key`), arrêt propre après 30 min |
 | Sous-tension persistante | `aurion-power-watch` : 3 contrôles de suite, puis `sync` et extinction propre |
 | Caméra en panne | 5 échecs consécutifs : pause 5 min puis nouvel essai, la nuit continue |
 

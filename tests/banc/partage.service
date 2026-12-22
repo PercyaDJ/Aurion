@@ -1,0 +1,12 @@
+[Unit]
+Description=Montages partagés avec les services, comme sur un vrai système
+DefaultDependencies=no
+Before=sysinit.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/mount --make-rshared /
+
+[Install]
+WantedBy=sysinit.target

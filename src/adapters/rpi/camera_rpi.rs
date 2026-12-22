@@ -19,7 +19,14 @@ pub struct CameraRpi {
     awb: String,
     /// `rpicam-still --immediate` (experimental)
     immediate: bool,
+    /// Watch frames at half size (experimental). Switched off for the rest
+    /// of the night when the camera refuses it.
+    small_watch: std::sync::atomic::AtomicBool,
 }
+
+/// Half the 4056x3040 sensor in each direction, read in full then reduced by
+/// the ISP: same field of view, same metering, 4 times less to encode.
+const WATCH_SIZE: [&str; 6] = ["--mode", "4056:3040:12:P", "--width", "2028", "--height", "1520"];
 
 /// Width used when a capture has no EXIF thumbnail and must be decoded.
 const ANALYSIS_MAX_WIDTH: u32 = 640;
@@ -45,7 +52,7 @@ impl CameraRpi {
             error!("CameraRpi: rpicam-still NOT found — camera unavailable");
         }
 
-        Self { connected, isp_denoise: "cdn_hq".into(), awb: "daylight".into(), immediate: false }
+        Self { connected, isp_denoise: "cdn_hq".into(), awb: "daylight".into(), immediate: false, small_watch: false.into() }
     }
 
     /// Choose the white balance mode (validated by the config).
@@ -59,6 +66,12 @@ impl CameraRpi {
     /// Capture without preview phase (experimental, see `CaptureConfig::immediate`).
     pub fn with_immediate(mut self, on: bool) -> Self {
         self.immediate = on;
+        self
+    }
+
+    /// Smaller watch frames (experimental, see `CaptureConfig::small_watch`).
+    pub fn with_small_watch(self, on: bool) -> Self {
+        self.small_watch.store(on, std::sync::atomic::Ordering::Relaxed);
         self
     }
 
@@ -137,11 +150,9 @@ impl CameraRpi {
         }
         FrameMetadata::requested(exposure).with_reported(reported)
     }
-}
 
-#[async_trait]
-impl CameraPort for CameraRpi {
-    async fn capture_jpg(&self, exposure: &ExposureSettings, _tmp_dir: &std::path::Path) -> Result<CaptureFrame, CameraError> {
+    /// One JPEG, with these extra `rpicam-still` arguments.
+    async fn take_jpg(&self, exposure: &ExposureSettings, extra: &[&str]) -> Result<CaptureFrame, CameraError> {
         if !self.connected {
             return Err(CameraError::NotConnected);
         }
@@ -158,7 +169,7 @@ impl CameraPort for CameraRpi {
         let timeout_secs = Self::capture_timeout_secs(exposure);
         let output = timeout(
             Duration::from_secs(timeout_secs),
-            self.build_capture_command(exposure, &tmp_path_str, false, &Self::metadata_path()).kill_on_drop(true).output(),
+            self.build_capture_command(exposure, &tmp_path_str, false, &Self::metadata_path()).args(extra).kill_on_drop(true).output(),
         )
         .await
         .map_err(|_| CameraError::CaptureFailed(crate::core::camera_info::explain(&format!("rpicam-still timeout after {}s", timeout_secs))))?
@@ -188,6 +199,27 @@ impl CameraPort for CameraRpi {
             metadata: Self::frame_metadata(exposure),
             raw_bytes: data, // original JPEG bytes — used for lossless save
         })
+    }
+}
+
+#[async_trait]
+impl CameraPort for CameraRpi {
+    async fn capture_jpg(&self, exposure: &ExposureSettings, _tmp_dir: &std::path::Path) -> Result<CaptureFrame, CameraError> {
+        self.take_jpg(exposure, &[]).await
+    }
+
+    async fn capture_watch(&self, exposure: &ExposureSettings, tmp_dir: &std::path::Path) -> Result<CaptureFrame, CameraError> {
+        use std::sync::atomic::Ordering::Relaxed;
+        if self.small_watch.load(Relaxed) {
+            match self.take_jpg(exposure, &WATCH_SIZE).await {
+                Ok(frame) => return Ok(frame),
+                Err(e) => {
+                    warn!("CameraRpi: small watch frame refused, back to full size: {}", e);
+                    self.small_watch.store(false, Relaxed);
+                }
+            }
+        }
+        self.capture_jpg(exposure, tmp_dir).await
     }
 
     async fn capture_raw(&self, exposure: &ExposureSettings, _tmp_dir: &std::path::Path) -> Result<CaptureFrame, CameraError> {

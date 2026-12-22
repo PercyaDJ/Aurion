@@ -60,6 +60,18 @@
                 <p id="autoStartText"></p>
             </section>
 
+            <!-- Bilan de la dernière nuit (gardé sur la carte SD : lisible sans la clé) -->
+            <section id="nightReport" class="card" hidden>
+                <div class="card-header">
+                    <h2 id="reportTitle" style="margin:0;"></h2>
+                    <span class="badge" id="reportBadge"></span>
+                </div>
+                <p id="reportSummary"></p>
+                <ul class="checklist" id="reportProblems" hidden></ul>
+                <p class="muted small" id="reportTiming"></p>
+                <button class="btn btn-outline btn-sm" id="reportDismissBtn" onclick="dismissNightReport()">J'ai vu</button>
+            </section>
+
             <!-- Fin de nuit : rappel des darks aux réglages moyens de la nuit -->
             <section id="darkReminder" class="card resume-card" hidden>
                 <h2>Faites vos darks</h2>
@@ -77,12 +89,15 @@
             <!-- Premier démarrage : mot de passe personnel -->
             <section id="onboarding" class="card onboarding" hidden>
                 <h2>Protégez votre caméra</h2>
-                <p class="muted">Le mot de passe Wi-Fi est encore celui d'usine. Choisissez le vôtre (10 caractères minimum).</p>
+                <p class="muted">Le mot de passe Wi-Fi est encore celui d'usine, le même sur tous les Aurion : une
+                    personne à portée pourrait piloter la caméra. Créez-en un unique, ou écrivez le vôtre (10 caractères minimum).</p>
+                <button class="btn btn-outline btn-block" id="uniquePasswordBtn" onclick="proposeWifiPassword()"
+                    style="margin-bottom:0.75rem;">Créer un mot de passe unique</button>
                 <input type="text" id="newWifiPassword" class="form-input" autocomplete="new-password" autocapitalize="off"
-                    spellcheck="false" placeholder="Nouveau mot de passe Wi-Fi">
+                    spellcheck="false" placeholder="Nouveau mot de passe Wi-Fi" aria-label="Nouveau mot de passe Wi-Fi">
                 <div class="row-actions">
                     <button class="btn btn-primary" onclick="saveWifiPassword()">Enregistrer</button>
-                    <button class="btn btn-outline" onclick="skipOnboarding()">Plus tard</button>
+                    <button class="btn btn-outline" id="skipPasswordBtn" onclick="skipOnboarding()">Plus tard</button>
                 </div>
                 <p class="muted small">Le Wi-Fi Aurion redémarre : reconnectez-vous ensuite avec ce nouveau mot de passe.
                     Oubli ? Posez un fichier <code>aurion-reset-wifi.txt</code> sur la clé USB et rallumez.</p>
@@ -91,7 +106,8 @@
             <!-- Après le changement de mot de passe : QR code sur demande -->
             <section id="wifiQrDone" class="card" hidden>
                 <h2>Mot de passe enregistré</h2>
-                <p class="muted">Le Wi-Fi Aurion redémarre : reconnectez ce téléphone avec le nouveau mot de passe.</p>
+                <p class="muted">Le Wi-Fi Aurion redémarre : reconnectez ce téléphone avec le nouveau mot de passe.
+                    Enregistrez l'étiquette maintenant : elle ne pourra plus être affichée ensuite.</p>
                 <div id="wifiQrPanel"></div>
             </section>
 
@@ -134,7 +150,7 @@
                         <span><b>Toute la nuit</b><small><span id="intervalLabel">Photos à la suite</span>, chaque pose dure le
                                 temps choisi par l'exposition automatique ; les aurores sont marquées. Idéal timelapse.</small></span></label>
                     <label><input type="radio" name="mode" id="modeFilter" value="filter">
-                        <span><b>Aurores seulement</b><small>Surveille le ciel (une petite photo par minute) et ne commence à
+                        <span><b>Aurores seulement</b><small>Surveille le ciel (une photo de contrôle par minute) et ne commence à
                                 enregistrer qu'à la première aurore confirmée. Économise la clé et la batterie.</small></span></label>
                 </div>
 
@@ -162,6 +178,7 @@
                 Lancer la nuit
             </button>
             <p class="muted small center" id="startHint" style="margin:0.5rem 0 1.25rem;">Le Wi-Fi se coupe 15 s après, pour économiser la batterie.</p>
+            <p class="muted small center" id="idleOffHint" hidden></p>
 
             <!-- Dernière nuit -->
             <section class="card" id="lastNight" hidden>
@@ -374,6 +391,7 @@
                 }
                 renderResume(preflight.resume_in_secs);
                 renderAutoStart(preflight);
+                renderIdleOff(preflight.idle_off_minutes);
                 const pw = preflight.checks.some(c => c.id === 'password');
                 let skipped = false;
                 try { skipped = sessionStorage.getItem('aurionSkipOnboarding') === '1'; } catch (_) { }
@@ -401,6 +419,40 @@
                 document.getElementById('lastAll').href = base;
                 document.getElementById('lastBest').hidden = s.aurora_count === 0;
             } catch (_) { /* pas de clé : rien à montrer */ }
+        }
+
+        // ─── Bilan de la dernière nuit ───
+        async function loadNightReport() {
+            let r;
+            try { r = await (await apiFetch('/api/night/report')).json(); } catch (_) { return; }
+            document.getElementById('nightReport').hidden = !r;
+            if (!r) return;
+            const ok = r.level === 'ok';
+            document.getElementById('reportTitle').textContent = r.title;
+            const badge = document.getElementById('reportBadge');
+            badge.textContent = ok ? 'Tout va bien' : 'À vérifier';
+            badge.className = 'badge ' + (ok ? 'badge-ok' : 'badge-warning');
+            document.getElementById('reportSummary').textContent = r.summary;
+            const ul = document.getElementById('reportProblems');
+            ul.hidden = !r.problems.length;
+            ul.innerHTML = r.problems.map(p => `<li class="check-item warn"><span class="dot"></span><span>${aurionEscape(p)}</span></li>`).join('');
+            document.getElementById('reportTiming').textContent = r.timing || '';
+        }
+
+        async function dismissNightReport() {
+            try {
+                await apiFetch('/api/night/report/dismiss', { method: 'POST' });
+                document.getElementById('nightReport').hidden = true;
+            } catch (e) { showToast(e.message, 'error'); }
+        }
+
+        function renderIdleOff(minutes) {
+            const el = document.getElementById('idleOffHint');
+            el.hidden = !minutes;
+            if (minutes) {
+                const d = minutes % 60 ? `${minutes} minutes` : `${minutes / 60} heure${minutes > 60 ? 's' : ''}`;
+                el.textContent = `Oublié allumé ? Aurion s'éteint seul après ${d} sans utilisation (page fermée ou écran éteint).`;
+            }
         }
 
         // ─── Rappel des darks (fin de la dernière nuit) ───
@@ -587,6 +639,12 @@
             } catch (e) { showToast(e.message, 'error'); loadPreflight(); }
         }
 
+        // Le mot de passe reste dans le champ, visible, avant l'enregistrement
+        function proposeWifiPassword() {
+            document.getElementById('newWifiPassword').value = aurionNewPassword();
+            document.getElementById('uniquePasswordBtn').textContent = 'En créer un autre';
+        }
+
         async function saveWifiPassword() {
             const pw = document.getElementById('newWifiPassword').value;
             if (pw.length < 10) { showToast('10 caractères minimum', 'error'); return; }
@@ -601,7 +659,7 @@
                 });
                 document.getElementById('onboarding').hidden = true;
                 if (qr) {
-                    aurionQrPanel(document.getElementById('wifiQrPanel'), qr);
+                    aurionQrPanel(document.getElementById('wifiQrPanel'), qr, { ssid: cfg.network.ssid, password: pw });
                     document.getElementById('wifiQrDone').hidden = false;
                 }
                 showToast('Mot de passe enregistré. Reconnectez-vous au Wi-Fi Aurion avec : ' + pw, 'success');
@@ -642,6 +700,7 @@
         loadPreflight().then(loadSelftest);
         loadLastNight();
         loadDarkReminder();
+        loadNightReport();
         aurionPoll(loadPreflight, 10000);
     </script>
     <script src="/js/toast.js"></script>

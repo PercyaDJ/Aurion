@@ -23,3 +23,6 @@ Thumbs.db
 
 # E2E test dependencies
 /tests/e2e/node_modules/
+
+# Python bytecode
+__pycache__/

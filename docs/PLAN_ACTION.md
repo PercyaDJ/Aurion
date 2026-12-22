@@ -5,6 +5,8 @@ Effort : S (moins d'une demi-journée), M (1 à 2 jours), L (plus).
 
 ## Validation sur le matériel (P0)
 
+Ordre conseillé, sur une journée et une nuit : [ESSAIS_JANVIER_2027.md](ESSAIS_JANVIER_2027.md).
+
 | ID | Action | Effort | Critère de réussite |
 |---|---|---|---|
 | V1 | Premier essai complet sur le Pi : installation avec l'image carte SD (docs/GUIDE_DEMARRAGE.md), hotspot, portail captif iOS et Android, preview, darks, nuit courte en mode minuteur (0,5 h) | S | Wi-Fi visible, page ouverte seule, DNG + JPEG + miniatures sur la clé, `sudo journalctl -u aurion` sans erreur |
@@ -22,16 +24,20 @@ Effort : S (moins d'une demi-journée), M (1 à 2 jours), L (plus).
 | V14 | Préparer la clé : clé neuve non formatée, clé ext4, clé NTFS ; vérifier qu'elle est montée et utilisée juste après | S | point vert « Clé USB » sans débrancher |
 | V15 | Image 1.11.0 : hotspot Aurion démarré par fichier de connexion (journal sans « fichier de connexion refusé »), premier allumage, Wi-Fi Aurion, caméra, clé, mise à l'heure du module horloge (`hwclock -r` après une synchronisation par le téléphone) | S | tout fonctionne comme en 1.10.0 |
 | V16 | Retour arrière automatique : installer une version volontairement cassée (binaire qui quitte aussitôt, signé avec la clé de secours sur un Pi de test), vérifier que l'ancienne version revient seule en moins de 2 minutes et que *Diagnostics* l'annonce ; puis une version saine, confirmée après 3 minutes | S | la caméra n'est jamais laissée sur une version qui ne démarre pas |
-| V17 | Mise à jour par paquet (1.13.0) sur le Pi : depuis le partage de connexion d'un Android 12+ puis d'un iPhone, couper le partage 1 à 2 minutes pendant le téléchargement (la reprise doit se faire seule) ; vérifier `aurion-helper version` = 5 après coup, la fenêtre de résultat à la reconnexion et le journal (avertissements de la coupure). Ouvrir `http://aurion.local` depuis l'iPad sur le Wi-Fi de la maison, et depuis l'Android sur son partage de connexion. Puis un paquet de test dont le Wi-Fi Aurion ne démarre pas : retiré au bout de 3 minutes, raison affichée dans *Diagnostics* | S | les nouvelles fonctionnalités, y compris système, arrivent boîtier fermé sans risque de perdre la caméra |
+| V17 | Mise à jour par paquet (1.13.0) sur le Pi : depuis le partage de connexion d'un Android 12+ puis d'un iPhone, couper le partage 1 à 2 minutes pendant le téléchargement (la reprise doit se faire seule) ; vérifier `aurion-helper version` = 6 après coup, la fenêtre de résultat à la reconnexion et le journal (avertissements de la coupure). Ouvrir `http://aurion.local` depuis l'iPad sur le Wi-Fi de la maison, et depuis l'Android sur son partage de connexion. Puis un paquet de test dont le Wi-Fi Aurion ne démarre pas : retiré au bout de 3 minutes, raison affichée dans *Diagnostics* | S | les nouvelles fonctionnalités, y compris système, arrivent boîtier fermé sans risque de perdre la caméra |
+| V18 | Passage en 1.21.0 sur le Pi depuis une 1.20.x, par GitHub : version confirmée après 3 minutes, `ls -ld /opt/aurion` à root, `ls -ld /var/lib/aurion-systeme` en 0700 root ; puis une mise à jour par fichier | S | tout fonctionne, réglages conservés |
+| V19 | Clé USB débranchée 5 minutes puis rebranchée pendant une nuit d'essai de 30 minutes | S | les photos reprennent dans le même dossier, l'accueil annonce la perte |
+| V20 | Photos de surveillance réduites (*Réglages experts*) : `rpicam-still` accepte la taille réduite, cadrage identique, détection inchangée sur un même ciel | S | option gardée ou retirée selon [PROTOCOLE_ENERGIE.md](PROTOCOLE_ENERGIE.md) |
 | V10 | ISO maximal utile pour le RAW : vérifier au-delà de quel ISO le gain devient numérique (sans effet sur le DNG) sur l'IMX477 | S | valeur mesurée ; `iso_max` par défaut ajusté si nécessaire |
 
 ## Énergie (P1)
 
 | ID | Action | Effort | Gain attendu |
 |---|---|---|---|
-| E1 | Mesurer le courant (testeur USB) : repos, surveillance, capture, avec et sans le bloc d'économie d'énergie | S | chiffres réels d'autonomie par capacité de batterie |
+| E1 | Mesurer le courant (testeur USB), protocole prêt : [PROTOCOLE_ENERGIE.md](PROTOCOLE_ENERGIE.md) : repos, surveillance, capture, avec et sans le bloc d'économie d'énergie | S | chiffres réels d'autonomie par capacité de batterie |
 | E2 | ~~Fréquence CPU réduite~~ : profil d'énergie de nuit fait en 1.8.0 (processeur au minimum en surveillance) ; reste à mesurer le gain (E1) et, si utile, `arm_freq` en capture | S | moins de consommation et de chauffe |
 | E3 | Planification : Pi éteint en journée et réveil programmé (Pi 5 : RTC intégrée + `rtcwake`) | M | autonomie sur plusieurs nuits |
+| E5 | Processus caméra permanent au lieu d'un `rpicam-still` par photo : **seulement si E1 le justifie** (critère dans [PROTOCOLE_ENERGIE.md](PROTOCOLE_ENERGIE.md)) | L | cadence et énergie par photo, à mesurer |
 | E4 | Mode « économie maximale » : capture seulement en RAW, galerie générée à la demande | S | quelques % de CPU en moins |
 
 ## Qualité photo (P1 / P2)

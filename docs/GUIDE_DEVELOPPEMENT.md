@@ -39,12 +39,14 @@ flowchart LR
 À la maison, le Pi peut rester sur le Wi-Fi de la maison (*Connexion Wi-Fi (maintenance)*) : laisser alors le
 champ *Partage de connexion* vide, le téléchargement utilise la connexion actuelle.
 
-### Ce qu'une mise à jour par GitHub ne change pas
+### Ce qu'une mise à jour change
 
-Elle remplace l'application (`/opt/aurion/aurion`), pas le programme système `aurion-helper` qui tourne en root.
-Laisser le Pi réécrire son propre programme root avec un fichier téléchargé ouvrirait une faille. Quand le helper
-change (nouvelle commande système), *Diagnostics* l'indique ; il faut alors installer une fois l'image carte SD ou
-le paquet `.deb` de la version. Version actuelle du helper : 4 (commandes `power-profile`, `rtc-wake`, `usb-format`, `version`, `app-rollback`).
+- **Depuis GitHub** : le paquet signé remplace l'application et les fichiers système, `aurion-helper` compris.
+- **Par fichier** : l'application seule. Si le helper installé est trop ancien, *Diagnostics* l'indique ; il faut alors
+  passer par GitHub, ou installer l'image carte SD ou le paquet `.deb` de la version.
+
+Dans les deux cas, c'est `aurion-helper` (root) qui vérifie la signature et écrit dans `/opt/aurion` : le service n'a
+plus le droit d'y écrire depuis la 1.21.0. Version actuelle du helper : 6.
 
 ## 2. La boucle avec un ordinateur (la plus rapide)
 

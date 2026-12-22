@@ -47,7 +47,7 @@ ko    "$HELPER" set-time 0
 ko    "$HELPER" set-time "1767225600; reboot"
 ko    "$HELPER" set-time 9999999999
 # version (checked by the application)
-has   "5" "$HELPER" version
+has   "6" "$HELPER" version
 
 # app-rollback: a trial version that keeps failing is replaced by the previous one
 APP=$(mktemp -d)
@@ -82,14 +82,14 @@ make_bundle() { # <dir> <version> [file to leave out]
   openssl pkeyutl -sign -rawin -inkey "$PK/projet.key" -in "$1/paquet.tar.gz" -out "$1/paquet.sig"
 }
 upd() { env AURION_FAKE_ROOT="$FR" AURION_FAKE_APP_DIR="$APP" "$HELPER" "$@"; }
-make_bundle "$PK" 1.13.0
-has   "aurion 1.13.0" upd app-update "$PK/paquet.tar.gz" "$PK/paquet.sig"
+make_bundle "$PK" 1.30.0
+has   "aurion 1.30.0" upd app-update "$PK/paquet.tar.gz" "$PK/paquet.sig"
 has   "install.sh --update --user aurion" upd app-update "$PK/paquet.tar.gz" "$PK/paquet.sig"
-ok    test "$(cat "$APP/aurion.trial")" = "aurion 1.13.0"
-ok    test "$(cat "$FR/var/lib/aurion/prev/pour-version")" = "aurion 1.13.0"
-has   "usr/local/sbin/aurion-helper" tar -tf "$FR/var/lib/aurion/prev/fichiers.tar"
-has   "etc/systemd/system/aurion.service" tar -tf "$FR/var/lib/aurion/prev/fichiers.tar"
-ok    test ! -e "$FR/var/lib/aurion/update"
+ok    test "$(cat "$APP/aurion.trial")" = "aurion 1.30.0"
+ok    test "$(cat "$FR/var/lib/aurion-systeme/prev/pour-version")" = "aurion 1.30.0"
+has   "usr/local/sbin/aurion-helper" tar -tf "$FR/var/lib/aurion-systeme/prev/fichiers.tar"
+has   "etc/systemd/system/aurion.service" tar -tf "$FR/var/lib/aurion-systeme/prev/fichiers.tar"
+ok    test ! -e "$FR/var/lib/aurion-systeme/update"
 # Refused: altered package, other key, bad signature file, incomplete package, no such file
 cp "$PK/paquet.tar.gz" "$PK/altere.tar.gz"; printf 'x' >>"$PK/altere.tar.gz"
 has   "signature refusée" upd app-update "$PK/altere.tar.gz" "$PK/paquet.sig"
@@ -101,10 +101,10 @@ ko    upd app-update "$PK/absent.tar.gz" "$PK/paquet.sig"
 ko    upd app-update "$PK/paquet.tar.gz"
 ln -s "$PK/paquet.tar.gz" "$PK/lien.tar.gz"
 ko    upd app-update "$PK/lien.tar.gz" "$PK/paquet.sig"
-make_bundle "$PK" 1.13.0 install.sh
+make_bundle "$PK" 1.30.0 install.sh
 has   "paquet incomplet" upd app-update "$PK/paquet.tar.gz" "$PK/paquet.sig"
 # A trial version that keeps failing: system files AND application put back
-make_bundle "$PK" 1.13.0
+make_bundle "$PK" 1.30.0
 printf '#!/bin/sh\necho "aurion 1.12.1"\n' >"$APP/aurion"
 upd app-update "$PK/paquet.tar.gz" "$PK/paquet.sig" >/dev/null 2>&1
 printf 'NEW-HELPER' >"$FR/usr/local/sbin/aurion-helper"; printf 'NEW-UNIT' >"$FR/etc/systemd/system/aurion.service"
@@ -114,12 +114,12 @@ ok    test "$(cat "$FR/usr/local/sbin/aurion-helper")" = OLD-HELPER
 ok    test "$(cat "$FR/etc/systemd/system/aurion.service")" = OLD-UNIT
 has   "aurion 1.12.1" "$APP/aurion" --version
 ok    test "$(cat "$APP/aurion.failed")" = NEW-BIN
-has   "aurion 1.13.0" cat "$APP/aurion.rolled-back"
+has   "aurion 1.30.0" cat "$APP/aurion.rolled-back"
 ok    test ! -e "$APP/aurion.trial"
-ok    test ! -e "$FR/var/lib/aurion/prev"
+ok    test ! -e "$FR/var/lib/aurion-systeme/prev"
 # Manual rollback (Diagnostics): only with a full copy made for the running version
 upd app-update "$PK/paquet.tar.gz" "$PK/paquet.sig" >/dev/null 2>&1
-printf '#!/bin/sh\necho "aurion 1.13.0"\n' >"$APP/aurion"
+printf '#!/bin/sh\necho "aurion 1.30.0"\n' >"$APP/aurion"
 printf 'NEW-HELPER' >"$FR/usr/local/sbin/aurion-helper"
 has   "programme et fichiers système" upd app-rollback manual
 ok    test "$(cat "$FR/usr/local/sbin/aurion-helper")" = OLD-HELPER
@@ -127,6 +127,47 @@ hasnt "systemctl start" upd app-rollback manual
 out=$(upd app-rollback manual 2>&1); code=$?
 if [[ $code -eq 3 ]]; then passes=$((passes+1)); else echo "FAIL: app-rollback manual sans copie → code $code ($out)"; fails=$((fails+1)); fi
 ko    upd app-rollback autre
+# Security: nothing the service can write is trusted (folder root-owned, but
+# links or programs left by a version before 1.21 must not work either)
+CIBLE="$PK/cible"; rm -f "$CIBLE" "$APP"/aurion.*
+printf 'OLD' >"$APP/aurion.prev"; printf 'root ALL' >"$APP/aurion.trial"; ln -s "$CIBLE" "$APP/aurion.rolled-back"
+upd app-rollback >/dev/null 2>&1
+ok    test ! -e "$CIBLE"
+ok    test ! -L "$APP/aurion.rolled-back"
+rm -f "$APP"/aurion.*; ln -s "$CIBLE" "$APP/aurion.trial"
+upd app-update "$PK/paquet.tar.gz" "$PK/paquet.sig" >/dev/null 2>&1
+ok    test ! -e "$CIBLE"
+ok    test ! -L "$APP/aurion.trial"
+ok    test "$(stat -c %a "$FR/var/lib/aurion-systeme")" = 700
+# Older than the security fix: refused even with a valid signature
+make_bundle "$PK" 1.20.3
+has   "antérieure au correctif" upd app-update "$PK/paquet.tar.gz" "$PK/paquet.sig"
+# app-install: signed program alone
+rm -f "$APP"/aurion.*; rm -rf "$FR/var/lib/aurion-systeme"
+printf '#!/bin/sh\necho "aurion 1.21.0"\n' >"$APP/aurion"; chmod +x "$APP/aurion"
+prog() { printf '#!/bin/sh\necho "aurion %s"\n' "$1" >"$PK/prog"; openssl pkeyutl -sign -rawin -inkey "$PK/$2.key" -in "$PK/prog" -out "$PK/prog.sig"; }
+prog 1.31.0 autre
+has   "signature refusée" upd app-install "$PK/prog" "$PK/prog.sig"
+has   "aurion 1.21.0" "$APP/aurion" --version
+prog 1.20.3 projet
+has   "antérieure au correctif" upd app-install "$PK/prog" "$PK/prog.sig"
+prog 1.31.0 projet
+has   "aurion 1.31.0" upd app-install "$PK/prog" "$PK/prog.sig"
+has   "aurion 1.31.0" "$APP/aurion" --version
+has   "aurion 1.21.0" "$APP/aurion.prev" --version
+has   "aurion 1.31.0" cat "$APP/aurion.trial"
+ok    upd app-confirm
+ok    test ! -e "$APP/aurion.trial"
+printf 'x' >"$APP/aurion.rolled-back"; ok upd app-ack; ok test ! -e "$APP/aurion.rolled-back"
+# Manual rollback without a full copy: programs swapped, both ways
+has   "programme seul" upd app-rollback manual
+has   "aurion 1.21.0" "$APP/aurion" --version
+has   "aurion 1.31.0" "$APP/aurion.prev" --version
+# Back to a version before 1.21: it owns its folder again
+S="$FR/var/lib/aurion-systeme/prev"; mkdir -p "$S"; echo "aurion 1.21.0" >"$S/pour-version"; touch "$S/avant-1.21"
+printf '#!/bin/sh\necho "aurion 1.20.3"\n' >"$S/aurion"; chmod +x "$S/aurion"; echo "aurion 1.21.0" >"$APP/aurion.trial"
+has   "chown aurion: $APP" upd app-rollback
+has   "aurion 1.20.3" "$APP/aurion" --version
 rm -rf "$FR" "$APP" "$PK"
 
 # usb-format: USB disks only, never the SD card or the system disk

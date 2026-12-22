@@ -63,6 +63,32 @@ pub struct AppConfig {
     /// not chosen yet, no gate.
     #[serde(default)]
     pub location: Option<LocationConfig>,
+    /// Battery savings outside the night. Written only when changed.
+    #[serde(default, skip_serializing_if = "PowerConfig::is_default")]
+    pub power: PowerConfig,
+}
+
+/// Battery savings outside the night.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PowerConfig {
+    /// Power off after this many minutes without anyone using the interface
+    /// and without a night in progress (0 = never).
+    #[serde(default = "default_idle_off")]
+    pub idle_off_minutes: u32,
+}
+
+fn default_idle_off() -> u32 { 60 }
+
+impl Default for PowerConfig {
+    fn default() -> Self {
+        Self { idle_off_minutes: default_idle_off() }
+    }
+}
+
+impl PowerConfig {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// Place chosen once in *Réglages* (list of sites, or latitude/longitude).
@@ -204,8 +230,15 @@ pub struct DetectionConfig {
     /// minute) in `sessions/<night>/watch/`: material for a data set.
     #[serde(default = "default_true")]
     pub watch_thumbnails: bool,
+    /// *Aurores seulement*: back to watching (one frame per minute, nothing
+    /// saved) after this many minutes without an aurora. 0 = photograph until
+    /// the end of the night, as before 1.21.0. Written only when changed.
+    #[serde(default = "default_watch_again", skip_serializing_if = "is_default_watch_again")]
+    pub watch_again_minutes: u32,
 }
 
+fn default_watch_again() -> u32 { 45 }
+fn is_default_watch_again(m: &u32) -> bool { *m == default_watch_again() }
 fn default_pretrigger_frames() -> u32 { 3 }
 fn default_true() -> bool { true }
 /// Most watch frames kept before the confirmation (memory: one full JPEG each).
@@ -244,6 +277,11 @@ pub struct CaptureConfig {
     /// capture). Compare `capture_ms` in event.jsonl with and without it.
     #[serde(default)]
     pub immediate: bool,
+    /// Experimental: watch frames at half the width and height (same field
+    /// of view, less to encode). The frames kept from before the aurora are
+    /// then smaller too. Written only when on.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub small_watch: bool,
 }
 
 fn default_awb() -> String { "daylight".into() }
@@ -394,6 +432,7 @@ impl AppConfig {
             expedition: self.expedition.clone(),
             online_update: self.online_update.clone(),
             location: self.location.clone(),
+            power: self.power.clone(),
         }
     }
 
@@ -492,6 +531,16 @@ impl AppConfig {
                 "Le tampon de pré-déclenchement compte au plus {} images",
                 MAX_PRETRIGGER_FRAMES
             )));
+        }
+        if self.detection.watch_again_minutes > 720 {
+            return Err(ConfigError::ValidationError(
+                "Le retour en surveillance doit être entre 0 (jamais) et 720 minutes".into(),
+            ));
+        }
+        if self.power.idle_off_minutes != 0 && !(10..=1440).contains(&self.power.idle_off_minutes) {
+            return Err(ConfigError::ValidationError(
+                "L'extinction automatique doit être 0 (jamais) ou entre 10 et 1440 minutes".into(),
+            ));
         }
         if let Some(ref l) = self.location {
             if !(-90.0..=90.0).contains(&l.latitude) || !(-180.0..=180.0).contains(&l.longitude) {
@@ -640,6 +689,7 @@ impl Default for AppConfig {
                 moon_luminance_threshold: 240.0,
                 pretrigger_frames: default_pretrigger_frames(),
                 watch_thumbnails: true,
+                watch_again_minutes: default_watch_again(),
             },
             capture: CaptureConfig {
                 watch_interval_secs: 60,
@@ -651,6 +701,7 @@ impl Default for AppConfig {
                 denoise: DenoiseConfig::default(),
                 awb: default_awb(),
                 immediate: false,
+                small_watch: false,
             },
             time_range: TimeRangeConfig {
                 start: hm(21, 0),
@@ -674,6 +725,7 @@ impl Default for AppConfig {
             expedition: ExpeditionConfig::default(),
             online_update: OnlineUpdateConfig::default(),
             location: None,
+            power: PowerConfig::default(),
         }
     }
 }

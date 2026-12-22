@@ -1,0 +1,221 @@
+//! Morning report ("Bilan de la nuit").
+//!
+//! Aurion works alone all night, without a screen: in the morning one line
+//! must say whether everything went well, and if not, what happened. The
+//! report is kept next to the config (SD card) and not on the key, so it can
+//! still tell that the key was lost. It is also written every
+//! [`SAVE_EVERY_SECS`] during the night: after a power cut the last one says
+//! how far the night went, and a resumed night continues it.
+
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+/// Written this often during the night (a few writes, the SD card is spared).
+pub const SAVE_EVERY_SECS: u64 = 1800;
+
+/// Why the capture stopped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StopReason {
+    /// Still running when this report was written: power cut.
+    #[default]
+    Running,
+    /// Planned end.
+    TimeUp,
+    /// Stopped from outside (power watch, service stop): it can be resumed.
+    Interrupted,
+    KeyFull,
+    /// Nothing could be written on the key any more.
+    KeyLost,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NightReport {
+    /// Night folder on the key (`sessions/<night>`).
+    pub night: Option<String>,
+    pub started_epoch_ms: i64,
+    pub ended_epoch_ms: i64,
+    pub stop: StopReason,
+    /// Photos written on the key, and those with an aurora.
+    pub photos: u64,
+    pub auroras: u64,
+    /// Watch frames (*Aurores seulement*), not saved.
+    pub watched: u64,
+    /// Photos taken but not written on the key.
+    pub save_failures: u64,
+    pub camera_failures: u64,
+    /// The key was lost, then found again.
+    pub remounts: u32,
+    /// Restarts after a power cut.
+    pub resumes: u32,
+    /// Sums over the photos of the capture phase: whole capture (camera
+    /// start, exposure, read-out) and exposure alone. The difference is the
+    /// time lost at each photo, the figure that decides whether a permanent
+    /// camera process is worth it (docs/PROTOCOLE_ENERGIE.md).
+    pub timed_photos: u64,
+    pub capture_ms_sum: u64,
+    pub exposure_ms_sum: u64,
+}
+
+/// What the home screen shows.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ReportView {
+    pub night: Option<String>,
+    /// `"ok"` or `"warn"`.
+    pub level: &'static str,
+    pub title: String,
+    pub summary: String,
+    /// What went wrong, in plain words (empty: nothing).
+    pub problems: Vec<String>,
+    pub timing: Option<String>,
+}
+
+fn plural(n: u64) -> &'static str {
+    if n > 1 { "s" } else { "" }
+}
+
+impl NightReport {
+    pub fn load(path: &Path) -> Option<Self> {
+        serde_json::from_slice(&std::fs::read(path).ok()?).ok()
+    }
+
+    pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        let json = serde_json::to_vec(self).map_err(std::io::Error::other)?;
+        crate::core::config::write_atomic(path, &json, 0o600)
+    }
+
+    /// One photo for the key.
+    pub fn count_photo(&mut self, saved: bool, aurora: bool) {
+        if saved {
+            self.photos += 1;
+            self.auroras += aurora as u64;
+        } else {
+            self.save_failures += 1;
+        }
+    }
+
+    /// One capture of the RUN phase.
+    pub fn add_timing(&mut self, capture_ms: u64, exposure_us: u64) {
+        self.timed_photos += 1;
+        self.capture_ms_sum += capture_ms;
+        self.exposure_ms_sum += exposure_us / 1000;
+    }
+
+    /// Average (capture, exposure) in ms.
+    pub fn average_ms(&self) -> Option<(u64, u64)> {
+        (self.timed_photos > 0).then(|| (self.capture_ms_sum / self.timed_photos, self.exposure_ms_sum / self.timed_photos))
+    }
+
+    pub fn problems(&self) -> Vec<String> {
+        let mut p = Vec::new();
+        match self.stop {
+            StopReason::Running => p.push("Coupure de courant : Aurion s'est arrêté avant la fin de la nuit (batterie vide ou câble débranché).".into()),
+            StopReason::Interrupted => p.push("La nuit a été arrêtée avant la fin (alimentation trop faible ou arrêt demandé).".into()),
+            StopReason::KeyFull => p.push("La clé USB est pleine : la nuit s'est arrêtée plus tôt. Videz-la avant la prochaine.".into()),
+            StopReason::KeyLost => p.push("Plus aucune photo ne pouvait être écrite sur la clé USB : Aurion s'est arrêté pour économiser la batterie. Vérifiez la clé et son branchement.".into()),
+            StopReason::TimeUp => {}
+        }
+        if self.resumes > 0 {
+            p.push(format!("{} coupure{} de courant, la nuit a repris seule.", self.resumes, plural(self.resumes as u64)));
+        }
+        if self.remounts > 0 {
+            p.push(format!("Clé USB perdue puis retrouvée {} fois : vérifiez son branchement.", self.remounts));
+        }
+        if self.save_failures > 0 {
+            p.push(format!("{} photo{} prise{} mais non enregistrée{}.", self.save_failures,
+                plural(self.save_failures), plural(self.save_failures), plural(self.save_failures)));
+        }
+        if self.camera_failures > 0 {
+            p.push(format!("{} prise{} de vue ratée{} : vérifiez la nappe de la caméra si cela se répète.", self.camera_failures,
+                plural(self.camera_failures), plural(self.camera_failures)));
+        }
+        p
+    }
+
+    pub fn view(&self) -> ReportView {
+        let problems = self.problems();
+        let title = match self.stop {
+            StopReason::Running | StopReason::Interrupted => "Nuit interrompue",
+            StopReason::KeyFull | StopReason::KeyLost => "Nuit écourtée",
+            StopReason::TimeUp if problems.is_empty() => "La nuit s'est bien passée",
+            StopReason::TimeUp => "Nuit terminée",
+        };
+        let summary = if self.photos == 0 && self.watched > 0 {
+            format!("Aucune aurore confirmée : {} photo{} de surveillance, rien à enregistrer.", self.watched, plural(self.watched))
+        } else {
+            format!("{} photo{} enregistrée{}, dont {} avec aurore.", self.photos, plural(self.photos), plural(self.photos), self.auroras)
+        };
+        let timing = self.average_ms().map(|(capture, exposure)| {
+            let secs = |ms: u64| crate::core::orchestrator::secs_fr(ms * 1000);
+            format!("Temps moyen par photo : {} s, dont {} s de pose.", secs(capture), secs(exposure))
+        });
+        ReportView {
+            night: self.night.clone(),
+            level: if problems.is_empty() { "ok" } else { "warn" },
+            title: title.into(),
+            summary,
+            problems,
+            timing,
+        }
+    }
+
+    /// Plain text (session.log, diagnostics report).
+    pub fn text(&self) -> String {
+        let v = self.view();
+        let mut lines = vec![format!("{}. {}", v.title, v.summary)];
+        lines.extend(v.problems);
+        lines.extend(v.timing);
+        lines.join("\n")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_quiet_night_is_one_sentence() {
+        let mut r = NightReport { stop: StopReason::TimeUp, photos: 412, auroras: 37, ..Default::default() };
+        r.add_timing(14_200, 10_000_000);
+        r.add_timing(14_000, 10_000_000);
+        let v = r.view();
+        assert_eq!((v.level, v.title.as_str()), ("ok", "La nuit s'est bien passée"));
+        assert_eq!(v.summary, "412 photos enregistrées, dont 37 avec aurore.");
+        assert!(v.problems.is_empty());
+        assert_eq!(v.timing.unwrap(), "Temps moyen par photo : 14,1 s, dont 10 s de pose.");
+    }
+
+    #[test]
+    fn every_problem_is_told() {
+        let r = NightReport {
+            stop: StopReason::KeyLost, photos: 1, save_failures: 3, camera_failures: 1, remounts: 2, resumes: 1,
+            ..Default::default()
+        };
+        let v = r.view();
+        assert_eq!(v.level, "warn");
+        assert_eq!(v.problems.len(), 5, "{:?}", v.problems);
+        assert!(v.summary.starts_with("1 photo enregistrée,"));
+        // Written while running, never closed: power cut
+        assert_eq!(NightReport::default().view().title, "Nuit interrompue");
+    }
+
+    #[test]
+    fn a_watch_without_aurora_is_not_a_failure() {
+        let r = NightReport { stop: StopReason::TimeUp, watched: 480, ..Default::default() };
+        assert_eq!(r.view().level, "ok");
+        assert!(r.view().summary.starts_with("Aucune aurore confirmée"));
+    }
+
+    #[test]
+    fn file_round_trip_and_unknown_fields() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("night_report.json");
+        let r = NightReport { night: Some("2026-01-15_21-00".into()), stop: StopReason::KeyFull, photos: 9, ..Default::default() };
+        r.save(&p).unwrap();
+        assert_eq!(NightReport::load(&p), Some(r));
+        std::fs::write(&p, br#"{"photos":3,"futur":1}"#).unwrap();
+        assert_eq!(NightReport::load(&p).unwrap().photos, 3);
+    }
+}

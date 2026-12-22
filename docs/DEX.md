@@ -98,7 +98,7 @@ Les journaux système sont en RAM : pour garder le journal d'une nuit, se fier �
 | Méthode | Procédure | Retour arrière |
 |---|---|---|
 | Depuis GitHub (sans ordinateur) | *Diagnostics*, *Mettre à jour depuis GitHub* : canal stable ou développement, partage de connexion du téléphone. Installe le paquet signé `aurion-update.tar.gz` : programme **et** fichiers système (1.13.0) | bouton *Revenir à la version précédente* |
-| Par fichier | *Diagnostics*, *Mise à jour par fichier*, les deux fichiers `aurion-arm64` et `aurion-arm64.sig` de la release | idem (`/opt/aurion/aurion.prev`) |
+| Par fichier | *Diagnostics*, *Mise à jour par fichier*, les deux fichiers `aurion-arm64` et `aurion-arm64.sig` de la release | idem (`/opt/aurion/aurion.prev`). La signature est revérifiée par le helper root (`app-install`, 1.21.0) |
 | Paquet | `sudo apt install ./aurion_X.Y.Z_arm64.deb` | réinstaller le paquet précédent |
 | Script | `sudo ./install.sh` depuis un clone à jour | idem |
 
@@ -110,7 +110,7 @@ sans regraver la carte SD. Déroulé :
 1. Aurion copie les réglages sur la clé USB, télécharge le paquet (le téléchargement reprend tout seul après une
    coupure du partage de connexion, pendant quelques minutes), contrôle son empreinte et sa signature.
 2. `aurion-helper app-update` (root) **revérifie la signature** avec les clés de `/usr/local/share/aurion/keys`,
-   sauvegarde les fichiers qu'il va remplacer dans `/var/lib/aurion/prev/`, puis lance le `install.sh --update` du
+   sauvegarde les fichiers qu'il va remplacer dans `/var/lib/aurion-systeme/prev/`, puis lance le `install.sh --update` du
    paquet : ni apt, ni `config.txt`, ni réglages touchés. Si l'installation échoue en cours de route, tout est remis
    comme avant. Une nouvelle version qui refuse la configuration en place est refusée (le mot de passe Wi-Fi n'est
    jamais réinitialisé par une mise à jour).
@@ -149,6 +149,11 @@ sudo systemctl stop aurion
 sudo mv /opt/aurion/aurion.prev /opt/aurion/aurion
 sudo systemctl start aurion
 ```
+
+**Passage en 1.21.0** : le helper refuse désormais d'installer une version antérieure à la 1.21.0, même signée, car
+elle rouvrirait les failles S14 et S15 (voir AUDIT_SECURITE.md). Le retour vers la version que la 1.21.0 vient de
+remplacer reste possible, tant qu'aucune autre mise à jour n'a été faite : il rouvre ces failles, à garder pour un vrai
+dépannage.
 
 ### Signature des versions
 
@@ -211,6 +216,8 @@ la remplace par la configuration par défaut en gardant une copie.
 | « Nuit interrompue » à l'allumage | la nuit précédente a été coupée avant sa fin | `cat /opt/aurion/config/night.json` | laisser reprendre (5 min) ou *Annuler la reprise* |
 | Heure fausse | Pi 4 sans horloge sauvegardée, aucun téléphone connecté | accueil, ligne « Heure » | se connecter depuis le téléphone : synchronisation automatique |
 | Photos floues ou traînées | mise au point, pose trop longue pour la focale | aperçu | mise au point sur une étoile brillante ; réduire `shutter_max_us` (règle des 500) |
+| Accueil : « Nuit écourtée » | clé USB perdue plus de 30 min, ou pleine | bilan sur l'accueil, `session.log` | autre clé, câble ou adaptateur plus court, clé fixée au boîtier |
+| Aurion s'est éteint tout seul en journée | 1 h sans page ouverte (extinction automatique) | *Réglages rapides*, *Économie de batterie* | rebrancher l'alimentation ; régler sur *Jamais* si besoin |
 | Aucune photo en mode *Aurores seulement* | aucune aurore détectée (normal) ou seuils trop stricts | `event.jsonl` : champ `aurora_score` | mode *Toute la nuit* pour ne rien rater ; ajuster les seuils (mode expert) |
 | Page lente ou figée | téléphone en veille, Wi-Fi faible | - | recharger la page ; se rapprocher du Pi |
 | Mise à jour refusée | fichier non conforme (pas un binaire arm64 Aurion) ou nuit en cours | message affiché | télécharger le fichier `aurion` de la release |

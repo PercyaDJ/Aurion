@@ -15,8 +15,10 @@
 | [AUDIT_SECURITE.md](AUDIT_SECURITE.md) | développeurs | modèle de menace, failles corrigées, dépendances, risques résiduels |
 | [TESTS.md](TESTS.md) | développeurs | tous les types de tests, comment les lancer, résultats |
 | [ENERGIE_ET_FIABILITE.md](ENERGIE_ET_FIABILITE.md) | tous | consommation sur batterie, coupures de courant, reprise de nuit |
+| [PROTOCOLE_ENERGIE.md](PROTOCOLE_ENERGIE.md) | vous, avec un testeur USB | mesurer la consommation, tableau à remplir, décision sur le processus caméra permanent |
 | [PLAN_ACTION.md](PLAN_ACTION.md) | pilotage | plan d'action priorisé |
 | [PROTOCOLE_TEST_PI5.md](PROTOCOLE_TEST_PI5.md) | vous, avant une expédition | tester le Pi 5 sans rien risquer : deux cartes SD, rallumage seul, heure sans téléphone, batterie, fiche de résultats |
+| [ESSAIS_JANVIER_2027.md](ESSAIS_JANVIER_2027.md) | vous, mi-janvier | la liste des essais sur le Pi, dans l'ordre, sur une journée et une nuit |
 | [ETUDE_PI_ZERO.md](ETUDE_PI_ZERO.md) | vous | caméra plus compacte avec un Pi Zero 2 W : ce qui est plausible, les inconnues, un essai à 30 € avant tout autre achat |
 | [AUDIT_AMELIORATIONS.md](AUDIT_AMELIORATIONS.md) | pilotage, association | audit de novembre 2026 : qualité d'image, détection, énergie, installation, capteurs, optique, triangulation, lots de travaux |
 | [../CHANGELOG.md](../CHANGELOG.md) | tous | nouveautés de chaque version |

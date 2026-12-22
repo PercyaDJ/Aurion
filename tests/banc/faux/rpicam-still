@@ -1,0 +1,20 @@
+#!/bin/bash
+# Fausse caméra : prend le temps de la pose, puis rend un ciel sombre.
+# /banc/camera-en-panne : ne répond plus, comme un pilote bloqué.
+[[ "$1" == "--version" ]] && { echo "rpicam-apps build: banc"; exit 0; }
+out="" meta="" shutter=1000000 raw=0
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -o) out="$2"; shift 2 ;;
+    --metadata) meta="$2"; shift 2 ;;
+    --shutter) shutter="$2"; shift 2 ;;
+    --raw) raw=1; shift ;;
+    *) shift ;;
+  esac
+done
+[[ -e /banc/camera-en-panne ]] && sleep 3600
+sleep "$(( shutter / 1000000 )).$(printf '%06d' $(( shutter % 1000000 )))"
+cp /banc/ciel.jpg "$out"
+[[ $raw == 1 ]] && head -c 4000000 /dev/urandom >"${out%.*}.dng"
+[[ -n "$meta" ]] && printf '{\n    "ExposureTime": %s,\n    "SensorTemperature": 12.0,\n    "AnalogueGain": 8.0\n}\n' "$shutter" >"$meta"
+exit 0

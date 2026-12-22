@@ -10,6 +10,12 @@ pub trait CameraPort: Send + Sync {
     /// Capture a JPG image with the given exposure settings.
     async fn capture_jpg(&self, exposure: &ExposureSettings, tmp_dir: &Path) -> Result<CaptureFrame, CameraError>;
 
+    /// Photo used to watch the sky (*Aurores seulement*). A camera may take
+    /// it smaller; the field of view is the same.
+    async fn capture_watch(&self, exposure: &ExposureSettings, tmp_dir: &Path) -> Result<CaptureFrame, CameraError> {
+        self.capture_jpg(exposure, tmp_dir).await
+    }
+
     /// Capture a RAW DNG image with the given exposure settings.
     async fn capture_raw(&self, exposure: &ExposureSettings, tmp_dir: &Path) -> Result<CaptureFrame, CameraError>;
 

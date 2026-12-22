@@ -651,9 +651,16 @@ pub async fn get_gallery_image(
             (header::CONTENT_LENGTH, len.to_string()),
             (header::CONTENT_DISPOSITION, format!("{}; filename=\"{}\"", disposition, filename)),
         ],
-        Body::from_stream(tokio_util::io::ReaderStream::new(file)),
+        streamed(file, &state),
     )
         .into_response()
+}
+
+/// Body read as the phone receives it. A long download is a use of Aurion:
+/// it must not power off in the middle of a night of several GB.
+fn streamed(reader: impl tokio::io::AsyncRead + Send + 'static, state: &AppState) -> Body {
+    let state = state.clone();
+    Body::from_stream(tokio_util::io::ReaderStream::new(tokio_util::io::InspectReader::new(reader, move |_| state.touch())))
 }
 
 fn thumb_semaphore() -> &'static Semaphore {
@@ -855,7 +862,7 @@ pub async fn delete_gallery_session(State(state): State<AppState>, Path(session)
 /// Stream a ZIP (no compression: images are already compressed) built from
 /// `(name in archive, file on disk)` pairs. Nothing is buffered in memory
 /// besides a small pipe, so multi-GB nights can be downloaded on a Pi.
-fn zip_stream(entries: Vec<(String, PathBuf)>) -> Body {
+fn zip_stream(entries: Vec<(String, PathBuf)>, state: &AppState) -> Body {
     let (tx, rx) = tokio::io::duplex(1024 * 1024);
 
     tokio::spawn(async move {
@@ -876,7 +883,7 @@ fn zip_stream(entries: Vec<(String, PathBuf)>) -> Body {
         let _ = zip.close().await;
     });
 
-    Body::from_stream(tokio_util::io::ReaderStream::new(rx))
+    streamed(rx, state)
 }
 
 fn zip_response(zip_name: &str, body: Body) -> Response {
@@ -920,7 +927,7 @@ pub async fn download_gallery_zip(
     .await
     .unwrap_or_default();
     let zip_name = format!("aurion_{}.zip", crate::core::time::now_local().strftime("%Y-%m-%d"));
-    zip_response(&zip_name, zip_stream(entries))
+    zip_response(&zip_name, zip_stream(entries, &state))
 }
 
 #[derive(Deserialize, Default)]
@@ -989,7 +996,7 @@ pub async fn download_gallery_session_zip(
         return (StatusCode::NOT_FOUND, "Cette session ne contient plus aucun fichier.").into_response();
     }
     let suffix = match only { Some("raw") => "_RAW", Some("jpg") => "_JPG", _ => "" };
-    zip_response(&format!("aurion_{}{}.zip", session, suffix), zip_stream(entries))
+    zip_response(&format!("aurion_{}{}.zip", session, suffix), zip_stream(entries, &state))
 }
 
 #[cfg(test)]

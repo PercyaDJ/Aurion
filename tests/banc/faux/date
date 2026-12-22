@@ -1,0 +1,4 @@
+#!/bin/bash
+# Garde-fou : le banc partage l'horloge de la machine, personne ne la règle.
+for a in "$@"; do [[ "$a" == -s || "$a" == --set* ]] && { echo "banc : réglage de l'heure ignoré"; exit 0; }; done
+exec /usr/bin/date "$@"

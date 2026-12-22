@@ -102,6 +102,10 @@ const CONVERGED: std::ops::RangeInclusive<f64> = 0.85..=1.18;
 
 /// Metering error (log) under which a frame counts as on target.
 const ON_TARGET_LOG_ERR: f64 = 0.15;
+/// From this share of saturated pixels on, the sky itself is blown out: it is
+/// metered as pure white. Below, the saturated pixels are a light source (the
+/// Moon, a lamp) and are left out of the metering.
+const BLOWN_SHARE: f64 = 0.5;
 
 /// sRGB 8-bit value to linear light (0..1).
 fn srgb_to_linear(v: f64) -> f64 {
@@ -291,7 +295,8 @@ impl ExposureController {
         let before = self.current;
         let next = self.jump(histogram);
         let change = (next.shutter_us as f64 * next.iso as f64) / (before.shutter_us as f64 * before.iso as f64);
-        let converged = CONVERGED.contains(&change);
+        // Blown out at the shortest exposure: nothing more to do, not a success
+        let converged = CONVERGED.contains(&change) && !self.is_blown(histogram);
         if converged {
             self.settled = true;
         }
@@ -315,6 +320,9 @@ impl ExposureController {
             Phase::Run if !twilight_ramp => (self.capture_alpha, self.capture_rate_up, self.capture_rate_down),
             _ => (self.detect_alpha, self.detect_rate_up, self.detect_rate_down),
         };
+        // A blown-out frame is lost anyway: come back down at the fastest limit
+        let blown = self.is_blown(histogram);
+        let rate_down = if blown { rate_down.max(self.detect_rate_down) } else { rate_down };
         self.frame_light = self.current.shutter_us as f64 * self.current.iso as f64;
         self.frame_shutter_us = self.current.shutter_us;
         self.frame_rate_down = rate_down;
@@ -349,7 +357,9 @@ impl ExposureController {
         // 7 frames by about 3×). The whole error, in linear light as in
         // `jump()`, within the per-frame limits: the light is followed at a
         // limited rate.
-        let delta = if twilight_ramp {
+        let delta = if blown {
+            f64::NEG_INFINITY // the real brightness is unknown: the whole limit
+        } else if twilight_ramp {
             (srgb_to_linear(self.target_brightness) / srgb_to_linear(measured).max(1e-6)).ln()
         } else {
             alpha * err
@@ -383,8 +393,21 @@ impl ExposureController {
         self.current
     }
 
-    /// Compute the percentile brightness from histogram, rejecting saturated pixels.
+    /// Most of the sky is saturated ([`BLOWN_SHARE`]).
+    fn is_blown(&self, histogram: &[u32; 256]) -> bool {
+        let sat_limit = (self.saturation_reject as usize).min(255);
+        let all: u64 = histogram.iter().map(|&n| n as u64).sum();
+        let saturated: u64 = histogram[sat_limit + 1..].iter().map(|&n| n as u64).sum();
+        all > 0 && saturated as f64 >= all as f64 * BLOWN_SHARE
+    }
+
+    /// Compute the percentile brightness from histogram, rejecting saturated
+    /// pixels. A sky mostly saturated is white (255), not black: before
+    /// 1.21.0 it read 0 and the exposure went up instead of down.
     fn compute_percentile(&self, histogram: &[u32; 256]) -> f64 {
+        if self.is_blown(histogram) {
+            return 255.0;
+        }
         let sat_limit = self.saturation_reject as usize;
         let sat_limit = sat_limit.min(255);
 
@@ -476,6 +499,54 @@ mod tests {
         let mut hist = [0u32; 256];
         hist[brightness as usize] = 1000;
         hist
+    }
+
+    /// `share` of the pixels saturated, the others at `rest`.
+    fn blown_histogram(share: f64, rest: u8) -> [u32; 256] {
+        let mut hist = [0u32; 256];
+        hist[255] = (10_000.0 * share) as u32;
+        hist[rest as usize] += 10_000 - hist[255];
+        hist
+    }
+
+    #[test]
+    fn a_blown_out_sky_lowers_the_exposure() {
+        for hist in [blown_histogram(1.0, 0), blown_histogram(0.9, 60)] {
+            let light = |c: &ExposureController| c.current().shutter_us as f64 * c.current().iso as f64;
+            let mut ctrl = default_controller();
+            ctrl.set(ExposureSettings::new(800, 16_000_000));
+            let before = light(&ctrl);
+            ctrl.jump(&hist);
+            assert!((light(&ctrl) / before - 0.125).abs() < 0.01, "calibration: divided by 8");
+
+            for phase in [Phase::Watch, Phase::Run] {
+                let mut ctrl = default_controller();
+                ctrl.set(ExposureSettings::new(800, 16_000_000));
+                for _ in 0..5 {
+                    let before = light(&ctrl);
+                    ctrl.update(&hist, phase);
+                    assert!((light(&ctrl) / before - 1.0 / 1.2).abs() < 0.01, "{phase:?}: down at the full limit");
+                }
+                assert!(!ctrl.settled(), "never locked on a white sky");
+            }
+
+            // Already at the shortest exposure: not a successful calibration
+            let mut ctrl = default_controller();
+            ctrl.set(ExposureSettings::new(100, 1_000_000));
+            assert!(!ctrl.calibration_step(&hist));
+            assert!(!ctrl.settled());
+        }
+    }
+
+    #[test]
+    fn the_moon_alone_does_not_change_the_metering() {
+        let mut with_moon = default_controller();
+        let mut without = default_controller();
+        with_moon.set(ExposureSettings::new(800, 8_000_000));
+        without.set(ExposureSettings::new(800, 8_000_000));
+        with_moon.update(&blown_histogram(0.03, 40), Phase::Run);
+        without.update(&blown_histogram(0.0, 40), Phase::Run);
+        assert_eq!(with_moon.current(), without.current());
     }
 
     fn make_spread_histogram(center: u8, spread: u8) -> [u32; 256] {

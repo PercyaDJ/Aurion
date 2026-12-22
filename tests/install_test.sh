@@ -46,7 +46,7 @@ CFG="$R/opt/aurion/config/aurion.json"
 PW=$(grep -o '"password": *"[^"]*"' "$CFG" | sed 's/.*: *"//; s/"$//')
 
 check "binaire installé et exécutable" '[[ -x "$R/opt/aurion/aurion" ]] && cmp -s "$BIN" "$R/opt/aurion/aurion"'
-check "binaire appartient à l utilisateur du service (mises à jour OTA)" '[[ $(stat -c %U "$R/opt/aurion/aurion") == nobody ]]'
+check "programme et dossier à root, réglages au service" '[[ $(stat -c "%U %a" "$R/opt/aurion/aurion") == "root 755" && $(stat -c "%U %a" "$R/opt/aurion") == "root 755" && $(stat -c "%U %a" "$R/opt/aurion/config") == "nobody 700" && $(stat -c %U "$CFG") == nobody ]]'
 check "config créée en 0600" '[[ $(stat -c %a "$CFG") == 600 ]]'
 check "mot de passe Wi-Fi unique généré" '[[ ${#PW} -eq 14 && "$PW" != aurora2024 ]]'
 check "config valide pour le binaire" '"$BIN" --config-dir "$R/opt/aurion/config" check-config >/dev/null'
@@ -58,7 +58,7 @@ check "sudoers en 0440" '[[ $(stat -c %a "$R/etc/sudoers.d/aurion") == 440 ]]'
 check "unité systemd pour nobody" 'grep -q "^User=nobody$" "$R/etc/systemd/system/aurion.service" && ! grep -q "@AURION_USER@" "$R/etc/systemd/system/aurion.service"'
 check "service de type notify + watchdog" 'grep -q "^Type=notify" "$R/etc/systemd/system/aurion.service" && grep -q "^WatchdogSec=" "$R/etc/systemd/system/aurion.service"'
 check "retour automatique après échecs répétés" 'grep -q "^OnFailure=aurion-rollback.service" "$R/etc/systemd/system/aurion.service" && grep -q "app-rollback" "$R/etc/systemd/system/aurion-rollback.service" && grep -q "/usr/local/sbin/aurion-helper" "$R/etc/systemd/system/aurion-rollback.service"'
-check "retour arrière lancé par le helper sauvegardé s il existe" 'grep -q "/var/lib/aurion/prev/aurion-helper" "$R/etc/systemd/system/aurion-rollback.service"'
+check "retour arrière lancé par le helper sauvegardé s il existe" 'grep -q "/var/lib/aurion-systeme/prev/aurion-helper" "$R/etc/systemd/system/aurion-rollback.service"'
 check "clés publiques du projet installées (root, 0644)" 'cmp -s "$REPO/keys/aurion-signing.pub" "$R/usr/local/share/aurion/keys/aurion-signing.pub" && cmp -s "$REPO/keys/aurion-secours.pub" "$R/usr/local/share/aurion/keys/aurion-secours.pub" && [[ $(stat -c "%U %a" "$R/usr/local/share/aurion/keys/aurion-signing.pub") == "root 644" ]]'
 check "openssl installé (signature vérifiée par le helper)" 'grep -q "apt-get install.*openssl" "$WORK/calls.log"'
 check "service durci sans bloquer sudo" 'grep -q "^ProtectHome=read-only" "$R/etc/systemd/system/aurion.service" && grep -q "^RestrictNamespaces=yes" "$R/etc/systemd/system/aurion.service" && ! grep -qE "^(NoNewPrivileges|ProtectSystem)=" "$R/etc/systemd/system/aurion.service"'
@@ -103,6 +103,19 @@ check "mise à jour : service ni arrêté ni redémarré (le helper tourne dedan
 check "mise à jour : ni apt ni config.txt" '! grep -q "^apt-get" "$WORK/calls.log" && cmp -s "$WORK/config.before" "$R/boot/firmware/config.txt"'
 check "mise à jour : unités rechargées" 'grep -q "systemctl daemon-reload" "$WORK/calls.log"'
 check "mise à jour : clés remises" '[[ -f "$R/usr/local/share/aurion/keys/aurion-signing.pub" ]]'
+echo "▶ mise à jour depuis une version antérieure à 1.21 (dossiers appartenant au service)"
+OLD="$R/var/lib/aurion/prev"; mkdir -p "$OLD"; chmod 700 "$OLD"
+"$BIN" --version >"$OLD/pour-version"; echo ANCIEN >"$OLD/aurion"
+chown -R nobody "$R/opt/aurion"; rm -f "$R"/opt/aurion/aurion.*
+ln -s "$WORK/cible" "$R/opt/aurion/aurion.prev"; ln -s "$WORK/cible" "$R/opt/aurion/aurion.trial"
+bash "$REPO/scripts/install.sh" --binary "$BIN" --user nobody --update >"$WORK/out2e.log" 2>&1 || { cat "$WORK/out2e.log"; exit 1; }
+check "migration : dossier repris par root, liens laissés par le service ignorés" '[[ $(stat -c %U "$R/opt/aurion") == root && ! -e "$WORK/cible" && ! -L "$R/opt/aurion/aurion.prev" && ! -L "$R/opt/aurion/aurion.trial" ]]'
+check "migration : copie de secours reprise hors du dossier du service" '[[ -f "$R/var/lib/aurion-systeme/prev/avant-1.21" && $(cat "$R/var/lib/aurion-systeme/prev/aurion") == ANCIEN && $(stat -c "%U %a" "$R/var/lib/aurion-systeme") == "root 700" ]]'
+rm -rf "$R/var/lib/aurion-systeme/prev"; echo PIEGE >"$OLD/aurion"; chown nobody "$OLD"
+bash "$REPO/scripts/install.sh" --binary "$BIN" --user nobody --update >"$WORK/out2f.log" 2>&1 || { cat "$WORK/out2f.log"; exit 1; }
+check "migration : copie appartenant au service refusée" '[[ ! -e "$R/var/lib/aurion-systeme/prev" ]]'
+rm -rf "$R/var/lib/aurion"
+
 cp "$CFG" "$WORK/cfg.before"
 echo '{"broken": true}' >"$CFG"
 check "mise à jour refusant la config en place : échec, réglages intacts" '! bash "$REPO/scripts/install.sh" --binary "$BIN" --user nobody --update >"$WORK/out2d.log" 2>&1 && grep -q "broken" "$CFG" && [[ ! -f "$CFG.invalid" ]]'

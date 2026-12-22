@@ -51,7 +51,7 @@ calcul, aucune écriture. Ce qui est coupé :
 | Wi-Fi | coupé toute la nuit |
 | Bluetooth, audio, LED | désactivés à l'installation |
 | Port Ethernet | coupé la nuit si aucun câble n'est branché (profil d'énergie) |
-| Processeur en surveillance (*Aurores seulement*) | fréquence minimale ; une petite photo JPEG par minute, **jamais de RAW** tant que l'aurore n'est pas confirmée (2 détections de suite) |
+| Processeur en surveillance (*Aurores seulement*) | fréquence minimale ; une photo JPEG par minute, **jamais de RAW** tant que l'aurore n'est pas confirmée (2 détections de suite) |
 | Processeur en capture | fréquence normale (l'outil caméra encode chaque image) |
 | Journée | Pi éteint après la nuit (Pi 5 : rallumé seul le soir) |
 

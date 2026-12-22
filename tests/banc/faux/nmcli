@@ -1,0 +1,9 @@
+#!/bin/bash
+# Faux NetworkManager : le Wi-Fi Aurion est actif quand /run/faux-ap existe.
+# /banc/wifi-en-panne : le point d'accès refuse de démarrer.
+case "$*" in
+  *DEVICE,STATE*) echo "wlan0:disconnected" ;;
+  *"connection up"*) [[ -e /banc/wifi-en-panne ]] && exit 4; touch /run/faux-ap ;;
+  *"connection down"*|"radio wifi off") rm -f /run/faux-ap ;;
+esac
+exit 0

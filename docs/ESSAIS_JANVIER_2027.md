@@ -1,0 +1,52 @@
+# Essais sur le Pi, mi-janvier 2027
+
+But : faire en une journée et une nuit tout ce qui ne peut pas se prouver sans matériel, dans l'ordre qui fait perdre
+le moins de temps. Si une étape échoue, les suivantes attendent : inutile de tester le toit si les fondations bougent.
+
+Le banc virtuel (`tests/banc/`, voir [TESTS.md](TESTS.md)) a déjà joué les scénarios logiciels avec un vrai systemd. Il
+reste ce qu'il simule : la caméra, le Wi-Fi, la clé USB, l'horloge et la consommation.
+
+## À préparer avant le jour J
+
+- [ ] Pi 4 ou Pi 5, HQ Camera, objectif, alimentation officielle, batterie, téléphone.
+- [ ] Deux cartes SD : **EXPÉDITION** (on n'y touche pas) et **TEST** gravée avec l'image **1.20.3**, pour essayer la
+      vraie mise à jour. Pourquoi deux cartes : [PROTOCOLE_TEST_PI5.md](PROTOCOLE_TEST_PI5.md), étape 0.
+- [ ] Deux clés USB de test, sans photo à garder.
+- [ ] Un testeur USB qui affiche les Wh.
+- [ ] La version 1.21.0 publiée (merge de la PR, puis accord donné à la publication dans GitHub Actions).
+
+## Matin : les fondations (environ 2 h)
+
+| N° | Essai | Réussi si | Plan |
+|---|---|---|---|
+| 1 | Allumer la carte TEST en 1.20.3, rejoindre le Wi-Fi, lancer la vérification d'Aurion | *Prêt*, une vraie photo et son RAW sur la clé | V1, V2 |
+| 2 | Mettre à jour depuis GitHub avec le partage de connexion du téléphone, attendre 5 min | *Diagnostics* affiche 1.21.0, réglages conservés, version confirmée | V12, V17, V18 |
+| 3 | Créer un mot de passe unique, enregistrer l'étiquette, scanner le QR code avec un autre téléphone | l'autre téléphone rejoint le Wi-Fi sans rien taper | nouveau |
+| 4 | Cocher *Photos de surveillance réduites*, lancer 10 min en *Aurores seulement*, regarder le journal | aucune ligne « small watch frame refused » | V20 |
+| 5 | Objectif vers une lampe forte, puis bouché, 5 min de nuit chacun | l'exposition baisse, puis remonte | nouveau |
+
+## Après-midi : les pannes (environ 2 h 30)
+
+| N° | Essai | Réussi si | Plan |
+|---|---|---|---|
+| 6 | Nuit de 30 min ; à 10 min, arracher la clé ; la rebrancher 5 min plus tard | les photos reprennent dans le même dossier, le bilan signale la perte | V19 |
+| 7 | Même essai, mais rebrancher l'**autre** clé | la nuit continue sur la deuxième clé | nouveau |
+| 8 | Nuit de 1 h ; couper le courant à 20 min ; rebrancher sans téléphone | reprise seule après 5 min, aucune photo illisible | V3, V6 |
+| 9 | Ne rien toucher 1 h, aucune page ouverte | Aurion s'éteint seul | nouveau |
+| 10 | Pi 5 : rallumage par l'horloge, étapes 2 à 4 du protocole Pi 5 | « réussi » dans *Diagnostics* | V8 |
+
+## Soirée et nuit : le réel
+
+| N° | Essai | Réussi si | Plan |
+|---|---|---|---|
+| 11 | Mesures d'énergie, séries 3 à 6 de [PROTOCOLE_ENERGIE.md](PROTOCOLE_ENERGIE.md) (8 h, un autre jour si besoin) | tableau rempli | E1 |
+| 12 | Une nuit complète dehors, sur batterie, avec les réglages habituels | bilan vert au réveil, Wh relevés | V1, E1 |
+
+## Au retour
+
+*Diagnostics*, **Télécharger le rapport** : un seul fichier, avec le bilan, les versions et le journal. Y joindre le
+numéro des essais ratés, le tableau d'énergie et une dizaine de RAW. Les seuils de détection (V4) se règlent ensuite sur
+ces images.
+
+**Décision** : essais 1 à 9 et 12 réussis, la version est bonne pour l'expédition. Un échec aux essais 2, 6 ou 8
+bloque : la carte EXPÉDITION reste en version précédente.
