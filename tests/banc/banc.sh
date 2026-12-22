@@ -92,7 +92,7 @@ eteint() { # attendre l'extinction demandée par Aurion
   rate "extinction du Pi"
 }
 demarrer() { # <paquet>
-  docker run -d --name "$C" --privileged "${CG[@]}" --tmpfs /run --tmpfs /tmp:exec "$IMAGE" >/dev/null
+  docker run -d --name "$C" --user root --privileged "${CG[@]}" --tmpfs /run --tmpfs /tmp:exec "$IMAGE" >/dev/null
   local _; for _ in $(seq 30); do dans 'systemctl show-environment' >/dev/null 2>&1 && break; sleep 1; done
   # Journal gardé hors de systemd : lisible même Pi éteint
   dans 'mkdir -p /etc/systemd/journald.conf.d; printf "[Journal]\nStorage=persistent\n" >/etc/systemd/journald.conf.d/banc.conf
