@@ -25,7 +25,7 @@ pub const HQ_CAMERA_PIXEL_UM: f64 = 1.55;
 pub const DEFAULT_APERTURE: f64 = 2.5;
 
 /// Focal lengths offered in the settings, in mm.
-pub const LENS_FOCALS_MM: [f64; 7] = [2.1, 2.7, 3.2, 4.0, 6.0, 8.0, 12.0];
+pub const LENS_FOCALS_MM: [f64; 9] = [2.1, 2.5, 2.7, 3.2, 4.0, 6.0, 7.5, 8.0, 12.0];
 
 /// f-numbers offered in the settings.
 pub const LENS_APERTURES: [f64; 9] = [1.0, 1.2, 1.4, 1.6, 1.8, 2.0, 2.5, 2.8, 4.0];
