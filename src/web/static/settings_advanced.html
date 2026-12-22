@@ -181,6 +181,14 @@
                     (journal de nuit, champ capture_ms) avec et sans. Pris en compte au prochain démarrage.</span>
             </div>
             <div class="form-group">
+                <label class="form-label" style="display:flex;gap:0.5rem;align-items:center;">
+                    <input type="checkbox" id="smallWatch"> Photos de surveillance réduites (expérimental)
+                </label>
+                <span class="form-hint">Aurores seulement : même cadrage, moitié de largeur et de hauteur, donc moins de calcul.
+                    Les images gardées d'avant l'aurore sont alors réduites elles aussi. Gain à mesurer. Pris en compte au
+                    prochain démarrage.</span>
+            </div>
+            <div class="form-group">
                 <label class="form-label">Débruitage du capteur (JPEG uniquement, le RAW reste brut)</label>
                 <select class="form-input" id="ispDenoise">
                     <option value="cdn_hq">Haute qualité</option>
@@ -358,6 +366,7 @@
                 document.getElementById('awbMode').value = cfg.capture.awb || 'daylight';
                 document.getElementById('lockInRun').checked = !!cfg.exposure.lock_in_run;
                 document.getElementById('immediateCapture').checked = !!cfg.capture.immediate;
+                document.getElementById('smallWatch').checked = !!cfg.capture.small_watch;
                 const dn = cfg.capture.denoise || {};
                 document.getElementById('ispDenoise').value = dn.isp_denoise || 'cdn_hq';
                 document.getElementById('hotPixels').checked = !!dn.hot_pixels;
@@ -422,6 +431,7 @@
                 cfg.capture.awb = document.getElementById('awbMode').value;
                 cfg.exposure.lock_in_run = document.getElementById('lockInRun').checked;
                 cfg.capture.immediate = document.getElementById('immediateCapture').checked;
+                cfg.capture.small_watch = document.getElementById('smallWatch').checked;
                 cfg.capture.denoise = cfg.capture.denoise || {};
                 cfg.capture.denoise.isp_denoise = document.getElementById('ispDenoise').value;
                 cfg.capture.denoise.hot_pixels = document.getElementById('hotPixels').checked;
@@ -434,7 +444,7 @@
                 });
 
                 document.getElementById('wifiPassword').value = '';
-                if (qr) aurionQrPanel(document.getElementById('wifiQrPanel'), qr);
+                if (qr) aurionQrPanel(document.getElementById('wifiQrPanel'), qr, { ssid: cfg.network.ssid, password: newPwd });
                 showToast('Configuration sauvegardée ✅', 'success');
             } catch (e) {
                 showToast('Erreur de sauvegarde : ' + e.message, 'error');

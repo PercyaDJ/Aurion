@@ -183,6 +183,36 @@
             </div>
         </div>
 
+        <!-- Battery -->
+        <div class="card fade-in" id="batteryCard">
+            <div class="card-header">
+                <span class="card-title">Économie de batterie</span>
+            </div>
+            <div class="form-group">
+                <label class="form-label" for="watchAgain">Aurores seulement : retour en surveillance</label>
+                <select class="form-select" id="watchAgain">
+                    <option value="15">15 minutes après la dernière aurore</option>
+                    <option value="30">30 minutes après la dernière aurore</option>
+                    <option value="45" selected>45 minutes après la dernière aurore</option>
+                    <option value="90">1 h 30 après la dernière aurore</option>
+                    <option value="0">Jamais : photographier jusqu'au matin</option>
+                </select>
+                <span class="form-hint">Aurion recommence à photographier dès qu'une nouvelle aurore est confirmée.</span>
+            </div>
+            <div class="form-group">
+                <label class="form-label" for="idleOff">Extinction automatique sans utilisation</label>
+                <select class="form-select" id="idleOff">
+                    <option value="30">Après 30 minutes</option>
+                    <option value="60" selected>Après 1 heure</option>
+                    <option value="180">Après 3 heures</option>
+                    <option value="0">Jamais</option>
+                </select>
+                <span class="form-hint">Hors nuit seulement, quand aucune page d'Aurion n'est ouverte. Pour rallumer :
+                    débranchez puis rebranchez l'alimentation (ou bouton du Raspberry Pi 5). En mode expédition,
+                    Aurion ne s'éteint que s'il peut se rallumer seul pour la nuit (Raspberry Pi 5).</span>
+            </div>
+        </div>
+
         <!-- Capture Interval (Run) -->
         <div class="card fade-in">
             <div class="card-header">
@@ -443,6 +473,8 @@
                 document.getElementById('outputFormat').value = cfg.capture.output_format;
                 showLens(cfg.capture);
                 document.getElementById('watchInterval').value = cfg.capture.watch_interval_secs;
+                selectMinutes('watchAgain', cfg.detection.watch_again_minutes ?? 45);
+                selectMinutes('idleOff', cfg.power ? cfg.power.idle_off_minutes : 60);
                 document.getElementById('intervalVal').textContent = cfg.capture.watch_interval_secs + 's';
 
                 // Capture interval (timelapse)
@@ -480,6 +512,15 @@
             }
         }
 
+        // Valeur écrite à la main dans le fichier : ajoutée à la liste
+        function selectMinutes(id, minutes) {
+            const sel = document.getElementById(id);
+            if (![...sel.options].some(o => o.value === String(minutes))) {
+                sel.add(new Option(`${minutes} minutes`, minutes));
+            }
+            sel.value = String(minutes);
+        }
+
         async function saveSettings() {
             try {
                 const res = await fetch('/api/config');
@@ -492,6 +533,8 @@
                 cfg.capture.output_format = document.getElementById('outputFormat').value;
                 cfg.capture.focal_length_mm = lensFocal();
                 cfg.capture.aperture = lensAperture();
+                cfg.detection.watch_again_minutes = parseInt(document.getElementById('watchAgain').value);
+                cfg.power = { idle_off_minutes: parseInt(document.getElementById('idleOff').value) };
                 cfg.capture.watch_interval_secs = parseInt(document.getElementById('watchInterval').value);
                 cfg.capture.capture_interval_secs = parseInt(document.getElementById('captureInterval').value);
                 cfg.time_range.start = document.getElementById('timeStart').value + ':00';

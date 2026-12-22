@@ -46,6 +46,8 @@ pub struct Paths {
     pub night_marker: PathBuf,
     /// Darks to take after the last night (home screen reminder).
     pub dark_reminder: PathBuf,
+    /// How the last night went (home screen report).
+    pub night_report: PathBuf,
     /// Results of the built-in check and of the wake-up test.
     pub selftest: PathBuf,
     /// Wake-up test in progress (Raspberry Pi 5), verdict at the next boot.
@@ -62,6 +64,7 @@ impl Paths {
             tmp_dir: std::env::temp_dir(),
             night_marker: config_dir.join("night.json"),
             dark_reminder: config_dir.join("dark_reminder.json"),
+            night_report: config_dir.join("night_report.json"),
             selftest: config_dir.join("selftest.json"),
             wake_test: config_dir.join("wake_test.json"),
         }
@@ -150,6 +153,8 @@ pub struct AppState {
     /// What the exposure program does during the night (aurora priority,
     /// twilight ramp), in plain words; `None` when nothing special.
     pub exposure_program: Arc<RwLock<Option<String>>>,
+    /// The night must show progress before this instant (`None`: no night).
+    pub progress_deadline: Arc<std::sync::Mutex<Option<tokio::time::Instant>>>,
 }
 
 /// Automatic start of the night (expedition mode), shown on the home screen.
@@ -229,6 +234,7 @@ impl AppState {
             hotspot_error: Arc::new(std::sync::Mutex::new(None)),
             detection_gate: Arc::new(RwLock::new(None)),
             exposure_program: Arc::new(RwLock::new(None)),
+            progress_deadline: Arc::new(std::sync::Mutex::new(None)),
         }
     }
 
@@ -242,6 +248,20 @@ impl AppState {
     /// Time since the last API request.
     pub fn idle_for(&self) -> std::time::Duration {
         self.last_activity.lock().map(|t| t.elapsed()).unwrap_or_default()
+    }
+
+    /// The night is alive: its next sign of life is due within `budget`.
+    pub fn expect_progress_within(&self, budget: std::time::Duration) {
+        if let Ok(mut d) = self.progress_deadline.lock() {
+            *d = Some(tokio::time::Instant::now() + budget);
+        }
+    }
+
+    /// No night, or one that still moves on. When `false` the systemd
+    /// watchdog is no longer fed: the service restarts and the night resumes
+    /// by itself (before 1.21.0 it was fed even with the night frozen).
+    pub fn night_is_alive(&self) -> bool {
+        self.progress_deadline.lock().map(|d| d.is_none_or(|t| tokio::time::Instant::now() <= t)).unwrap_or(false)
     }
 
     /// The clock can be trusted: set from the phone this session, or from
@@ -285,6 +305,8 @@ pub fn build_router(state: AppState) -> Router<()> {
         .route("/api/status", get(api::get_status))
         .route("/api/preflight", get(api::get_preflight))
         .route("/api/night/last", get(gallery::get_last_night))
+        .route("/api/night/report", get(api::get_night_report))
+        .route("/api/night/report/dismiss", post(api::dismiss_night_report))
         .route("/api/night/resume/cancel", post(api::cancel_resume))
         .route("/api/preview", get(api::get_preview))
         .route("/api/preview/capture", post(api::capture_preview))

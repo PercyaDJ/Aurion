@@ -1023,3 +1023,316 @@ async fn twilight_ramp_starts_at_the_nautical_twilight_and_locks_once_the_sun_is
     run_night(&night, CameraMock::with_pattern(SkyPattern::Dark), storage, clock()).await;
     assert!(session_events(&night.capture).iter().all(|e| e["twilight_ramp"].is_null() && e["sun_alt_deg"].is_null()));
 }
+
+// ─── 1.21.0: key lost, frozen night, morning report, back to watching ───
+
+use aurion::core::models::StorageInfo;
+use aurion::core::night_report::{NightReport, StopReason};
+use aurion::ports::storage::StorageError;
+use std::time::Duration;
+use tokio::time::Instant;
+
+/// What the key does during its fault.
+#[derive(Clone, Copy, PartialEq)]
+enum Fault {
+    /// Pulled out: no longer mounted.
+    Unplugged,
+    /// Still mounted, but every write fails until it is mounted again.
+    Refuses,
+}
+
+/// A key with a fault from `from` to `to` (since the creation).
+struct FaultyKey {
+    inner: StorageMock,
+    fault: Fault,
+    start: Instant,
+    from: Duration,
+    to: Duration,
+}
+
+impl FaultyKey {
+    fn new(night: &Night, fault: Fault, from: u64, to: u64) -> Self {
+        let inner = StorageMock::new(night.capture.clone());
+        Self { inner, fault, start: Instant::now(), from: Duration::from_secs(from), to: Duration::from_secs(to) }
+    }
+    fn faulty(&self) -> bool {
+        (self.from..self.to).contains(&self.start.elapsed())
+    }
+}
+
+#[async_trait::async_trait]
+impl StoragePort for FaultyKey {
+    async fn mount(&self) -> Result<(), StorageError> {
+        if self.faulty() && self.fault == Fault::Unplugged {
+            return Err(StorageError::MountFailed("aucune clé USB".into()));
+        }
+        self.inner.mount().await
+    }
+    async fn unmount(&self) -> Result<(), StorageError> {
+        self.inner.unmount().await
+    }
+    fn info(&self) -> Result<StorageInfo, StorageError> {
+        self.inner.info()
+    }
+    async fn save_file(&self, path: &str, data: &[u8]) -> Result<(), StorageError> {
+        if self.faulty() {
+            return Err(StorageError::WriteFailed("clé en panne".into()));
+        }
+        self.inner.save_file(path, data).await
+    }
+    async fn sync(&self) -> Result<(), StorageError> {
+        Ok(())
+    }
+    fn is_available(&self) -> bool {
+        !(self.faulty() && self.fault == Fault::Unplugged) && self.inner.is_available()
+    }
+}
+
+/// Run a night from the "Lancer la nuit" click; returns how long it lasted.
+async fn run_with(night: &Night, camera: CameraMock, storage: impl StoragePort + 'static) -> Duration {
+    storage.mount().await.unwrap();
+    *night.state.phase.write().await = Phase::Disconnect;
+    let start = Instant::now();
+    let orch = Orchestrator::new(night.state.clone(), camera, storage, night.system.clone()).with_clock(clock());
+    tokio::time::timeout(Duration::from_secs(48 * 3600), orch.run()).await.expect("the night must end").unwrap();
+    start.elapsed()
+}
+
+fn report(night: &Night) -> NightReport {
+    NightReport::load(&night.state.paths.night_report).expect("night report")
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_key_pulled_out_then_back_continues_the_same_night() {
+    for fault in [Fault::Unplugged, Fault::Refuses] {
+        let (night, _) = setup(|_| {});
+        let key = FaultyKey::new(&night, fault, 600, 900); // 5 min
+        run_with(&night, CameraMock::with_pattern(SkyPattern::Dark), key).await;
+
+        let files = images(&night.capture);
+        assert!((130..=160).contains(&files.len()), "5 min lost out of 30: {} photos", files.len());
+        let numbers: std::collections::BTreeSet<u64> =
+            files.iter().map(|f| aurion::core::layout::parse_frame_number(f).unwrap()).collect();
+        assert_eq!(numbers.len(), files.len(), "no frame number used twice");
+        assert_eq!(std::fs::read_dir(night.capture.join("sessions")).unwrap().count(), 1, "same night folder");
+        let log = std::fs::read_to_string(night_dir(&night.capture).join("session.log")).unwrap();
+        assert!(log.contains("Clé USB retrouvée"), "{log}");
+
+        let r = report(&night);
+        assert_eq!(r.stop, StopReason::TimeUp);
+        assert_eq!(r.photos, files.len() as u64);
+        assert!(r.remounts >= 1);
+        assert_eq!(r.view().level, "warn");
+        assert_eq!(night.system.shutdown_count(), 1);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_dead_key_ends_the_night_instead_of_emptying_the_battery() {
+    for fault in [Fault::Unplugged, Fault::Refuses] {
+        let (night, _) = setup(|c| c.time_range.duration_hours = Some(8.0));
+        let key = FaultyKey::new(&night, fault, 600, 1_000_000);
+        let lasted = run_with(&night, CameraMock::with_pattern(SkyPattern::Dark), key).await;
+        assert!((2300..3000).contains(&lasted.as_secs()), "10 min of photos, 30 min of attempts: {lasted:?}");
+        let r = report(&night);
+        assert_eq!(r.stop, StopReason::KeyLost);
+        assert_eq!(r.photos, images(&night.capture).len() as u64);
+        assert_eq!(night.system.shutdown_count(), 1);
+        assert!(!night.state.paths.night_marker.exists(), "nothing to resume");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn without_a_key_nothing_is_written_in_its_folder() {
+    // The folder without a key is on the SD card: neither photo nor log
+    let (night, _) = setup(|c| c.time_range.duration_hours = Some(2.0));
+    let key = FaultyKey { from: Duration::ZERO, ..FaultyKey::new(&night, Fault::Unplugged, 0, 1_000_000) };
+    *night.state.phase.write().await = Phase::Disconnect;
+    let orch = Orchestrator::new(night.state.clone(), CameraMock::with_pattern(SkyPattern::Dark), key, night.system.clone())
+        .with_clock(clock());
+    tokio::time::timeout(Duration::from_secs(48 * 3600), orch.run()).await.unwrap().unwrap();
+    assert_eq!(std::fs::read_dir(&night.capture).unwrap().count(), 0);
+    assert_eq!(report(&night).stop, StopReason::KeyLost);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_watchdog_is_fed_only_while_the_night_moves_on() {
+    /// A key that never answers again after a while.
+    struct Frozen(StorageMock, Instant);
+    #[async_trait::async_trait]
+    impl StoragePort for Frozen {
+        async fn mount(&self) -> Result<(), StorageError> { self.0.mount().await }
+        async fn unmount(&self) -> Result<(), StorageError> { self.0.unmount().await }
+        fn info(&self) -> Result<StorageInfo, StorageError> { self.0.info() }
+        async fn save_file(&self, p: &str, d: &[u8]) -> Result<(), StorageError> { self.0.save_file(p, d).await }
+        async fn sync(&self) -> Result<(), StorageError> {
+            std::future::pending::<()>().await;
+            unreachable!()
+        }
+        fn is_available(&self) -> bool { self.0.is_available() && self.1.elapsed().as_secs() < 1_000_000 }
+    }
+    let (night, _) = setup(|c| c.capture.capture_interval_secs = 60);
+    assert!(night.state.night_is_alive(), "no night: always fed");
+    let storage = Frozen(StorageMock::new(night.capture.clone()), Instant::now());
+    storage.mount().await.unwrap();
+    *night.state.phase.write().await = Phase::Disconnect;
+    let orch = Orchestrator::new(night.state.clone(), CameraMock::with_pattern(SkyPattern::Dark), storage, night.system.clone())
+        .with_clock(clock());
+    let run = tokio::spawn(async move { orch.run().await });
+    for _ in 0..60 {
+        tokio::time::sleep(Duration::from_secs(30)).await;
+        assert!(night.state.night_is_alive(), "normal night");
+    }
+    // The end of the night freezes on the key
+    tokio::time::sleep(Duration::from_secs(1200)).await;
+    assert!(!run.is_finished());
+    assert!(!night.state.night_is_alive(), "frozen: systemd restarts the service");
+    run.abort();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failing_camera_is_not_a_frozen_night() {
+    let (night, _) = setup(|c| c.time_range.duration_hours = Some(2.0));
+    let state = night.state.clone();
+    let check = tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            assert!(state.night_is_alive());
+        }
+    });
+    run_with(&night, CameraMock::disconnected(), StorageMock::new(night.capture.clone())).await;
+    assert!(!check.is_finished(), "always alive");
+    check.abort();
+    assert!(report(&night).camera_failures > 10);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_first_photo_follows_the_confirmation_at_once() {
+    let (night, _) = setup(|c| {
+        c.detection.detection_capture_enabled = true;
+        c.capture.watch_interval_secs = 300;
+        c.time_range.duration_hours = Some(1.0);
+    });
+    let phase_change = {
+        let state = night.state.clone();
+        tokio::spawn(async move {
+            loop {
+                if state.current_phase().await == Phase::Run {
+                    return Instant::now();
+                }
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+        })
+    };
+    let capture = night.capture.clone();
+    let first_photo = tokio::spawn(async move {
+        loop {
+            if capture.join("sessions").exists() && images(&capture).iter().any(|f| f.contains("_00003")) {
+                return Instant::now();
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+    });
+    run_with(&night, CameraMock::with_pattern(SkyPattern::Aurora), StorageMock::new(night.capture.clone())).await;
+    let wait = first_photo.await.unwrap() - phase_change.await.unwrap();
+    assert!(wait < Duration::from_secs(60), "before 1.21.0 it waited for the watch interval: {wait:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn no_more_aurora_goes_back_to_watching() {
+    for (minutes, back) in [(15, true), (0, false)] {
+        let (night, _) = setup(|c| {
+            c.detection.detection_capture_enabled = true;
+            c.detection.watch_again_minutes = minutes;
+            c.capture.capture_interval_secs = 60;
+            c.time_range.duration_hours = Some(1.5);
+        });
+        let camera = CameraMock::with_pattern(SkyPattern::Burst { from: 10, to: 25 });
+        run_with(&night, camera, StorageMock::new(night.capture.clone())).await;
+        let events = session_events(&night.capture);
+        let run = events.iter().position(|e| e["phase"] == "Run").expect("aurora photographed");
+        let watch_after = events[run..].iter().filter(|e| e["phase"] == "Watch").count();
+        assert_eq!(watch_after > 30, back, "{minutes} min: {watch_after} watch frames after the aurora");
+        use aurion::ports::system::PowerProfile;
+        assert_eq!(night.system.profiles().last() == Some(&PowerProfile::Watch), back);
+        let r = report(&night);
+        assert_eq!((r.stop, r.view().level), (StopReason::TimeUp, "ok"));
+        assert!(r.auroras > 0 && r.photos >= r.auroras);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_forgotten_camera_powers_off() {
+    let (night, _) = setup(|c| c.power.idle_off_minutes = 30);
+    let state = night.state.clone().with_system_actions(true);
+    let storage = StorageMock::new(night.capture.clone());
+    let orch = Orchestrator::new(state.clone(), CameraMock::with_pattern(SkyPattern::Dark), storage, night.system.clone())
+        .with_clock(clock());
+    let run = tokio::spawn(async move { orch.run().await });
+    tokio::time::sleep(Duration::from_secs(1500)).await;
+    state.touch(); // someone opens the page
+    tokio::time::sleep(Duration::from_secs(1500)).await;
+    assert_eq!(night.system.shutdown_count(), 0);
+    tokio::time::sleep(Duration::from_secs(600)).await;
+    assert_eq!(night.system.shutdown_count(), 1);
+    assert!(run.is_finished());
+    assert!(!night.state.paths.night_marker.exists());
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_expedition_never_powers_off_without_a_way_to_wake_up() {
+    let clock = clock();
+    let (start, end) = range_from(&clock, 8 * 60, 60);
+    for (system, off) in [(SystemMock::new(), 0), (SystemMock::with_wake(), 1)] {
+        let (night, _) = setup(|c| {
+            c.expedition.enabled = true;
+            c.time_range.duration_hours = None;
+            c.time_range.start = start;
+            c.time_range.end = end;
+        });
+        let state = night.state.clone().with_system_actions(true);
+        state.time_synced.store(true, std::sync::atomic::Ordering::Relaxed);
+        // Busy (darks error aside): the automatic start is blocked by the key
+        state.config.write().await.storage.mount_point = "/nonexistent/key".into();
+        let orch = Orchestrator::new(state, CameraMock::with_pattern(SkyPattern::Dark), StorageMock::new(night.capture.clone()), system.clone())
+            .with_clock(clock.clone());
+        let run = tokio::spawn(async move { orch.run().await });
+        tokio::time::sleep(Duration::from_secs(2 * 3600)).await;
+        assert_eq!(system.shutdown_count(), off);
+        assert_eq!(system.wakes().len(), off, "the wake-up is programmed first");
+        run.abort();
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_interrupted_night_keeps_its_report() {
+    let (night, _) = setup(|c| {
+        c.time_range.duration_hours = Some(3.0);
+        c.capture.capture_interval_secs = 60;
+    });
+    let storage = StorageMock::new(night.capture.clone());
+    storage.mount().await.unwrap();
+    *night.state.phase.write().await = Phase::Disconnect;
+    let c = clock();
+    let orch = Orchestrator::new(night.state.clone(), CameraMock::with_pattern(SkyPattern::Dark), storage, night.system.clone())
+        .with_clock(c.clone());
+    let run = tokio::spawn(async move { orch.run().await });
+    tokio::time::sleep(Duration::from_secs(4000)).await;
+    run.abort(); // power cut
+    let before = report(&night);
+    assert_eq!(before.stop, StopReason::Running);
+    assert!(before.photos > 20, "written during the night: {}", before.photos);
+    assert_eq!(before.view().title, "Nuit interrompue");
+
+    // Power back: the night resumes and its report goes on
+    *night.state.phase.write().await = Phase::Arm;
+    let storage = StorageMock::new(night.capture.clone());
+    storage.mount().await.unwrap();
+    let orch = Orchestrator::new(night.state.clone(), CameraMock::with_pattern(SkyPattern::Dark), storage, night.system.clone())
+        .with_clock(c);
+    tokio::time::timeout(Duration::from_secs(48 * 3600), orch.run()).await.unwrap().unwrap();
+    let r = report(&night);
+    assert_eq!((r.stop, r.resumes), (StopReason::TimeUp, 1));
+    assert!(r.photos > before.photos + 20);
+    assert!(r.view().problems[0].contains("a repris seule"));
+}

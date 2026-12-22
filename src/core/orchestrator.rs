@@ -13,6 +13,7 @@ use crate::core::models::{
 use crate::core::time::{plus_secs, secs_between, Time, ZonedDateTime};
 use crate::core::dark_reminder::{DarkReminder, NightStats};
 use crate::core::layout::{self, NightLayout};
+use crate::core::night_report::{self, NightReport, StopReason};
 use crate::core::night::{
     next_occurrence, NightMarker, ResumePlan, AUTO_START_IDLE_SECS, MAX_RESUMES, RESUME_DELAY_SECS,
     SLEEP_IF_START_IN_SECS, WAKE_LEAD_SECS,
@@ -47,6 +48,21 @@ const DISCONNECT_DELAY: Duration = Duration::from_secs(15);
 /// `JpgAuroraRaw`: RAW kept this long after the last aurora detection, so
 /// the end of an aurora (often faint but beautiful) is in RAW too.
 pub const AURORA_RAW_HOLD_SECS: i64 = 600;
+
+/// Margin given to one step of the night before it counts as frozen (see
+/// `AppState::night_is_alive`): recovery pause of the camera (5 min), slow
+/// key, remount. The exposure and the pause between photos come on top.
+const STEP_BUDGET: Duration = Duration::from_secs(15 * 60);
+
+/// One file written on the key: beyond, the key is considered faulty.
+const SAVE_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// Key lost during the night: new attempt this often...
+pub const KEY_RETRY: Duration = Duration::from_secs(30);
+/// ...then the night stops, rather than emptying the battery for nothing.
+pub const KEY_GIVE_UP: Duration = Duration::from_secs(30 * 60);
+/// Failed photos in a row before the key is unmounted and mounted again.
+pub const KEY_MAX_FAILURES: u32 = 3;
 
 impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
     pub fn new(state: AppState, camera: C, storage: S, system: Sys) -> Self {
@@ -96,6 +112,7 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
         if self.is_shutdown().await {
             return Ok(());
         }
+        self.state.expect_progress_within(STEP_BUDGET);
         self.disconnect().await;
 
         // ─── Load config snapshot ───────────────────────────
@@ -120,6 +137,12 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
 
         let storage_path = PathBuf::from(&config.storage.mount_point);
         self.check_key_writable(&config, &storage_path).await;
+        // Restarts after a power cut (not the planned wake-up of a Pi 5, whose
+        // marker has no folder yet)
+        let resumes = match resumed_session {
+            Some(_) => NightMarker::load(&marker_path).map(|m| m.resumes).unwrap_or(0),
+            None => 0,
+        };
         let mut files = self.open_night_files(&storage_path, resumed_session.as_deref(), &marker_path).await;
 
         let is_safe_mode = !config.detection.detection_capture_enabled;
@@ -132,6 +155,7 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
 
         // ─── Main capture loop ──────────────────────────────
         let range = TimeRange { start: config.time_range.start, end: config.time_range.end };
+        let files_name = files.name.clone();
         let mut night = NightLoop {
             sm,
             exposure,
@@ -151,11 +175,14 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
             pretrigger: PretriggerBuffer::new(config.detection.pretrigger_frames),
             last_watch_thumb: None,
             program: ProgramState::default(),
+            key: KeyWatch::default(),
+            report: self.start_report(files_name.as_deref(), resumes),
+            report_saved_at: tokio::time::Instant::now(),
         };
-        let interrupted = self.capture_loop(&config, &mut files, &mut night, mode).await;
+        let stop = self.capture_loop(&config, &mut files, &mut night, mode).await;
 
         *self.state.exposure_program.write().await = None;
-        self.finish_night(&config, files, night.stats, &marker_path, interrupted).await;
+        self.finish_night(&config, files, night, &marker_path, stop).await;
         Ok(())
     }
 
@@ -292,9 +319,7 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
                         self.log(&format!("Nuit dans {} h : extinction, réveil programmé à {}", hours, wake.strftime("%H:%M"))).await;
                         self.set_phase(Phase::Shutdown).await;
                         let _ = self.storage.sync().await;
-                        if let Err(e) = self.system.shutdown().await {
-                            error!("Orchestrator: shutdown before the night failed: {}", e);
-                        }
+                        self.power_off().await;
                         return false;
                     }
                 }
@@ -308,8 +333,11 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
                 );
                 info!("Orchestrator: {}", msg);
                 self.log(&msg).await;
+                // Nothing to compute until then: processor at minimum
+                self.power_profile(PowerProfile::Watch).await;
                 logged_wait = true;
             }
+            self.state.expect_progress_within(STEP_BUDGET);
             sleep(Duration::from_secs(60)).await;
         }
         let start_msg = format!("Plage horaire atteinte - demarrage capture ({} -> {})",
@@ -323,13 +351,7 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
     /// `mountpoint -q` (can lie): try a real write, and if it fails,
     /// (re)mount and retry. The night goes on either way.
     async fn check_key_writable(&self, config: &AppConfig, configured_path: &Path) {
-        let probe_path = configured_path.join(".aurion_probe");
-        let probe = || {
-            std::fs::create_dir_all(configured_path).is_ok() && std::fs::write(&probe_path, b"ok").is_ok() && {
-                let _ = std::fs::remove_file(&probe_path);
-                true
-            }
-        };
+        let probe = || self.key_writes(configured_path);
 
         // First attempt: direct write (USB already mounted via fstab/boot)
         if probe() {
@@ -347,20 +369,34 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
             return;
         }
 
-        // Clear warning: the session continues and will try to write anyway
-        // (write may still succeed if permissions allow)
+        // The capture loop keeps trying to find the key, then gives up
         let msg = format!(
-            "[!] USB ({}) non accessible en ecriture - la session va tenter de continuer",
-            config.storage.mount_point
+            "[!] USB ({}) non accessible en ecriture - nouveaux essais pendant {} min",
+            config.storage.mount_point,
+            KEY_GIVE_UP.as_secs() / 60
         );
         warn!("Orchestrator: {}", msg);
         self.log(&msg).await;
+    }
+
+    /// A key is mounted and really takes a file. Without a key the folder is
+    /// on the SD card: nothing is tried there.
+    fn key_writes(&self, path: &Path) -> bool {
+        let probe = path.join(".aurion_probe");
+        self.storage.is_available() && std::fs::create_dir_all(path).is_ok() && std::fs::write(&probe, b"ok").is_ok() && {
+            let _ = std::fs::remove_file(&probe);
+            true
+        }
     }
 
     /// Session logs and night folder on the key (a resumed night continues
     /// in its folder). Leftovers of a power cut are removed.
     async fn open_night_files(&self, storage_path: &Path, resumed_session: Option<&str>, marker_path: &Path) -> NightFiles {
         let opened = match resumed_session {
+            // No key: never create the folders on the SD card
+            _ if !self.storage.is_available() => {
+                Err(crate::core::session_logger::SessionLoggerError::IoError("aucune clé USB".into()))
+            }
             Some(name) => SessionLogger::open_named(storage_path, name, self.now()),
             None => SessionLogger::new_at(storage_path, self.now()),
         };
@@ -422,6 +458,7 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
         info!("Orchestrator: calibrating exposure from ISO {} / {}µs...", start.iso, start.shutter_us);
         let mut converged = false;
         for i in 0..CALIBRATION_MAX_FRAMES {
+            self.expect_step(config, Duration::ZERO);
             match self.camera.capture_jpg(&exposure.current(), tmp_path).await {
                 Ok(frame) => {
                     let roi_data = crop_roi(&frame.data, frame.width, frame.height, config.detection.roi_top_percent);
@@ -579,14 +616,108 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
         files.text(&msg);
     }
 
-    /// The capture loop, until the end of the night. `true` when stopped
-    /// from outside (power watch, systemd): the night can be resumed.
-    async fn capture_loop(&self, config: &AppConfig, files: &mut NightFiles, night: &mut NightLoop, mode: &str) -> bool {
+    /// The next step of the night must end within its exposure, this pause
+    /// and [`STEP_BUDGET`].
+    fn expect_step(&self, config: &AppConfig, pause: Duration) {
+        // The capture itself gives up after 3 exposures and 20 s
+        let exposure = Duration::from_micros(config.exposure.shutter_max_us) * 4;
+        self.state.expect_progress_within(STEP_BUDGET + exposure + pause);
+    }
+
+    /// The report of this night: a new one, or the one of the same night
+    /// written before a power cut.
+    fn start_report(&self, night: Option<&str>, resumes: u32) -> NightReport {
+        let previous = NightReport::load(&self.state.paths.night_report)
+            .filter(|r| resumes > 0 && night.is_some() && r.night.as_deref() == night);
+        let mut report = previous.unwrap_or_else(|| NightReport {
+            night: night.map(str::to_string),
+            started_epoch_ms: self.now().timestamp().as_millisecond(),
+            ..Default::default()
+        });
+        report.resumes = resumes;
+        report.stop = StopReason::Running;
+        self.save_report(&mut report);
+        report
+    }
+
+    /// Write the report next to the config (best effort).
+    fn save_report(&self, report: &mut NightReport) {
+        report.ended_epoch_ms = self.now().timestamp().as_millisecond();
+        if let Err(e) = report.save(&self.state.paths.night_report) {
+            warn!("Orchestrator: cannot write the night report: {}", e);
+        }
+    }
+
+    /// The key is gone, or refuses the photos: try to get it back. Nothing is
+    /// photographed meanwhile (there is nowhere to write). `false` once
+    /// [`KEY_GIVE_UP`] is over.
+    async fn recover_key(&self, config: &AppConfig, files: &mut NightFiles, night: &mut NightLoop) -> bool {
+        if night.key.lost() {
+            warn!("Orchestrator: USB key lost");
+            self.log("[!] Clé USB perdue : nouvel essai toutes les 30 s, aucune photo en attendant").await;
+        }
+        if night.key.gave_up() {
+            self.log("Clé USB introuvable ou défectueuse depuis 30 min : fin de la nuit").await;
+            return false;
+        }
+        // Open files would prevent the key from being unmounted
+        files.logger = None;
+        if night.key.needs_remount() {
+            let _ = self.storage.unmount().await;
+        }
+        let path = PathBuf::from(&config.storage.mount_point);
+        if !self.storage.is_available() {
+            if let Err(e) = self.storage.mount().await {
+                warn!("Orchestrator: remount failed: {}", e);
+            }
+        }
+        if self.key_writes(&path) {
+            let marker_path = self.state.paths.night_marker.clone();
+            let session = files.name.clone().or_else(|| NightMarker::load(&marker_path).and_then(|m| m.session));
+            let reopened = self.open_night_files(&path, session.as_deref(), &marker_path).await;
+            if reopened.logger.is_some() {
+                *files = reopened;
+                if let Some(last) = files.path.as_deref().and_then(layout::max_frame_number) {
+                    night.frame_number = night.frame_number.max(last + 1);
+                }
+                night.report.night = files.name.clone();
+                night.report.remounts += 1;
+                night.key.recovered();
+                let msg = "Clé USB retrouvée : la nuit continue";
+                self.log(msg).await;
+                files.text(msg);
+                return true;
+            }
+        }
+        sleep(KEY_RETRY).await;
+        true
+    }
+
+    /// Write one file on the key. A key that no longer answers counts as a
+    /// failure instead of freezing the night.
+    async fn store(&self, path: &str, data: &[u8]) -> bool {
+        let error = match tokio::time::timeout(SAVE_TIMEOUT, self.storage.save_file(path, data)).await {
+            Ok(Ok(())) => return true,
+            Ok(Err(e)) => e.to_string(),
+            Err(_) => format!("la clé ne répond pas après {} s", SAVE_TIMEOUT.as_secs()),
+        };
+        error!("Orchestrator: {} not saved: {}", path, error);
+        false
+    }
+
+    /// The capture loop, until the end of the night.
+    async fn capture_loop(&self, config: &AppConfig, files: &mut NightFiles, night: &mut NightLoop, mode: &str) -> StopReason {
         loop {
             // Check for external shutdown signal
             if self.is_shutdown().await {
                 info!("Orchestrator: shutdown signal received");
-                return true;
+                return StopReason::Interrupted;
+            }
+            let pause = config.capture.watch_interval_secs.max(config.capture.capture_interval_secs as u64);
+            self.expect_step(config, Duration::from_secs(pause.max(300)));
+            if night.report_saved_at.elapsed() >= Duration::from_secs(night_report::SAVE_EVERY_SECS) {
+                self.save_report(&mut night.report);
+                night.report_saved_at = tokio::time::Instant::now();
             }
 
             let now = self.now();
@@ -620,11 +751,17 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
                 info!("Orchestrator: {}", stop_msg);
                 self.log(&stop_msg).await;
                 files.text(&stop_msg);
-                return false;
+                return StopReason::TimeUp;
             }
 
+            if !self.storage.is_available() || night.key.needs_recovery() {
+                if !self.recover_key(config, files, night).await {
+                    return StopReason::KeyLost;
+                }
+                continue;
+            }
             if !self.check_storage(config, files).await {
-                return false;
+                return StopReason::KeyFull;
             }
 
             let current_phase = night.sm.phase();
@@ -633,7 +770,7 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
 
             let wants_raw = captures_raw_now(current_phase, config.capture.output_format);
             let capture_started = tokio::time::Instant::now();
-            let Some((analysis_frame, raw_frame)) = self.capture(wants_raw, &exposure, &mut night.failures, files).await else {
+            let Some((analysis_frame, raw_frame)) = self.capture(current_phase, wants_raw, &exposure, &mut night.failures, files).await else {
                 continue;
             };
             let capture_ms = capture_started.elapsed().as_millis() as u64;
@@ -689,12 +826,17 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
             // ─── Phase-specific logic ───────────────────────
             match current_phase {
                 Phase::Watch => {
+                    night.report.watched += 1;
                     night.pretrigger.push(analysis_frame, self.now(), det_result.detected, event, &exposure);
                     self.watch_step(config, files, night, &det_result, live_watch_interval).await
                 }
                 Phase::Run => {
+                    night.report.add_timing(capture_ms, exposure.shutter_us);
                     let shot = Shot { frame: &analysis_frame, raw: raw_frame.as_ref(), detected: det_result.detected, exposure: &exposure };
                     self.run_step(config, files, night, shot).await;
+                    if watches_again(config, night.last_aurora_at.clone(), self.now()) {
+                        self.watch_again(config, files, night).await;
+                    }
                     // Wait for configured capture interval (hot-reloadable timelapse pacing)
                     if let Some(pause) = run_pause(live_capture_interval, capture_started.elapsed()) {
                         sleep(pause).await;
@@ -750,6 +892,7 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
     /// `None` after a failure (logged, with a 5 min pause after 5 in a row).
     async fn capture(
         &self,
+        phase: Phase,
         wants_raw: bool,
         exposure: &ExposureSettings,
         failures: &mut CameraFailures,
@@ -757,6 +900,8 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
     ) -> Option<(CaptureFrame, Option<CaptureFrame>)> {
         let result = if wants_raw {
             self.camera.capture_raw_and_jpg(exposure, Path::new("/tmp")).await.map(|(raw, jpg)| (jpg, Some(raw)))
+        } else if phase == Phase::Watch {
+            self.camera.capture_watch(exposure, Path::new("/tmp")).await.map(|f| (f, None))
         } else {
             self.camera.capture_jpg(exposure, Path::new("/tmp")).await.map(|f| (f, None))
         };
@@ -789,7 +934,8 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
     }
 
     /// WATCH (FILTER mode): switch to RUN once the aurora is confirmed on
-    /// consecutive frames, then wait for the watch interval.
+    /// consecutive frames, and photograph at once (before 1.21.0 the first
+    /// photo waited for the watch interval). Otherwise wait for that interval.
     async fn watch_step(
         &self,
         config: &AppConfig,
@@ -812,9 +958,27 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
             self.set_phase(Phase::Run).await;
             self.power_profile(PowerProfile::Capture).await;
             self.log("🌌 Aurore confirmée → capture intensive!").await;
+            night.last_aurora_at = Some(self.now());
             self.save_pretrigger(files, night).await;
+            return;
         }
         sleep(Duration::from_secs(interval_secs)).await;
+    }
+
+    /// *Aurores seulement*: no aurora for a while, back to WATCH (one frame per
+    /// minute, nothing saved, CPU at minimum) until the next one.
+    async fn watch_again(&self, config: &AppConfig, files: &mut NightFiles, night: &mut NightLoop) {
+        night.sm.set_phase(Phase::Watch);
+        night.confirmation = AuroraConfirmation::new(config.detection.consecutive_required);
+        night.stacker = None;
+        self.set_phase(Phase::Watch).await;
+        self.power_profile(PowerProfile::Watch).await;
+        let msg = format!(
+            "Phase: WATCH (plus d'aurore depuis {} min : retour en surveillance)",
+            config.detection.watch_again_minutes
+        );
+        self.log(&msg).await;
+        files.text(&msg);
     }
 
     /// Sun and Moon at the place of the camera, gate of the detector for
@@ -862,8 +1026,9 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
         }
         let bytes = thumbnail_bytes(frame)?;
         let name = format!("watch_{}.jpg", now.strftime("%Y%m%d_%H%M%S"));
-        if let Err(e) = self.storage.save_file(&files.layout.watch(&name), &bytes).await {
-            warn!("Orchestrator: watch thumbnail: {}", e);
+        let saved = self.store(&files.layout.watch(&name), &bytes).await;
+        night.key.saved(saved);
+        if !saved {
             return None;
         }
         night.last_watch_thumb = Some(now);
@@ -889,8 +1054,10 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
                 encode_jpeg(&b.frame.data, b.frame.width, b.frame.height)
             };
             let Some(jpeg) = jpeg else { continue };
-            if let Err(e) = self.storage.save_file(&files.layout.image(&name), &jpeg).await {
-                error!("Orchestrator: pre-trigger frame: {}", e);
+            let stored = self.store(&files.layout.image(&name), &jpeg).await;
+            night.key.saved(stored);
+            night.report.count_photo(stored, b.detected);
+            if !stored {
                 continue;
             }
             self.save_thumbnail(&files.layout, &b.frame, &name).await;
@@ -922,11 +1089,16 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
             night.last_aurora_at = Some(self.now());
         }
         let raw = shot.raw.filter(|_| keeps_raw(config.capture.output_format, night.last_aurora_at.clone(), self.now()));
-        let lines = self.save_frame(config, &files.layout, shot.frame, raw, night.frame_number, shot.detected, &mut night.stacker).await;
+        let (saved, lines) = self.save_frame(config, &files.layout, shot.frame, raw, night.frame_number, shot.detected, &mut night.stacker).await;
         for line in lines {
             files.text(&line);
         }
         night.frame_number += 1;
+        night.key.saved(saved);
+        night.report.count_photo(saved, shot.detected);
+        if !saved {
+            return;
+        }
         // Sensor temperature from the camera metadata, processor as fallback
         let sensor = shot.raw.map(|r| &r.metadata).unwrap_or(&shot.frame.metadata).sensor_temp_c;
         night.stats.add_frame(shot.exposure.iso, shot.exposure.shutter_us, sensor, self.system.temperature_c());
@@ -935,7 +1107,13 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
     /// SHUTDOWN: close the logs, write the aurora index, forget or keep the
     /// marker, leave the darks reminder, program the next wake-up (expedition),
     /// sync and power off.
-    async fn finish_night(&self, config: &AppConfig, files: NightFiles, stats: NightStats, marker_path: &Path, interrupted: bool) {
+    async fn finish_night(&self, config: &AppConfig, files: NightFiles, night: NightLoop, marker_path: &Path, stop: StopReason) {
+        self.state.expect_progress_within(STEP_BUDGET);
+        let interrupted = stop == StopReason::Interrupted;
+        let NightLoop { stats, mut report, failures, .. } = night;
+        report.stop = stop;
+        report.camera_failures += failures.total();
+        self.save_report(&mut report);
         info!("Orchestrator: entering shutdown sequence");
         self.set_phase(Phase::Shutdown).await;
         self.log("Phase: SHUTDOWN").await;
@@ -971,6 +1149,9 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
         }
 
         if let Some(mut sl) = logger {
+            for line in report.text().lines() {
+                sl.log_text(line);
+            }
             sl.log_text("Fin de session");
             let _ = sl.flush();
         }
@@ -1009,10 +1190,21 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
 
         info!("Orchestrator: shutdown complete");
 
-        // Power off the system
-        if let Err(e) = self.system.shutdown().await {
-            error!("Orchestrator: system shutdown failed: {}", e);
+        self.power_off().await;
+    }
+
+    /// Power off, trying again when it fails: a Pi left on until the morning
+    /// empties the battery.
+    async fn power_off(&self) -> bool {
+        for attempt in 1..=3 {
+            match self.system.shutdown().await {
+                Ok(()) => return true,
+                Err(e) => error!("Orchestrator: system shutdown failed ({}/3): {}", attempt, e),
+            }
+            sleep(Duration::from_secs(10)).await;
         }
+        self.log("[!] Extinction impossible : débranchez Aurion quand la LED de la clé est éteinte").await;
+        false
     }
 
     /// Save a captured frame to storage.
@@ -1020,8 +1212,9 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
     /// its `raw_bytes` hold the original full-resolution JPEG on the Pi.
     /// `raw_frame` is the pre-captured DNG (Some for RawDng/RawAndJpg).
     /// `is_aurora` controls whether `_AURORA` is appended to the filename.
-    /// `stacker` accumulates frames when stacking is enabled. Returns the
-    /// lines to write in `session.log` (alignment of the stack).
+    /// `stacker` accumulates frames when stacking is enabled. Returns whether
+    /// the photo is on the key, and the lines to write in `session.log`
+    /// (alignment of the stack).
     #[allow(clippy::too_many_arguments)]
     async fn save_frame(
         &self,
@@ -1032,7 +1225,8 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
         frame_num: u64,
         is_aurora: bool,
         stacker: &mut Option<AlignedStack>,
-    ) -> Vec<String> {
+    ) -> (bool, Vec<String>) {
+        let mut saved = true;
         let timestamp = self.now().strftime("%Y%m%d_%H%M%S");
         let suffix = if is_aurora { "_AURORA" } else { "" };
         let base = format!("aurora_{}_{:05}{}", timestamp, frame_num, suffix);
@@ -1046,8 +1240,8 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
             let filename = format!("{}.jpg", base);
             match &processed {
                 Some(p) if !p.jpeg.is_empty() => {
-                    if let Err(e) = self.storage.save_file(&night.image(&filename), &p.jpeg).await {
-                        error!("Orchestrator: save JPG failed: {}", e);
+                    if !self.store(&night.image(&filename), &p.jpeg).await {
+                        saved = false;
                     } else {
                         self.save_thumbnail(night, analysis_frame, &filename).await;
                         if p.hot_pixels_fixed > 0 {
@@ -1063,8 +1257,8 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
             Some(raw) => {
                 let dng_bytes = if !raw.raw_bytes.is_empty() { &raw.raw_bytes } else { &raw.data };
                 let dng_name = format!("{}.dng", base);
-                if let Err(e) = self.storage.save_file(&night.image(&dng_name), dng_bytes).await {
-                    error!("Orchestrator: save RAW failed: {}", e);
+                if !self.store(&night.image(&dng_name), dng_bytes).await {
+                    saved = false;
                 } else if !config.capture.output_format.saves_jpg() {
                     // RAW only: the gallery still gets a preview of each frame
                     self.save_thumbnail(night, analysis_frame, &dng_name).await;
@@ -1102,7 +1296,7 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
                 .await;
                 let Ok((st, outcome, done)) = joined else {
                     error!("Orchestrator: stacking task failed");
-                    return lines;
+                    return (saved, lines);
                 };
                 *stacker = Some(st);
                 info!("Orchestrator: {}", outcome.describe(frame_num));
@@ -1119,7 +1313,7 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
                         .flatten();
                         match jpeg {
                             Some(j) => {
-                                if self.storage.save_file(&night.image(&name), &j).await.is_ok() {
+                                if self.store(&night.image(&name), &j).await {
                                     self.save_thumbnail(night, analysis_frame, &name).await;
                                     info!("Orchestrator: saved {} ({} images empilées)", name, n);
                                     lines.push(format!("EMPILEMENT {} : {} images sur {}", name, n, target));
@@ -1136,7 +1330,7 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
                 }
             }
         }
-        lines
+        (saved, lines)
     }
 
     /// Prepare the JPEG to save: the original bytes when no treatment is
@@ -1190,7 +1384,7 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
     /// analysis pixels.
     async fn save_thumbnail(&self, night: &NightLayout, frame: &CaptureFrame, filename: &str) {
         if let Some(buf) = thumbnail_bytes(frame) {
-            let _ = self.storage.save_file(&night.thumb(filename), &buf).await;
+            self.store(&night.thumb(filename), &buf).await;
         }
     }
 
@@ -1297,9 +1491,54 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
                 AutoStart::At(tokio::time::Instant::now() + left)
             };
             *self.state.auto_start.write().await = next;
+            if self.idle_power_off().await {
+                break;
+            }
             sleep(Duration::from_secs(1)).await;
         }
         *self.state.auto_start.write().await = AutoStart::Off;
+    }
+
+    /// Nobody has used the interface for `power.idle_off_minutes` and no night
+    /// is in progress: power off, a forgotten camera empties its battery in
+    /// the bag. In expedition mode only when the board can wake itself up for
+    /// the night (Pi 5). `true` when the Pi is powering off.
+    async fn idle_power_off(&self) -> bool {
+        if !self.state.system_actions {
+            return false;
+        }
+        let mut config = self.state.config.read().await.clone();
+        let minutes = config.power.idle_off_minutes as u64;
+        if minutes == 0
+            || self.state.idle_for() < Duration::from_secs(minutes * 60)
+            || crate::web::api::night_blocker(&self.state).await.is_some()
+        {
+            return false;
+        }
+        if config.expedition.enabled {
+            if config.time_range.duration_hours.is_some() || !self.state.clock_trusted() || !self.system.can_wake() {
+                return false;
+            }
+            self.plan_twilight_night(&mut config).await;
+            let range = TimeRange { start: config.time_range.start, end: config.time_range.end };
+            let BeforeNight::Sleep { wake, .. } = before_night(self.now(), &range, true) else {
+                self.state.touch(); // night too close: look again later
+                return false;
+            };
+            if self.system.schedule_wake(wake.timestamp()).await.is_err() {
+                self.state.touch();
+                return false;
+            }
+        }
+        self.log(&format!("Aucune utilisation depuis {} min : extinction automatique", minutes)).await;
+        let _ = self.storage.sync().await;
+        self.set_phase(Phase::Shutdown).await;
+        if self.power_off().await {
+            return true;
+        }
+        self.set_phase(Phase::Arm).await;
+        self.state.touch(); // next attempt after another idle period
+        false
     }
 
     /// Apply a night power profile (best effort: never stops the night).
@@ -1381,6 +1620,64 @@ struct NightLoop {
     last_watch_thumb: Option<ZonedDateTime>,
     /// Aurora priority and twilight ramp, as last logged.
     program: ProgramState,
+    key: KeyWatch,
+    report: NightReport,
+    report_saved_at: tokio::time::Instant,
+}
+
+/// State of the USB key during the night.
+#[derive(Debug, Clone, Default)]
+pub struct KeyWatch {
+    /// Photos not saved in a row.
+    failures: u32,
+    /// Nothing written since.
+    since: Option<tokio::time::Instant>,
+    /// The logs are closed: they are opened again once the key is back, even
+    /// when the system mounted it by itself.
+    away: bool,
+}
+
+impl KeyWatch {
+    /// Result of a write on the key.
+    pub fn saved(&mut self, ok: bool) {
+        if ok {
+            *self = Self::default();
+        } else {
+            self.failures += 1;
+            self.since.get_or_insert_with(tokio::time::Instant::now);
+        }
+    }
+
+    /// The key is mounted but refuses the photos.
+    pub fn needs_remount(&self) -> bool {
+        self.failures >= KEY_MAX_FAILURES
+    }
+
+    pub fn needs_recovery(&self) -> bool {
+        self.away || self.needs_remount()
+    }
+
+    /// The key is not there: `true` the first time.
+    pub fn lost(&mut self) -> bool {
+        let first = !self.away;
+        self.away = true;
+        self.since.get_or_insert_with(tokio::time::Instant::now);
+        first
+    }
+
+    pub fn gave_up(&self) -> bool {
+        self.since.is_some_and(|t| t.elapsed() >= KEY_GIVE_UP)
+    }
+
+    /// Mounted again. When photos were refused, only the next one written
+    /// proves that the key works: the give-up delay keeps running.
+    pub fn recovered(&mut self) {
+        if self.failures == 0 {
+            self.since = None;
+        }
+        self.failures = 0;
+        self.away = false;
+    }
 }
 
 /// Where the aurora priority stands, for its messages.
@@ -1662,6 +1959,7 @@ pub const MAX_CAMERA_FAILURES: u32 = 5;
 #[derive(Debug, Clone, Default)]
 pub struct CameraFailures {
     count: u32,
+    total: u64,
 }
 
 impl CameraFailures {
@@ -1672,7 +1970,13 @@ impl CameraFailures {
     /// Record a failure; returns the number in a row.
     pub fn failure(&mut self) -> u32 {
         self.count += 1;
+        self.total += 1;
         self.count
+    }
+
+    /// Failures since the start of the night.
+    pub fn total(&self) -> u64 {
+        self.total
     }
 
     pub fn needs_pause(&self) -> bool {
@@ -1687,6 +1991,15 @@ impl CameraFailures {
 /// SAFE mode captures all night, FILTER mode watches first.
 pub fn first_phase(is_safe_mode: bool) -> Phase {
     if is_safe_mode { Phase::Run } else { Phase::Watch }
+}
+
+/// *Aurores seulement*: back to watching once no aurora was seen for
+/// `watch_again_minutes` (0 = never).
+pub fn watches_again(config: &AppConfig, last_aurora_at: Option<ZonedDateTime>, now: ZonedDateTime) -> bool {
+    let minutes = config.detection.watch_again_minutes as i64;
+    config.detection.detection_capture_enabled
+        && minutes > 0
+        && last_aurora_at.is_some_and(|t| secs_between(&t, &now) >= minutes * 60)
 }
 
 /// Watching the sky (nothing saved): a JPEG is enough, no RAW readout nor
@@ -2027,6 +2340,9 @@ mod tests {
             pretrigger: PretriggerBuffer::new(3),
             last_watch_thumb: None,
             program: ProgramState::default(),
+            key: KeyWatch::default(),
+            report: NightReport::default(),
+            report_saved_at: tokio::time::Instant::now(),
         };
 
         // Not settled yet (calibration did not converge): the lock waits

@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::core::dark_reminder::DarkReminder;
 use crate::core::config::{AppConfig, Preset, DEFAULT_WIFI_PASSWORD, PASSWORD_MASK};
 use crate::core::models::Phase;
+use crate::core::night_report::{NightReport, ReportView};
 use crate::core::validate;
 use crate::web::AppState;
 
@@ -245,6 +246,8 @@ pub struct Preflight {
     pub detection_gate: Option<String>,
     /// Aurora priority or twilight ramp in force (night in progress).
     pub exposure_program: Option<String>,
+    /// Powers off after this many minutes without use (`None`: never).
+    pub idle_off_minutes: Option<u32>,
 }
 
 fn check(id: &'static str, level: &'static str, title: impl Into<String>, detail: impl Into<String>) -> Check {
@@ -494,6 +497,7 @@ pub async fn get_preflight(State(state): State<AppState>) -> Json<Preflight> {
         auto_start_blocked,
         nights_capacity,
         wake_capable,
+        idle_off_minutes: Some(config.power.idle_off_minutes).filter(|&m| m > 0 && state.system_actions && !config.expedition.enabled),
         detection_gate: state.detection_gate.read().await.clone(),
         exposure_program: state.exposure_program.read().await.clone(),
     })
@@ -1200,6 +1204,17 @@ pub async fn dismiss_dark_reminder(State(state): State<AppState>) -> StatusCode 
         DarkReminder::remove(&state.paths.dark_reminder);
         state.add_log("Rappel des darks ignoré".into()).await;
     }
+    StatusCode::NO_CONTENT
+}
+
+/// How the last night went (home screen), or null.
+pub async fn get_night_report(State(state): State<AppState>) -> Json<Option<ReportView>> {
+    Json(NightReport::load(&state.paths.night_report).map(|r| r.view()))
+}
+
+/// The report was read.
+pub async fn dismiss_night_report(State(state): State<AppState>) -> StatusCode {
+    let _ = std::fs::remove_file(&state.paths.night_report);
     StatusCode::NO_CONTENT
 }
 

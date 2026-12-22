@@ -513,3 +513,35 @@ async fn full_preview_only_after_a_capture() {
     *t.state.latest_preview_small.write().await = Some(vec![1, 2, 3]);
     assert_eq!(t.server.get("/api/preview").await.as_bytes().to_vec(), vec![1, 2, 3]);
 }
+
+// ─── 1.21.0: morning report, battery settings ─────────────
+
+#[tokio::test]
+async fn night_report_is_shown_until_read() {
+    use aurion::core::night_report::{NightReport, StopReason};
+    let t = common::env();
+    assert!(t.server.get("/api/night/report").await.json::<serde_json::Value>().is_null());
+    let r = NightReport { stop: StopReason::KeyLost, photos: 12, ..Default::default() };
+    r.save(&t.state.paths.night_report).unwrap();
+    let v: serde_json::Value = t.server.get("/api/night/report").await.json();
+    assert_eq!((v["level"].as_str(), v["title"].as_str()), (Some("warn"), Some("Nuit écourtée")));
+    // Also in the report file sent for help
+    assert!(t.server.get("/api/report").await.text().contains("12 photos enregistrées"));
+    t.server.post("/api/night/report/dismiss").await.assert_status(StatusCode::NO_CONTENT);
+    assert!(t.server.get("/api/night/report").await.json::<serde_json::Value>().is_null());
+}
+
+#[tokio::test]
+async fn battery_settings_are_checked_and_old_files_keep_their_format() {
+    let t = common::env();
+    let mut cfg: serde_json::Value = t.server.get("/api/config").await.json();
+    // Defaults are not written: a file goes back unchanged to an older version
+    assert!(cfg.get("power").is_none() && cfg["detection"].get("watch_again_minutes").is_none());
+    cfg["power"] = serde_json::json!({ "idle_off_minutes": 5 });
+    assert_eq!(t.server.post("/api/config").json(&cfg).await.status_code(), StatusCode::BAD_REQUEST);
+    cfg["power"] = serde_json::json!({ "idle_off_minutes": 0 });
+    cfg["detection"]["watch_again_minutes"] = 90.into();
+    t.server.post("/api/config").json(&cfg).await.assert_status(StatusCode::OK);
+    let c = t.state.config.read().await.clone();
+    assert_eq!((c.power.idle_off_minutes, c.detection.watch_again_minutes), (0, 90));
+}

@@ -650,6 +650,11 @@ pub async fn get_report(State(state): State<AppState>) -> Response {
         Some(w) => r.push_str(&format!("{} : {} {}\n", w.at, if w.ok { "OK" } else { "ÉCHEC" }, w.detail)),
         None => r.push_str("jamais testé\n"),
     }
+    r.push_str("\n== Dernière nuit ==\n");
+    match crate::core::night_report::NightReport::load(&state.paths.night_report) {
+        Some(n) => r.push_str(&format!("{} : {}\n", n.night.as_deref().unwrap_or("-"), n.text())),
+        None => r.push_str("aucun bilan (déjà lu ou aucune nuit)\n"),
+    }
     r.push_str("\n== Journal ==\n");
     for l in logs.iter().rev().take(200).rev() {
         r.push_str(l);
