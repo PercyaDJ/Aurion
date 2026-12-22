@@ -15,6 +15,25 @@ aussi présente. Pour revenir à la HQ Camera : éteindre, débrancher la ZWO, r
 La mise à jour doit être faite depuis GitHub ou avec la carte SD : le fichier seul `aurion-arm64` ne contient pas le
 logiciel de la caméra ZWO.
 
+## ASI676MC ou ASI585MC ?
+
+| | ASI676MC (IMX676) | ASI585MC (IMX585) |
+|---|---|---|
+| Forme du capteur | carré, 7,1 × 7,1 mm : un ciel rond y tient entier | allongé, 11,1 × 6,3 mm : fait pour un paysage |
+| Taille d'un pixel | 2,0 µm | **2,9 µm**, deux fois plus de surface |
+| Part de la lumière convertie, au mieux | 83 % | **91 %** |
+| Lumière stockée avant de saturer | 10 550 électrons par pixel | **40 000**, presque quatre fois plus |
+| Bruit de lecture au plus bas | 0,56 électron | 0,7 électron |
+| Filtre infrarouge | intégré | à acheter |
+| Objectif | fisheye 2,5 mm, environ 170° | à acheter |
+| Consommation maximale | **1,36 W** | 2,86 W |
+
+- *Tout le ciel* : ASI676MC, prête à l'emploi.
+- *Paysage de 14 à 15 mm équivalent* : ni l'une ni l'autre aujourd'hui, faute d'objectif droit adapté. Voir
+  [HBOM.md](HBOM.md).
+- *Aurore très vive* : l'ASI585MC sature moins vite. *Aurore faible* : proches, car l'objectif livré avec l'ASI676MC
+  (f/1.2 ou f/1.4 selon les sources) compense ses petits pixels. Calculs, pas des mesures.
+
 ## Ce qui marche comme avec la HQ Camera
 
 Aperçu, mise au point, nuit, RAW (DNG), darks, vérification d'Aurion, détection des aurores, timelapse. Les ISO gardent le

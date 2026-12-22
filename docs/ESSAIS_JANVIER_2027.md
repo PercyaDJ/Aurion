@@ -42,6 +42,12 @@ reste ce qu'il simule : la caméra, le Wi-Fi, la clé USB, l'horloge et la conso
 | 11 | Mesures d'énergie, séries 3 à 6 de [PROTOCOLE_ENERGIE.md](PROTOCOLE_ENERGIE.md) (8 h, un autre jour si besoin) | tableau rempli | E1 |
 | 12 | Une nuit complète dehors, sur batterie, avec les réglages habituels | bilan vert au réveil, Wh relevés | V1, E1 |
 
+## Si vous montez l'objectif 2,7 mm sans déformation
+
+| N° | Essai | Réussi si | Plan |
+|---|---|---|---|
+| 17 | Même cadrage avec l'ancien et le nouvel objectif, de jour puis de nuit, à pose et ISO égaux | horizon droit, étoiles nettes jusque dans les coins, perte de lumière acceptable (f/2.8 au lieu de f/2.5) | nouveau |
+
 ## Si vous avez une caméra ZWO
 
 | N° | Essai | Réussi si | Plan |
