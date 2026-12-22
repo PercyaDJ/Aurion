@@ -1,5 +1,36 @@
 # Journal des versions
 
+## 1.21.0
+
+Objectif : une nuit qui survit aux pannes et le dit au réveil, une batterie mieux employée, et deux failles fermées.
+
+**Sécurité**
+- Deux moyens de devenir root depuis le compte du service sont fermés (S14 et S15 de
+  [l'audit de sécurité](docs/AUDIT_SECURITE.md)) : le programme et la sauvegarde de la version précédente appartiennent
+  maintenant à root. Le helper passe en version 6 et refuse d'installer une version antérieure à la 1.21.0.
+- **Créer un mot de passe unique** sur l'accueil, puis **Enregistrer l'étiquette** : une image avec le QR code et le mot
+  de passe, à coller dans le boîtier.
+
+**Stabilité**
+- Clé USB débranchée ou en panne la nuit : Aurion la remonte seul et continue dans le même dossier. Sans clé pendant
+  30 minutes, il s'éteint proprement pour garder la batterie.
+- Une nuit figée est relancée : jusqu'ici, le programme se déclarait vivant même si la nuit n'avançait plus.
+- Ciel saturé (blanc) : l'exposition baisse vraiment. L'analyse ignorait les pixels saturés et pouvait rester bloquée
+  sur une image toute blanche.
+- **Bilan de la nuit** sur l'accueil : nombre de photos, et ce qui n'a pas marché.
+- L'extinction est retentée si elle échoue.
+
+**Énergie**
+- *Aurores seulement* : retour en surveillance 45 minutes après la dernière aurore (réglable).
+- Aurion s'éteint après 1 heure sans utilisation, hors nuit (réglable). **Nouveau comportement par défaut** : choisir
+  *Jamais* dans *Réglages rapides*, *Économie de batterie*, pour garder l'ancien.
+- La première photo suit la confirmation de l'aurore, sans attendre une minute de plus.
+- Photos de surveillance réduites : option expérimentale des *Réglages experts*, désactivée, gain à mesurer.
+
+**À faire sur le matériel** : rien de cette version n'a encore tourné sur un Pi (V18 à V20 du
+[plan d'action](docs/PLAN_ACTION.md)). [Protocole de mesure de l'énergie](docs/PROTOCOLE_ENERGIE.md) à suivre avec un
+testeur USB ; le processus caméra permanent attend ses résultats.
+
 ## 1.20.3
 
 Objectif : corriger les vulnérabilités relevées par Lysbor dans l'image de la carte SD (plan du 21/12/2026). Rien ne

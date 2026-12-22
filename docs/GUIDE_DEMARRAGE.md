@@ -51,6 +51,8 @@ Le Pi s'installe tout seul au premier démarrage, il peut redémarrer une fois. 
    **http://192.168.4.1:8080**). L'adresse `aurion.local` marche aussi quand la caméra est sur le partage de
    connexion du téléphone ou sur le Wi-Fi de la maison : iPhone, iPad, Android 12 et plus.
 3. Un encadré **Protégez votre caméra** propose de choisir votre mot de passe Wi-Fi (10 caractères minimum).
+   Le plus simple : **Créer un mot de passe unique**, **Enregistrer**, puis **Enregistrer l'étiquette** (une image avec
+   le QR code et le mot de passe, à imprimer et à coller dans le boîtier).
    Le Wi-Fi Aurion redémarre aussitôt : reconnectez-vous avec le nouveau mot de passe. Pour un deuxième téléphone,
    la page garde un bouton **Afficher le QR code du Wi-Fi** : l'autre téléphone le scanne, sans rien taper. Ce code
    contient le mot de passe : il ne s'affiche que si vous le demandez (même bouton dans *Réglages experts* après un
@@ -125,13 +127,16 @@ la nuit jusqu'à l'heure de fin prévue.
 
 ## 5. Récupérer les photos
 
+- **Bilan** : à la première visite, l'accueil dit combien de photos ont été prises et ce qui n'a pas marché (clé
+  débranchée, caméra muette, batterie vide). **J'ai vu** le fait disparaître.
 - **Sur le téléphone** : rallumez, reconnectez-vous au Wi-Fi Aurion. L'accueil affiche la **Dernière nuit**
   (nombre de photos, d'aurores, de RAW) avec trois boutons : **Voir les plus belles**, **Télécharger les RAW**,
   **Tout télécharger**. Dans *Photos*, onglet *Par session*, chaque nuit a ses boutons RAW, JPG et Tout.
 - **Sur l'ordinateur** : accueil, **Éteindre Aurion**, attendez 20 secondes, puis branchez la clé USB sur
   l'ordinateur : chaque nuit a son dossier dans `sessions/` (sous-dossiers `RAW` et `JPG`, et `aurores.csv`
   qui liste les images avec aurore, de la plus forte à la plus faible).
-- **En mode *Aurores seulement*** : les 3 images de surveillance d'avant la confirmation sont aussi enregistrées
+- **En mode *Aurores seulement*** : 45 minutes après la dernière aurore, Aurion repasse en surveillance, puis
+  reprend les photos à l'aurore suivante (*Réglages rapides*, *Économie de batterie*). Les 3 images de surveillance d'avant la confirmation sont aussi enregistrées
   (en JPEG), pour garder le début de l'aurore. Le dossier `watch/` contient une petite vignette par minute de
   surveillance, avec son score dans `event.jsonl`.
 
