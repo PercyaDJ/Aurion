@@ -473,7 +473,8 @@ static int cmd_serve(void)
 		n = 0;
 		char *args[24];
 		int count = 0;
-		for (char *t = strtok(line, " \n"); t && count < 24; t = strtok(NULL, " \n"))
+		char *rest;
+		for (char *t = strtok_r(line, " \n", &rest); t && count < 24; t = strtok_r(NULL, " \n", &rest))
 			args[count++] = t;
 		struct request q = parse(count, args);
 		if (opened < 0)
