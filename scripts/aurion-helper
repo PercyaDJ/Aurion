@@ -16,6 +16,9 @@
 #   aurion-helper mount-usb | umount-usb
 #   aurion-helper usb-add <kernel-name>         (called by the udev rule)
 #   aurion-helper app-update <paquet> <sig>     (signed update: application + system files)
+#   aurion-helper app-install <binaire> <sig>   (signed update: application only)
+#   aurion-helper app-confirm                   (the version on trial works)
+#   aurion-helper app-ack                       (the automatic rollback was reported)
 #   aurion-helper app-rollback [manual]         (called by aurion-rollback.service)
 #
 # Network: NetworkManager when it manages wlan0 (Raspberry Pi OS
@@ -49,7 +52,7 @@ CLIENT_CON=aurion-client
 NM_CON_DIR=/etc/NetworkManager/system-connections
 [[ "$DRYRUN" == "1" ]] && NM_CON_DIR="$RUN_DIR"
 # Bumped when commands change: the application checks it (Diagnostics).
-HELPER_VERSION=5
+HELPER_VERSION=6
 RTC_DIR=/sys/class/rtc/rtc0
 # Dry-run (tests): a fake RTC folder, never the real /sys
 [[ "$DRYRUN" == "1" ]] && RTC_DIR="${AURION_FAKE_RTC:-/nonexistent/aurion-rtc}"
@@ -547,12 +550,54 @@ APP_DIR=/opt/aurion
 # System files: "/" (dry-run: a fake root, the real system is never touched)
 SYS_ROOT=""
 [[ "$DRYRUN" == "1" ]] && SYS_ROOT="${AURION_FAKE_ROOT:-/nonexistent/aurion-root}"
-STATE_DIR="$SYS_ROOT/var/lib/aurion"
+# Root-only state. Never /var/lib/aurion: on the SD image it is the home of
+# the service account, which could swap the saved files (run as root by
+# aurion-rollback.service). Never written nor read by the service.
+STATE_DIR="$SYS_ROOT/var/lib/aurion-systeme"
+OLD_STATE_DIR="$SYS_ROOT/var/lib/aurion"
+# Oldest version the helper accepts to install: before it, the service could
+# become root. A signed but older package must not bring that back.
+MIN_VERSION="1.21.0"
 KEYS_DIR="$SYS_ROOT/usr/local/share/aurion/keys"
 MAX_BUNDLE_BYTES=$((64 * 1024 * 1024))
 # System files an update may replace: saved before, put back by app-rollback
 SNAPSHOT_FILES=(usr/local/sbin/aurion-helper usr/local/share/aurion/keys etc/aurion.env etc/sudoers.d/aurion
   etc/systemd/system/aurion.service etc/systemd/system/aurion-rollback.service etc/udev/rules.d/99-aurion-usb.rules)
+
+# "aurion X.Y.Z" printed by a signed program, not older than MIN_VERSION
+accepted_version() {
+  [[ "$1" =~ ^aurion\ [0-9][0-9A-Za-z.+-]{0,59}$ ]] || die "le nouveau programme ne démarre pas sur ce Pi"
+  [[ "$(printf '%s\n%s\n' "$MIN_VERSION" "${1#aurion }" | sort -V | head -n1)" == "$MIN_VERSION" ]] \
+    || die "version ${1#aurion } refusée : antérieure au correctif de sécurité $MIN_VERSION"
+}
+
+# Version of the installed application. Never run as root: before 1.21 the
+# file belonged to the service, which could have replaced it.
+installed_version() {
+  local bin="$APP_DIR/aurion" as=(runuser -u "$AURION_USER" --)
+  [[ "$DRYRUN" == "1" ]] && as=()
+  "${as[@]}" "$bin" --version 2>/dev/null | head -n1 | tr -cd '[:print:]' || true
+}
+
+# A marker or program of the application folder (root-owned): replaced, never
+# written through (a link left there by an older version is not followed).
+put_marker() {
+  local dest="$APP_DIR/$1" tmp
+  tmp=$(mktemp "$APP_DIR/.aurion.XXXXXX")
+  printf '%s\n' "$2" >"$tmp"
+  chmod 0644 "$tmp"
+  mv -fT "$tmp" "$dest"
+}
+
+# <source> <name>: program of the application folder, root-owned
+put_program() {
+  local tmp
+  tmp=$(mktemp "$APP_DIR/.aurion.XXXXXX")
+  cat -- "$1" >"$tmp"
+  chmod 0755 "$tmp"
+  sync "$tmp" 2>/dev/null || true
+  mv -fT "$tmp" "$APP_DIR/$2"
+}
 
 # The file is signed by one of the project keys installed with Aurion
 # (root-owned: the service cannot change them).
@@ -578,6 +623,7 @@ cmd_app_update() {
   size=$(stat -c %s -- "$src")
   (( size > 0 && size <= MAX_BUNDLE_BYTES )) || die "taille du paquet refusée ($size octets)"
   [[ "$(stat -c %s -- "$sigsrc")" -eq 64 ]] || die "signature invalide (64 octets attendus)"
+  install -d -m 0700 "$STATE_DIR"
   rm -rf "$work"
   install -d -m 0700 "$work" "$work/new"
   # Private copies first: the files handed over cannot change after the check
@@ -594,7 +640,7 @@ cmd_app_update() {
   done
   chmod 0755 "$work/new/aurion" "$work/new/install.sh"
   version=$("$work/new/aurion" --version 2>/dev/null | head -n1 | tr -cd '[:print:]') || true
-  [[ "$version" =~ ^aurion\ [0-9A-Za-z.+-]{1,60}$ ]] || { rm -rf "$work"; die "le nouveau programme ne démarre pas sur ce Pi"; }
+  (accepted_version "$version") || { rm -rf "$work"; exit 1; }
 
   # Save what the update replaces
   local rel list=()
@@ -619,11 +665,49 @@ cmd_app_update() {
     die "installation de $version en échec : version précédente remise en place"
   fi
   # On trial until the application confirms it (automatic rollback otherwise)
-  printf '%s' "$version" >"$APP_DIR/aurion.trial"
-  chmod 0644 "$APP_DIR/aurion.trial"
+  put_marker aurion.trial "$version"
   rm -rf "$work"
   echo "$version"
 }
+
+# Signed application alone (file sent from the phone, or a release without
+# package): checked again here, the service cannot write in the application folder.
+cmd_app_install() {
+  [[ $# -eq 2 ]] || die "usage : app-install <binaire> <signature>"
+  local src="$1" sigsrc="$2" work="$STATE_DIR/update" size version
+  [[ -f "$src" && ! -L "$src" && -f "$sigsrc" && ! -L "$sigsrc" ]] || die "programme ou signature introuvable"
+  size=$(stat -c %s -- "$src")
+  (( size > 0 && size <= MAX_BUNDLE_BYTES )) || die "taille du programme refusée ($size octets)"
+  [[ "$(stat -c %s -- "$sigsrc")" -eq 64 ]] || die "signature invalide (64 octets attendus)"
+  install -d -m 0700 "$STATE_DIR"
+  rm -rf "$work"
+  install -d -m 0700 "$work"
+  cp -- "$src" "$work/aurion"
+  cp -- "$sigsrc" "$work/aurion.sig"
+  if ! signed_by_project "$work/aurion" "$work/aurion.sig"; then
+    rm -rf "$work"
+    die "signature refusée : ce programme n'a pas été publié par le projet"
+  fi
+  chmod 0755 "$work/aurion"
+  version=$("$work/aurion" --version 2>/dev/null | head -n1 | tr -cd '[:print:]') || true
+  (accepted_version "$version") || { rm -rf "$work"; exit 1; }
+  [[ -f "$APP_DIR/aurion" ]] && put_program "$APP_DIR/aurion" aurion.prev
+  # Marker first: a power cut in between leaves a trial, never an unwatched version
+  put_marker aurion.trial "$version"
+  put_program "$work/aurion" aurion
+  rm -rf "$work"
+  echo "$version"
+}
+
+# The running version works: no automatic rollback any more.
+cmd_app_confirm() {
+  rm -f "$APP_DIR/aurion.trial"
+  # Copies made by helpers before version 6, in the home of the service
+  rm -rf "$OLD_STATE_DIR/prev" "$OLD_STATE_DIR/prev.tmp" "$OLD_STATE_DIR/update"
+}
+
+# The application reported the automatic rollback.
+cmd_app_ack() { rm -f "$APP_DIR/aurion.rolled-back"; }
 
 # Put back the files saved by app-update (system files and application).
 restore_snapshot() {
@@ -631,7 +715,14 @@ restore_snapshot() {
   [[ -f "$prev/fichiers.tar" ]] && tar -xpf "$prev/fichiers.tar" -C "$SYS_ROOT/"
   if [[ -f "$prev/aurion" ]]; then
     [[ -f "$APP_DIR/aurion" ]] && mv -f "$APP_DIR/aurion" "$APP_DIR/aurion.failed"
-    cp -p -- "$prev/aurion" "$APP_DIR/aurion"
+    if [[ -e "$prev/avant-1.21" ]]; then
+      # Back to a version that updates itself without the helper: it owns
+      # its folder again, as it expects
+      cp -p -- "$prev/aurion" "$APP_DIR/aurion"
+      run chown "$AURION_USER:" "$APP_DIR" "$APP_DIR/aurion"
+    else
+      put_program "$prev/aurion" aurion
+    fi
   fi
   rm -rf "$prev"
   run systemctl daemon-reload || true
@@ -650,14 +741,25 @@ snapshot_for() {
 # removed once it has run for a few minutes), put the previous one back and
 # start again. A camera in a closed box never stays on a broken version.
 # "manual" (Diagnostics button): put back the files of the previous version
-# without restarting (the application exits by itself); exit code 3 when
-# there is no such full copy (the application then swaps the binary only).
+# without restarting (the application exits by itself), or swaps the current
+# and previous programs when there is no such full copy; exit code 3 when
+# there is no previous version at all.
 cmd_app_rollback() {
   local bin="$APP_DIR/aurion" prev="$APP_DIR/aurion.prev" trial="$APP_DIR/aurion.trial"
   if [[ "${1:-}" == "manual" ]]; then
     local running
-    running=$("$bin" --version 2>/dev/null | head -n1 | tr -cd '[:print:]') || true
-    snapshot_for "$running" || { echo "pas de copie complète de la version précédente"; exit 3; }
+    running=$(installed_version)
+    if ! snapshot_for "$running"; then
+      [[ -f "$prev" && ! -L "$prev" ]] || { echo "aucune version précédente conservée"; exit 3; }
+      local swap
+      swap=$(mktemp "$STATE_DIR/retour.XXXXXX" 2>/dev/null) || { install -d -m 0700 "$STATE_DIR"; swap=$(mktemp "$STATE_DIR/retour.XXXXXX"); }
+      cat -- "$bin" >"$swap"
+      put_program "$prev" aurion
+      put_program "$swap" aurion.prev
+      rm -f "$swap" "$trial"
+      echo "version précédente rétablie (programme seul)"
+      return 0
+    fi
     rm -f "$trial"
     restore_snapshot
     echo "version précédente rétablie (programme et fichiers système)"
@@ -686,8 +788,7 @@ cmd_app_rollback() {
     return 0
   fi
   # Read by Aurion at startup: shown on the Diagnostics page
-  printf '%s\n' "${failed:-inconnue}" >"$APP_DIR/aurion.rolled-back"
-  chmod 0644 "$APP_DIR/aurion.rolled-back"
+  put_marker aurion.rolled-back "${failed:-inconnue}"
   echo "version $failed en échec : version précédente rétablie"
   restart_app
 }
@@ -719,6 +820,9 @@ case "$cmd" in
   umount-usb)    cmd_umount_usb ;;
   usb-format)    cmd_usb_format "$@" ;;
   app-update)    cmd_app_update "$@" ;;
+  app-install)   cmd_app_install "$@" ;;
+  app-confirm)   cmd_app_confirm ;;
+  app-ack)       cmd_app_ack ;;
   app-rollback)  cmd_app_rollback "$@" ;;
   *) die "commande inconnue: ${cmd:-<vide>}" ;;
 esac

@@ -1665,13 +1665,11 @@ pub fn validate_update_binary(data: &[u8]) -> Result<(), String> {
 
 /// Upload a new Aurion binary from the phone.
 ///
-/// 1. multipart field `binary`, ELF + architecture check
-/// 2. written next to the current binary (`.new`), made executable and
-///    test-run with `--version`
-/// 3. current binary kept as `.prev`, new binary atomically renamed in place
-/// 4. the process exits: systemd (`Restart=always`) starts the new version
-///
-/// No root access is needed: the binary belongs to the service user.
+/// 1. multipart field `binary`, ELF + architecture check, signature check
+/// 2. handed over to the root helper (`app-install`), which checks the
+///    signature again, test-runs it, keeps the current one as `.prev` and
+///    puts it in place: the service cannot write its own program
+/// 3. the process exits: systemd (`Restart=always`) starts the new version
 pub async fn system_update(
     State(state): State<AppState>,
     mut multipart: axum::extract::Multipart,
@@ -1715,6 +1713,15 @@ pub(crate) async fn install_binary(state: &AppState, data: &[u8], signature: &[u
     validate_update_binary(data)?;
     // Only the project's releases: signed with the release (or backup) key
     crate::web::signing::verify(data, signature, &state.update.trusted_keys)?;
+    if crate::web::update::helper_installs(state).await {
+        let version = crate::web::update::helper_install_files(state, "app-install", data, signature).await?;
+        let version = version.lines().last().unwrap_or("").trim().to_string();
+        state.add_log(format!("Mise à jour installée : {} ({} Mo). Redémarrage…", version, data.len() / 1_048_576)).await;
+        schedule_restart(state);
+        return Ok(version);
+    }
+    // PC and tests, or a helper before version 6 (the folder still belongs to
+    // the service): replaced here
     let target = update_target(state)?;
     let staged = target.with_extension("new");
     let backup = target.with_extension("prev");
