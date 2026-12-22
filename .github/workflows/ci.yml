@@ -153,4 +153,4 @@ jobs:
           fi
       - name: Scénarios
         if: steps.sys.outputs.run == 'true'
-        run: sudo -E bash tests/banc/banc.sh
+        run: sudo env BINAIRE="$BINAIRE" ANCIEN="${ANCIEN:-}" ANCIEN_BINAIRE="${ANCIEN_BINAIRE:-}" bash tests/banc/banc.sh
