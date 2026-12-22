@@ -1,19 +1,8 @@
-# Guide de démarrage (aucune connaissance technique nécessaire)
+# Guide détaillé
 
-## Ce qu'il faut
+Le [README](../README.md) suffit pour une première nuit. Ce guide précise chaque étape.
 
-Liste d'achat détaillée, avec les liens et les références exactes pour le Pi 4 et le Pi 5 :
-[la liste d'achat (HBOM)](HBOM.md).
-
-| Matériel | Détail |
-|---|---|
-| Raspberry Pi 4 (2 Go ou plus) | le Pi 5 fonctionne aussi, avec la nappe caméra adaptée au Pi 5 |
-| Caméra Raspberry Pi HQ (IMX477) + objectif | un objectif grand angle lumineux pour les aurores |
-| Carte micro-SD de 16 Go ou plus | pour le système |
-| Clé USB de 128 Go ou plus, formatée en **exFAT** | pour les photos (sur un PC : clic droit, *Formater*, exFAT) |
-| Batterie USB-C 5 V / 3 A (ou alimentation officielle) | avec un câble court et épais |
-| Un téléphone | pour tout piloter |
-| Un ordinateur (une seule fois) | pour préparer la carte SD |
+Matériel : [liste d'achat](HBOM.md). Formatez la clé USB en **exFAT**.
 
 ## 1. Préparer la carte SD (10 minutes, une seule fois)
 
@@ -53,10 +42,8 @@ Le Pi s'installe tout seul au premier démarrage, il peut redémarrer une fois. 
 3. Un encadré **Protégez votre caméra** propose de choisir votre mot de passe Wi-Fi (10 caractères minimum).
    Le plus simple : **Créer un mot de passe unique**, **Enregistrer**, puis **Enregistrer l'étiquette** (une image avec
    le QR code et le mot de passe, à imprimer et à coller dans le boîtier).
-   Le Wi-Fi Aurion redémarre aussitôt : reconnectez-vous avec le nouveau mot de passe. Pour un deuxième téléphone,
-   la page garde un bouton **Afficher le QR code du Wi-Fi** : l'autre téléphone le scanne, sans rien taper. Ce code
-   contient le mot de passe : il ne s'affiche que si vous le demandez (même bouton dans *Réglages experts* après un
-   changement de mot de passe).
+   Le Wi-Fi Aurion redémarre aussitôt : reconnectez-vous avec le nouveau mot de passe. Pour un deuxième téléphone :
+   **Afficher le QR code du Wi-Fi**.
 4. Une seule fois : **Réglages**, carte **Lieu**, choisissez le site le plus proche, ou **Autre lieu** pour saisir la
    latitude et la longitude (une carte en ligne les donne, avant de partir). Le téléphone ne peut pas donner sa
    position sur le Wi-Fi Aurion. Avec le lieu, Aurion ne prend pas le ciel du crépuscule pour une aurore, demande une
@@ -78,8 +65,7 @@ L'heure du Pi se règle automatiquement sur celle du téléphone à chaque conne
 3. Toujours sur *Cadrage*, une fois la nuit tombée : **Démarrer la mise au point**. La caméra photographie le centre
    du ciel toutes les quelques secondes et affiche la taille des étoiles en pixels. Tournez la bague de l'objectif
    très lentement : plus le chiffre est petit, plus c'est net ; la barre est pleine quand la photo est aussi nette
-   que la meilleure vue jusqu'ici. Revenez au meilleur chiffre, puis **Arrêter la mise au point**. Le chiffre d'une
-   bonne mise au point avec l'objectif 2,7 mm n'est pas encore connu (à mesurer) : fiez-vous au plus petit obtenu.
+   que la meilleure vue jusqu'ici. Revenez au meilleur chiffre, puis **Arrêter la mise au point**.
 4. Revenez à l'accueil. La liste **Prêt pour la nuit ?** vérifie la caméra, la clé USB (et le nombre d'heures
    de photos qu'elle peut contenir), l'heure et l'alimentation. Un point rouge empêche de lancer la nuit
    et dit quoi faire ; un point orange est un conseil.
@@ -91,35 +77,6 @@ L'heure du Pi se règle automatiquement sur celle du téléphone à chaque conne
    - les **photos** : RAW (conseillé), RAW + JPG ou JPG seul.
 6. Appuyez sur **Lancer la nuit**. Le Wi-Fi se coupe au bout de 15 secondes, c'est normal : vous pouvez partir.
 7. La caméra photographie seule et s'éteint seule à la fin.
-
-## Du carton à la première nuit : 14 actions
-
-Une action est un geste demandé (brancher, taper, toucher, tourner). Attendre ne compte pas, ni ce qui se fait
-seul (premier démarrage, ouverture de la page, vérification d'Aurion).
-
-| # | Action | Où |
-|---|---|---|
-| 1 | Installer Raspberry Pi Imager | ordinateur |
-| 2 | Télécharger l'image Aurion | ordinateur |
-| 3 | Écrire la carte SD (modèle, image, carte, « Non » aux réglages) | ordinateur |
-| 4 | Carte SD dans le Pi | matériel |
-| 5 | Nappe de la caméra, des deux côtés | matériel |
-| 6 | Clé USB | matériel |
-| 7 | Alimentation | matériel |
-| 8 | Scanner le QR code du Wi-Fi Aurion (ci-dessus) | téléphone |
-| 9 | Choisir son mot de passe Wi-Fi | téléphone |
-| 10 | Se reconnecter avec ce mot de passe | téléphone |
-| 11 | Choisir le lieu (une fois) | téléphone |
-| 12 | Cadrer et toucher l'horizon | téléphone |
-| 13 | Mise au point guidée | caméra et téléphone |
-| 14 | Lire *Prêt pour la nuit ?* et **Lancer la nuit** | téléphone |
-
-Plus une action si l'objectif n'est pas le 2,7 mm (carte **Objectif**). Avant la version 1.19, les mêmes gestes
-étaient 14 aussi, mais avec deux mots de passe tapés au lieu d'un, une mise au point à l'œil sans aide, et la zone
-ciel et la focale dans les réglages experts. L'audit de novembre 2026, qui comptait aussi les étapes automatiques,
-arrivait à 18 étapes ; il visait 12 avec deux changements qui ne sont pas encore faits : l'installation complète
-dans l'image (plus d'attente de 3 à 5 minutes ni de redémarrage au premier allumage) et un mot de passe propre à
-chaque caméra, imprimé avec son QR code (les actions 9 et 10 disparaîtraient).
 
 **Coupure de courant pendant la nuit** (batterie vide ou changée, câble débranché) : rebranchez simplement.
 Aurion rallume son Wi-Fi 5 minutes (au cas où vous voudriez annuler depuis le téléphone), puis reprend seul
@@ -149,39 +106,12 @@ ZIP de la nuit). Elles serviront à mesurer la justesse de la détection et, plu
 
 ## Mettre à jour
 
-Aurion est en deux parties, comme un appareil photo avec son firmware et ses réglages :
-
-| Partie | Où | Mise à jour |
-|---|---|---|
-| **Système + application** (l'image) | carte SD | regraver la dernière image avec Raspberry Pi Imager : quand une nouvelle version le demande (*Diagnostics* l'indique) ou pour repartir à neuf |
-| **Application seule** | carte SD | depuis le téléphone : *Diagnostics*, **Mettre à jour depuis GitHub** (le système n'est pas touché) ; retour arrière en un geste |
-| **Photos et copie des réglages** | clé USB | jamais effacées par une mise à jour |
-
-Regraver la carte SD ne fait rien perdre : au premier démarrage, Aurion reprend ses réglages (mot de passe Wi-Fi,
-réglages photo, mode expédition) dans le fichier `aurion-reglages.json` de la clé USB. La clé est ainsi la mémoire
-de la caméra, la carte SD n'est que le programme.
-
-## En combien de temps ?
-
-**Une seule fois** (préparation, au chaud) :
-
-| Étape | Durée |
+| Quoi | Comment |
 |---|---|
-| Télécharger l'image (environ 600 Mo) | selon la connexion |
-| Graver la carte SD avec Raspberry Pi Imager | quelques minutes selon la carte |
-| Premier démarrage (installation automatique, sans internet) | 3 à 5 minutes |
-| Mot de passe, réglages | 2 à 3 minutes |
+| **L'application** (presque toujours) | *Diagnostics*, **Mettre à jour depuis GitHub** : saisissez le partage de connexion du téléphone, appuyez, puis activez ce partage. Résultat à la reconnexion, retour arrière en un geste |
+| **Le système**, quand *Diagnostics* le demande | regravez la dernière image sur la carte SD |
 
-**Chaque soir** (dehors, dans le froid) :
-
-1. Brancher la batterie.
-2. Le téléphone rejoint tout seul le Wi-Fi Aurion (il le connaît déjà) : la page s'ouvre.
-3. Vérifier la liste *Prêt pour la nuit ?* ; les réglages de la veille sont déjà remplis.
-4. **Lancer la nuit**.
-
-Le Wi-Fi Aurion démarre en premier, avant tout le reste. Le temps réel entre l'allumage et le Wi-Fi prêt est affiché
-dans *Diagnostics* (« Wi-Fi prêt après l'allumage ») : c'est la mesure à vérifier sur votre Raspberry Pi. En mode
-expédition, il n'y a même rien à faire : la nuit démarre seule.
+Rien n'est perdu : photos et réglages (`aurion-reglages.json`) sont sur la clé USB et repris au démarrage.
 
 ## Plusieurs nuits d'affilée
 

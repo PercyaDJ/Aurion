@@ -42,6 +42,12 @@ reste ce qu'il simule : la caméra, le Wi-Fi, la clé USB, l'horloge et la conso
 | 11 | Mesures d'énergie, séries 3 à 6 de [PROTOCOLE_ENERGIE.md](PROTOCOLE_ENERGIE.md) (8 h, un autre jour si besoin) | tableau rempli | E1 |
 | 12 | Une nuit complète dehors, sur batterie, avec les réglages habituels | bilan vert au réveil, Wh relevés | V1, E1 |
 
+## Si vous montez l'objectif 2,7 mm sans déformation
+
+| N° | Essai | Réussi si | Plan |
+|---|---|---|---|
+| 17 | Même cadrage avec l'ancien et le nouvel objectif, de jour puis de nuit, à pose et ISO égaux | horizon droit, étoiles nettes jusque dans les coins, perte de lumière acceptable (f/2.8 au lieu de f/2.5) | nouveau |
+
 ## Si vous avez une caméra ZWO
 
 | N° | Essai | Réussi si | Plan |
@@ -50,6 +56,7 @@ reste ce qu'il simule : la caméra, le Wi-Fi, la clé USB, l'horloge et la conso
 | 14 | Lancer la vérification d'Aurion, puis ouvrir le RAW dans votre logiciel habituel | *Prêt*, RAW lisible, durée d'une photo notée | nouveau |
 | 15 | Nuit de 30 min ; débrancher la caméra 2 min, la rebrancher | les photos reprennent, le journal parle du câble | nouveau |
 | 16 | Une heure sur batterie, puis la même heure avec la HQ Camera | Wh relevés pour les deux caméras | E1 |
+| 18 | Même ciel, même pose, HQ Camera puis ZWO, en RAW. | bruit nettement plus faible, couleurs crédibles | nouveau |
 
 Mode d'emploi : [CAMERA_ZWO.md](CAMERA_ZWO.md).
 
