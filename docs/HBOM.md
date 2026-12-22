@@ -16,14 +16,37 @@ accepté par le logiciel et testé avec du matériel simulé, mais **aucune cam�
 | **B. ZWO ASI676MC** (conseillé) | tout le ciel, sans bricolage optique | environ 170°, un cercle complet | environ 710 € |
 | **C. ZWO ASI585MC** | grand angle détaillé vers l'horizon nord | 136° sur 74° | environ 790 € + objectif importé |
 
-**Pourquoi B plutôt que l'ASI585MC prévue au départ ?** Au même prix (431,10 €), l'ASI676MC arrive prête : objectif
-fisheye monté, filtre infrarouge dans son hublot, capteur carré. Un ciel entier est rond : sur le capteur allongé de
-l'ASI585MC, c'est une assiette posée sur une planche à pain, elle dépasse en haut et en bas. L'ASI585MC se vend sans
-objectif, sans bague et sans filtre infrarouge.
+### ASI676MC ou ASI585MC pour les aurores ?
 
-Côté lumière, les pixels de l'ASI676MC sont deux fois plus petits en surface (2,0 µm contre 2,9 µm). Son objectif est
-annoncé à f/1.2 par la [table d'indi-allsky](https://github.com/aaronwmorris/indi-allsky/blob/main/docs/wiki/Lens-Information.md),
-contre f/2.2 pour celui du kit C. Chaque pixel reçoit donc environ 1,6 fois **plus** de lumière (calcul, pas une mesure).
+Le **capteur** de l'ASI585MC est le meilleur des deux. Mais une photo d'aurore dépend de l'ensemble capteur et objectif,
+et l'ASI676MC arrive avec le sien, monté et adapté à son format.
+
+| | ASI676MC (IMX676) | ASI585MC (IMX585) |
+|---|---|---|
+| Forme du capteur | carré, 7,1 × 7,1 mm : un ciel rond y tient entier | allongé, 11,1 × 6,3 mm : fait pour un paysage |
+| Taille d'un pixel | 2,0 µm | **2,9 µm**, deux fois plus de surface |
+| Part de la lumière convertie, au mieux | 83 % | **91 %** |
+| Lumière stockée avant de saturer | 10 550 électrons par pixel | **40 000**, presque quatre fois plus |
+| Bruit de lecture au plus bas | 0,56 électron | 0,7 électron |
+| Filtre infrarouge | intégré | à acheter |
+| Objectif | fisheye 2,5 mm, environ 170° | à acheter |
+| Consommation maximale | **1,36 W** | 2,86 W |
+
+Sources : fiches [ASI676MC](https://www.pierro-astro.com/materiel-astronomique/cameras-astro/cameras-planetaires/cam%C3%A9ra-asi676mc-couleur-zwo_detail)
+et [ASI585MC](https://www.pierro-astro.com/materiel-astronomique/cameras-astro/cameras-planetaires/cam%C3%A9ra-asi585mc-couleur-zwo_detail).
+
+**Avec les objectifs de cette liste** (calculs, pas des mesures) :
+
+- *Aurore faible* : à temps de pose égal, un pixel de l'ASI676MC reçoit de 1,1 à 1,5 fois le signal de l'ASI585MC. Son
+  objectif plus ouvert compense ses petits pixels. L'ouverture dépend des sources : f/1.2 pour la
+  [table d'indi-allsky](https://github.com/aaronwmorris/indi-allsky/blob/main/docs/wiki/Lens-Information.md), f/1.4 pour
+  [Astronomics](https://astronomics.com/products/zwo-asi676mm-monochrome-all-sky-camera) sur la version monochrome.
+- *Aurore très vive* : l'ASI585MC garde plus de marge avant de brûler les verts. Avec l'ASI676MC, il faut poser moins
+  longtemps.
+- *Cadrage* : l'ASI676MC voit une aurore où qu'elle soit. L'ASI585MC en voit moins, mais avec plus de détails.
+
+**Choix conseillé** : l'ASI676MC pour surveiller tout le ciel. L'ASI585MC si vous visez l'horizon nord en format
+paysage, et acceptez de payer et de monter l'optique. Aucune comparaison des deux sur une vraie aurore n'a été trouvée.
 
 ## 2. La liste de courses
 
@@ -118,16 +141,16 @@ Aurion vérifie la carte : l'accueil affiche une alerte si elle n'est pas dans l
 
 **Pi 4 ou Pi 5 ?** Une batterie USB-C courante donne 5 V / 3 A. Voici ce qu'il en reste pour les prises USB :
 
-| | Pour la caméra et la clé USB | Avec une ZWO (jusqu'à 0,57 A à elle seule) |
+| | Pour la caméra et la clé USB | Avec une ZWO |
 |---|---|---|
 | **Pi 4 sur batterie** | 1,2 A | **oui** |
-| **Pi 5 sur batterie 5 V / 3 A** | 0,6 A | **non** : la caméra prend presque tout |
+| **Pi 5 sur batterie 5 V / 3 A** | 0,6 A | **non** avec l'ASI585MC (jusqu'à 0,57 A à elle seule) ; à la limite avec l'ASI676MC (0,27 A, plus la clé) |
 | **Pi 5 sur l'alimentation 27 W** | 1,6 A | oui, mais il faut une prise |
 
 Aucune batterie annonçant 5 V / 5 A n'a été trouvée. **Avec une ZWO sur batterie, prenez donc un Pi 4.** Sources : la
 [documentation Raspberry Pi](https://www.raspberrypi.com/documentation/computers/raspberry-pi.html) et
 [Pierro-Astro](https://www.pierro-astro.com/materiel-astronomique/cameras-astro/cameras-planetaires/cam%C3%A9ra-asi585mc-couleur-zwo_detail)
-(2,86 W au maximum pour l'ASI585MC ; valeur supposée proche pour l'ASI676MC).
+(au maximum 2,86 W pour l'ASI585MC et 1,36 W pour l'ASI676MC).
 
 **Le Pi 5 garde un avantage** avec la HQ Camera : il doit se rallumer seul chaque soir (pas encore vérifié). Il demande :
 
