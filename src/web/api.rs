@@ -391,6 +391,37 @@ pub fn zwo_check(camera: Option<&crate::camera::ZwoCamera>) -> Check {
         z.pixel_um.to_string().replace('.', ",")))
 }
 
+/// Raspberry Pi the camera runs on: the accepted boards are those of
+/// docs/HBOM.md. `None` when there is nothing to say (or not on a Pi).
+pub fn board_check(model: &str, mem_total_kb: u64) -> Option<Check> {
+    let model = model.trim_end_matches('\0').trim();
+    if !model.starts_with("Raspberry Pi") {
+        return None;
+    }
+    if !["Raspberry Pi 4 Model B", "Raspberry Pi 5 Model B"].iter().any(|m| model.starts_with(m)) {
+        return Some(check("board", "warn", format!("{} : carte non prévue", model),
+            "Aurion est fait pour les Raspberry Pi 4 Model B et Raspberry Pi 5. Faites un essai complet à la maison avant une vraie nuit."));
+    }
+    // A 2 GB board announces a little less, a 1 GB one less than 1 GB
+    (mem_total_kb > 0 && mem_total_kb < 1_400_000).then(|| check("board", "warn", "Raspberry Pi avec 1 Go de mémoire",
+        "Aurion est prévu pour 2 Go ou plus. Laissez l'empilement et le retrait des pixels chauds désactivés."))
+}
+
+fn mem_total_kb(meminfo: &str) -> u64 {
+    meminfo.lines().find_map(|l| l.strip_prefix("MemTotal:")?.split_whitespace().next()?.parse().ok()).unwrap_or(0)
+}
+
+/// Raspberry Pi 5 on a 3 A supply: it gives 600 mA to its USB ports, and a ZWO
+/// camera alone may take 570 (docs/HBOM.md). `usb_max` is
+/// `chosen/power/usb_max_current_enable` of the device tree, absent elsewhere.
+pub fn usb_power_check(zwo: bool, usb_max: Option<&[u8]>) -> Option<Check> {
+    (zwo && usb_max.is_some_and(|b| !b.is_empty() && b.iter().all(|&x| x == 0))).then(|| {
+        check("usb_power", "warn", "Courant USB limité pour la caméra",
+            "Ce Raspberry Pi 5 n'est pas sur une alimentation 5 V / 5 A : ses ports USB ne donnent que 0,6 A, trop juste \
+             pour la caméra et la clé. Utilisez l'alimentation officielle 27 W, ou un Raspberry Pi 4 sur batterie.")
+    })
+}
+
 /// Camera in use, for the settings page (pixel size of the NPF rule).
 pub async fn get_camera() -> Json<serde_json::Value> {
     Json(serde_json::json!({ "name": crate::camera::instrument(), "pixel_um": crate::camera::pixel_um() }))
@@ -471,6 +502,17 @@ pub async fn get_preflight(State(state): State<AppState>) -> Json<Preflight> {
     } else {
         checks.push(check("clock", "ok", format!("Heure : {}", now.strftime("%H:%M")), ""));
     }
+
+    // Board
+    checks.extend(board_check(
+        &std::fs::read_to_string("/proc/device-tree/model").unwrap_or_default(),
+        mem_total_kb(&std::fs::read_to_string("/proc/meminfo").unwrap_or_default()),
+    ));
+
+    checks.extend(usb_power_check(
+        crate::camera::is_zwo(),
+        std::fs::read("/proc/device-tree/chosen/power/usb_max_current_enable").ok().as_deref(),
+    ));
 
     // Power supply and temperature (Raspberry Pi only)
     if let Ok(out) = crate::sys::run("vcgencmd", &["get_throttled"], Duration::from_secs(3)).await {
@@ -1948,5 +1990,32 @@ mod tests {
         let mut obj = own;
         obj[16..18].copy_from_slice(&1u16.to_le_bytes());
         assert!(validate_update_binary(&obj).is_err());
+    }
+
+    #[test]
+    fn accepted_boards() {
+        let level = |m: &str, kb| board_check(m, kb).map(|c| c.title);
+        assert_eq!(level("Raspberry Pi 4 Model B Rev 1.5\0", 1_890_000), None);
+        assert_eq!(level("Raspberry Pi 5 Model B Rev 1.1\0", 16_500_000), None);
+        assert_eq!(level("", 16_000_000), None, "PC");
+        assert!(level("Raspberry Pi 5 Model B Rev 1.1\0", 990_000).unwrap().contains("1 Go"));
+        assert!(level("Raspberry Pi 500 Rev 1.0\0", 8_000_000).unwrap().contains("non prévue"));
+        assert!(level("Raspberry Pi Zero 2 W Rev 1.0\0", 430_000).unwrap().contains("non prévue"));
+        assert_eq!(mem_total_kb("MemTotal:        1885000 kB\nMemFree: 1 kB\n"), 1_885_000);
+    }
+
+    #[test]
+    fn usb_camera_in_the_check_list() {
+        let z = |color, usb3| crate::camera::ZwoCamera {
+            name: "ZWO ASI585MC".into(), sensor_width: 3840, sensor_height: 2160, color, bayer: 0, pixel_um: 2.9, bits: 12, usb3,
+        };
+        assert_eq!(zwo_check(Some(&z(true, true))).level, "ok");
+        assert_eq!(zwo_check(Some(&z(true, false))).level, "warn");
+        assert_eq!(zwo_check(Some(&z(false, true))).level, "error");
+        assert_eq!(zwo_check(None).level, "error");
+        assert!(usb_power_check(true, Some(&[0, 0, 0, 0])).is_some());
+        for (zwo, value) in [(false, Some(&[0u8, 0, 0, 0][..])), (true, Some(&[0, 0, 0, 1])), (true, None)] {
+            assert!(usb_power_check(zwo, value).is_none());
+        }
     }
 }

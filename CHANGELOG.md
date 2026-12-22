@@ -6,10 +6,22 @@
 - Branchée en USB, elle est reconnue et prend les photos à la place de la HQ Camera, sans réglage. Aperçu, mise au point,
   nuit, RAW, darks et vérification fonctionnent de la même façon. Mode d'emploi et limites : [CAMERA_ZWO.md](docs/CAMERA_ZWO.md).
 - Son logiciel est livré avec Aurion et tourne à part : s'il plante ou se bloque, la nuit continue.
+- **Poses enchaînées** : la pose suivante commence pendant qu'Aurion traite la photo précédente. Presque plus de trou entre
+  deux images.
+- Caméra bloquée : liaison USB réinitialisée après trois photos ratées de suite.
 - Câble débranché en pleine nuit : les photos reprennent dès que la caméra répond, et le journal dit quoi vérifier.
 - Caméra en panne la nuit (HQ Camera aussi) : les attentes entre les essais commencent à 30 secondes et montent
   jusqu'à 5 minutes. Avant : 5 minutes dès la première.
 - La règle NPF (étoiles filées) et la place sur la clé tiennent compte de la caméra branchée.
+
+**Matériel**
+- [Liste d'achat complète (HBOM)](docs/HBOM.md) : trois kits avec liens et prix, versions de Raspberry Pi et caméras
+  acceptées, assemblage, installation en une commande.
+- L'accueil prévient si le Raspberry Pi n'est pas dans la liste, n'a que 1 Go de mémoire, ou si un Pi 5 mal alimenté ne
+  donne pas assez de courant à la caméra USB.
+
+**Sécurité**
+- Image du banc d'essai : utilisateur sans droits par défaut et contrôle de santé (Trivy DS-0002 et DS-0026).
 
 **À faire sur le matériel** : jamais essayée sur une vraie caméra. Essais 13 à 16 de la
 [fiche de janvier](docs/ESSAIS_JANVIER_2027.md).

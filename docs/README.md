@@ -19,6 +19,7 @@
 | [PLAN_ACTION.md](PLAN_ACTION.md) | pilotage | plan d'action priorisé |
 | [PROTOCOLE_TEST_PI5.md](PROTOCOLE_TEST_PI5.md) | vous, avant une expédition | tester le Pi 5 sans rien risquer : deux cartes SD, rallumage seul, heure sans téléphone, batterie, fiche de résultats |
 | [ESSAIS_JANVIER_2027.md](ESSAIS_JANVIER_2027.md) | vous, mi-janvier | la liste des essais sur le Pi, dans l'ordre, sur une journée et une nuit |
+| [HBOM.md](HBOM.md) | tout le monde, **avant d'acheter** | liste d'achat avec liens et prix, matériel accepté ou non, assemblage, installation |
 | [CAMERA_ZWO.md](CAMERA_ZWO.md) | vous, avec une ASI585MC | brancher une caméra USB ZWO, ce qui change, limites |
 | [ETUDE_PI_ZERO.md](ETUDE_PI_ZERO.md) | vous | caméra plus compacte avec un Pi Zero 2 W : ce qui est plausible, les inconnues, un essai à 30 € avant tout autre achat |
 | [AUDIT_AMELIORATIONS.md](AUDIT_AMELIORATIONS.md) | pilotage, association | audit de novembre 2026 : qualité d'image, détection, énergie, installation, capteurs, optique, triangulation, lots de travaux |

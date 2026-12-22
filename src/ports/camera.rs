@@ -3,6 +3,16 @@ use crate::core::models::{CaptureFrame, ExposureSettings};
 
 use std::path::Path;
 
+/// See [`CameraPort::set_pace`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Pace {
+    /// Photos back to back: the next exposure may start before the photo is
+    /// asked for.
+    pub back_to_back: bool,
+    /// The JPEG is only looked at by the program: it may be smaller.
+    pub small_jpg: bool,
+}
+
 /// Port for camera operations.
 /// Implementations: CameraMock (PC), CameraRpi (Raspberry Pi).
 #[async_trait]
@@ -25,6 +35,10 @@ pub trait CameraPort: Send + Sync {
         exposure: &ExposureSettings,
         tmp_dir: &Path,
     ) -> Result<(CaptureFrame, CaptureFrame), CameraError>;
+
+    /// How the next photos follow each other. Called before each of them, and
+    /// with the default at the end of the night. A camera may ignore it.
+    async fn set_pace(&self, _pace: Pace) {}
 
     /// Check if the camera is connected and operational.
     fn is_connected(&self) -> bool;

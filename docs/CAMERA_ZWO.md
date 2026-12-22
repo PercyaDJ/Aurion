@@ -24,23 +24,36 @@ même sens : ISO 100 = gain 0 de la caméra, ISO 800 = gain 181 (unités de 0,1 
 
 | Point | Explication |
 |---|---|
-| Couleurs du JPEG | développées par Aurion, avec des valeurs mesurées sur **un autre module** équipé du même capteur ([libcamera de will127534](https://github.com/will127534/libcamera)). Le RAW reste la référence |
+| Couleurs du JPEG | développées par Aurion, avec des valeurs mesurées sur **un autre module** équipé du capteur de l'ASI585MC ([libcamera de will127534](https://github.com/will127534/libcamera)). Le RAW reste la référence |
 | Balance des blancs *Auto* | identique à *Lumière du jour* : un calcul automatique rendrait grise une aurore verte |
 | Réduction de bruit du processeur d'image | sans effet : il ne voit pas les caméras USB. Celle d'Aurion fonctionne |
 | Niveau de noir | mesuré par une pose très courte, au plus toutes les 20 minutes pour chaque gain |
-| Taille d'un RAW | environ 17 Mo |
+| Taille d'un RAW | environ 17 Mo (ASI585MC), 25 Mo (ASI676MC) |
 
 ## Limites actuelles
 
 - Caméras **monochromes** : refusées avec un message clair.
 - Versions **refroidies** (Pro) : le refroidissement n'est pas piloté.
-- La caméra est ouverte puis refermée à chaque photo : le temps mort entre deux poses est à mesurer. Des poses vraiment
-  enchaînées feront l'objet d'un autre lot.
+- Le temps mort entre deux poses et la consommation sont à mesurer.
+- Pas de vidéo : Aurion prend des photos.
+- Pi 5 sur une batterie 5 V / 3 A : courant USB trop juste, l'accueil le signale. Voir [HBOM.md](HBOM.md).
+
+## Poses enchaînées
+
+Avec une pause de 0 seconde entre les photos (réglage d'origine), la caméra reste ouverte : la pose suivante commence
+pendant qu'Aurion développe et enregistre la photo précédente. C'est un photographe qui déclenche pendant que son
+assistant range. Le ciel est donc photographié presque sans trou, ce qui rend un timelapse plus fluide.
+
+- La photo prise d'avance garde ses propres réglages, à un tiers de diaphragme près. Trop différente, ou vieille de plus
+  de 10 secondes, elle est jetée et refaite.
+- En RAW seul, le JPEG de contrôle est réduit de moitié : quatre fois moins de calcul.
+- Avec une pause réglée, ou pendant la surveillance, la caméra est refermée entre les photos.
 
 ## Si la caméra est perdue pendant la nuit
 
 La nuit continue et chaque photo ratée est réessayée, avec des attentes de 30 secondes à 5 minutes entre les séries
-d'essais. Une fois la caméra revenue, les photos reprennent à l'essai suivant. Le journal dit quoi vérifier : le câble,
+d'essais. Une fois la caméra revenue, les photos reprennent à l'essai suivant. Après trois photos ratées de suite, Aurion réinitialise la liaison
+USB, comme si on débranchait le câble. Le journal dit quoi vérifier : le câble,
 le port et l'alimentation.
 
 ## Pour les développeurs

@@ -42,11 +42,11 @@ reste ce qu'il simule : la caméra, le Wi-Fi, la clé USB, l'horloge et la conso
 | 11 | Mesures d'énergie, séries 3 à 6 de [PROTOCOLE_ENERGIE.md](PROTOCOLE_ENERGIE.md) (8 h, un autre jour si besoin) | tableau rempli | E1 |
 | 12 | Une nuit complète dehors, sur batterie, avec les réglages habituels | bilan vert au réveil, Wh relevés | V1, E1 |
 
-## Si vous avez l'ASI585MC
+## Si vous avez une caméra ZWO
 
 | N° | Essai | Réussi si | Plan |
 |---|---|---|---|
-| 13 | La brancher sur un port USB bleu, allumer, faire un aperçu de jour | *Caméra ZWO ASI585MC détectée*, image nette, couleurs crédibles | nouveau |
+| 13 | La brancher sur un port USB bleu, allumer, faire un aperçu de jour | le nom de la caméra sur l'accueil, image nette, couleurs crédibles | nouveau |
 | 14 | Lancer la vérification d'Aurion, puis ouvrir le RAW dans votre logiciel habituel | *Prêt*, RAW lisible, durée d'une photo notée | nouveau |
 | 15 | Nuit de 30 min ; débrancher la caméra 2 min, la rebrancher | les photos reprennent, le journal parle du câble | nouveau |
 | 16 | Une heure sur batterie, puis la même heure avec la HQ Camera | Wh relevés pour les deux caméras | E1 |

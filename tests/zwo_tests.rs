@@ -103,6 +103,24 @@ fn night_photo_with_its_raw() {
     assert!(!c.path("photo.asi.raw").exists(), "fichier de travail effacé");
 }
 
+/// ASI676MC: square sensor, for the whole sky.
+#[test]
+fn square_sensor() {
+    let c = Camera::new(&["carree"]);
+    ok(&c.shoot("--shutter 100000 --gain 8.0 --raw --thumb 320:240:90"));
+    let jpg = std::fs::read(c.path("photo.jpg")).unwrap();
+    let (_, w, h, from_thumb) = aurion::core::jpeg::decode_for_analysis(&jpg, 640).unwrap();
+    assert_eq!((w, h, from_thumb), (240, 240, true));
+    let i = DngReader::open(&c.path("photo.dng")).unwrap().info().clone();
+    assert_eq!((i.width, i.height), (3552, 3552));
+}
+
+#[test]
+fn a_reset_that_fails_says_so() {
+    let o = Command::new(native().join("aurion-asi")).args(["reset", "999", "999"]).output().unwrap();
+    assert!(!o.status.success() && String::from_utf8_lossy(&o.stderr).starts_with("asi: reset refused"));
+}
+
 #[test]
 fn small_focus_and_daylight_photos() {
     let c = Camera::new(&["usb2", "une-perdue"]);
@@ -159,4 +177,59 @@ fn a_killed_photo_frees_the_camera() {
     p.kill().unwrap();
     p.wait().unwrap();
     wait(false);
+}
+
+/// Photos back to back: the exposure runs while Aurion works on the photo
+/// before. The library and its folder come from the environment, set once.
+#[tokio::test(flavor = "multi_thread")]
+async fn exposures_run_while_the_photo_before_is_developed() {
+    use aurion::adapters::zwo_session::{Request, ZwoSession};
+    let c = Camera::new(&[]);
+    std::env::set_var("AURION_ASI", native().join("aurion-asi"));
+    std::env::set_var("AURION_FAUX_ASI", c.path("faux"));
+    let frame = c.path("ahead.raw");
+    let mut session = ZwoSession::default();
+    let mut shoot = async |ms: u64, gain: f64, bias: bool, max_age: Duration| {
+        let start = Instant::now();
+        let request = Request { exposure_us: ms * 1000, gain, out: &frame, bias, max_age };
+        let r = session.shoot(&request, Duration::from_secs(20)).await?;
+        Ok::<_, String>((serde_json::from_str::<serde_json::Value>(&r).unwrap(), start.elapsed(), r))
+    };
+    let fresh = Duration::from_secs(10);
+
+    let (r, spent, text) = shoot(1500, 8.0, true, fresh).await.unwrap();
+    assert!(r["chained"] == false && spent >= Duration::from_millis(1500), "{:?} {}", spent, r);
+    assert!((r["bias_mean"].as_f64().unwrap() / 16.0 - 200.0).abs() < 1.0);
+
+    // Developed by `zwo-still` from the files, like a photo of its own
+    std::fs::write(c.path("report.json"), text).unwrap();
+    let options = format!("--shutter 1500000 --gain 8.0 --raw --width 1920 --frame {} --report {}", frame.display(), c.path("report.json").display());
+    ok(&c.shoot(&options));
+    assert_eq!(image::open(c.path("photo.jpg")).unwrap().to_rgb8().dimensions(), (1920, 1080));
+    assert_eq!(DngReader::open(&c.path("photo.dng")).unwrap().info().width, 3840);
+    assert!(!frame.exists());
+
+    // Slightly different settings: the photo taken ahead serves, with its own
+    tokio::time::sleep(Duration::from_millis(1600)).await;
+    let (r, spent, _) = shoot(1600, 8.2, false, fresh).await.unwrap();
+    assert!(r["chained"] == true && r["exposure_us"] == 1_500_000, "{}", r);
+    assert!(spent < Duration::from_millis(1200), "attente {:?}", spent);
+    // Very different settings, then a photo too old: taken again
+    let (r, ..) = shoot(300, 8.0, false, fresh).await.unwrap();
+    assert!(r["chained"] == false && r["exposure_us"] == 300_000, "{}", r);
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    let (r, ..) = shoot(300, 8.0, false, Duration::from_millis(100)).await.unwrap();
+    assert_eq!(r["chained"], false, "{}", r);
+
+    // Unplugged, then plugged back in: a new program each time
+    std::fs::write(c.path("faux/absente"), "").unwrap();
+    let e = shoot(300, 8.0, false, fresh).await.unwrap_err();
+    assert!(e.starts_with("asi: camera lost"), "{}", e);
+    let e = shoot(300, 8.0, false, fresh).await.unwrap_err();
+    assert!(e.starts_with("asi: no camera"), "{}", e);
+    std::fs::remove_file(c.path("faux/absente")).unwrap();
+    shoot(300, 8.0, false, fresh).await.unwrap();
+    let start = Instant::now();
+    session.close().await;
+    assert!(start.elapsed() < Duration::from_secs(1), "caméra libérée proprement");
 }

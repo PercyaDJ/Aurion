@@ -160,6 +160,7 @@ scenario_asi() {
   verifier "aperçu par la caméra USB" 'curl -fsS -m 60 -X POST http://127.0.0.1:8080/api/preview/capture -o /dev/null'
   regler 0.07
   lancer_nuit
+  verifier "caméra gardée ouverte, poses enchaînées" 'pgrep -f "aurion-asi serve"'
   verifier "photos prises par la caméra USB" 'grep -qa "ZWO ASI585MC" $(ls /mnt/capture/sessions/*/JPG/*.jpg | head -1)'
   dans 'touch /banc/asi/absente'
   attendre 40 "câble débranché : le journal dit quoi faire" 'grep -q "La caméra USB ne répond pas" /banc/journal.txt'

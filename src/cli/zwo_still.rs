@@ -34,6 +34,10 @@ struct Options {
     thumb: Option<(u32, u32)>,
     roi: Option<String>,
     width: u32,
+    /// Photo already taken (`adapters::zwo_session`): its pixels and the
+    /// report of `aurion-asi`.
+    frame: Option<PathBuf>,
+    report: Option<PathBuf>,
 }
 
 impl Options {
@@ -56,6 +60,8 @@ impl Options {
                 "--shutter" => o.shutter_us = v.parse().map_err(|_| bad())?,
                 "--gain" => o.gain = v.parse().ok().filter(|g: &f64| g.is_finite() && *g > 0.0).ok_or_else(bad)?,
                 "--awb" => o.awb = v.clone(),
+                "--frame" => o.frame = Some(v.into()),
+                "--report" => o.report = Some(v.into()),
                 "--roi" => o.roi = Some(v.clone()),
                 "--width" => o.width = v.parse().map_err(|_| bad())?,
                 "--thumb" if v == "none" => o.thumb = None,
@@ -89,10 +95,13 @@ struct Report {
     temp_c: Option<f64>,
     bias_us: Option<f64>,
     bias_mean: Option<f64>,
+    /// Time between the end of the exposure and the answer.
+    #[serde(default)]
+    age_ms: f64,
 }
 
 /// Gain of the camera (0.1 dB) for a gain of `rpicam-still` (×1 = ISO 100).
-fn zwo_gain(gain: f64) -> u32 {
+pub fn zwo_gain(gain: f64) -> u32 {
     (200.0 * gain.max(1.0).log10()).round() as u32
 }
 
@@ -153,7 +162,21 @@ fn capture(o: &Options, raw_file: &Path, bias: bool) -> Result<Report, String> {
         let text = String::from_utf8_lossy(&out.stderr).trim().to_string();
         return Err(if text.is_empty() { format!("asi: library stopped: {}", out.status) } else { text });
     }
-    serde_json::from_slice(&out.stdout).map_err(|e| format!("asi: unreadable report: {}", e))
+    parse_report(&out.stdout)
+}
+
+fn parse_report(json: &[u8]) -> Result<Report, String> {
+    serde_json::from_slice(json).map_err(|e| format!("asi: unreadable report: {}", e))
+}
+
+/// File that keeps the black level of this gain, next to the photos.
+fn black_file(dir: &Path, gain: f64) -> PathBuf {
+    dir.join(format!("aurion_zwo_noir_{}.txt", zwo_gain(gain)))
+}
+
+/// The black level must be measured (again) with this photo.
+pub fn wants_black(dir: &Path, gain: f64) -> bool {
+    known_black(&black_file(dir, gain)).is_none()
 }
 
 /// Last black level measured at this gain, in native bits.
@@ -167,10 +190,14 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let o = Options::parse(args)?;
     let dir = o.output.parent().map(Path::to_path_buf).unwrap_or_default();
     let raw_file = o.output.with_extension("asi.raw");
-    let black_file = dir.join(format!("aurion_zwo_noir_{}.txt", zwo_gain(o.gain)));
+    let black_file = black_file(&dir, o.gain);
     let known = known_black(&black_file);
-    let result = capture(&o, &raw_file, known.is_none())
-        .and_then(|r| Ok((r, std::fs::read(&raw_file).map_err(|e| format!("asi: image missing: {}", e))?)));
+    let raw_file = o.frame.clone().unwrap_or(raw_file);
+    let result = match &o.report {
+        Some(file) => std::fs::read(file).map_err(|e| format!("asi: unreadable report: {}", e)).and_then(|b| parse_report(&b)),
+        None => capture(&o, &raw_file, known.is_none()),
+    };
+    let result = result.and_then(|r| Ok((r, std::fs::read(&raw_file).map_err(|e| format!("asi: image missing: {}", e))?)));
     let _ = std::fs::remove_file(&raw_file);
     let (r, bytes) = result?;
 
@@ -197,7 +224,8 @@ pub fn run(args: &[String]) -> Result<(), String> {
 
     let kelvin = develop::awb_kelvin(&o.awb);
     let raw = develop::RawFrame { pixels: &px, width: r.width, height: r.height, cfa: cfa(cam.bayer), black, white };
-    let now = crate::core::time::now_local().strftime("%Y:%m:%d %H:%M:%S").to_string();
+    let taken = crate::core::time::now_local() - Duration::from_millis(r.age_ms.clamp(0.0, 60_000.0) as u64);
+    let now = taken.strftime("%Y:%m:%d %H:%M:%S").to_string();
     let gain = linear_gain(r.gain);
     let iso = (gain * 100.0).round() as u32;
 

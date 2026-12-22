@@ -20,7 +20,7 @@ use crate::core::night::{
 };
 use crate::core::session_logger::SessionLogger;
 use crate::core::state_machine::StateMachine;
-use crate::ports::camera::CameraPort;
+use crate::ports::camera::{CameraPort, Pace};
 use crate::ports::clock::ClockPort;
 use crate::ports::network::NetworkApPort;
 use crate::ports::storage::StoragePort;
@@ -774,6 +774,7 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
             let (live_capture_interval, live_watch_interval) = self.live_intervals(&mut night.detector).await;
 
             let wants_raw = captures_raw_now(current_phase, config.capture.output_format);
+            self.camera.set_pace(night_pace(current_phase, live_capture_interval, &config.capture)).await;
             let capture_started = tokio::time::Instant::now();
             let Some((analysis_frame, raw_frame)) = self.capture(current_phase, wants_raw, &exposure, &mut night.failures, files).await else {
                 continue;
@@ -1111,6 +1112,7 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
     /// sync and power off.
     async fn finish_night(&self, config: &AppConfig, files: NightFiles, night: NightLoop, marker_path: &Path, stop: StopReason) {
         self.state.expect_progress_within(STEP_BUDGET);
+        self.camera.set_pace(Pace::default()).await; // frees the camera
         let interrupted = stop == StopReason::Interrupted;
         let NightLoop { stats, mut report, failures, .. } = night;
         report.stop = stop;
@@ -2067,6 +2069,15 @@ pub fn keeps_raw(
     }
 }
 
+/// Pace of the camera: back to back while photographing without a pause; a
+/// smaller JPEG when it is neither saved nor stacked.
+fn night_pace(phase: Phase, interval_secs: u32, capture: &crate::core::config::CaptureConfig) -> Pace {
+    Pace {
+        back_to_back: phase == Phase::Run && interval_secs == 0,
+        small_jpg: phase == Phase::Run && !capture.output_format.saves_jpg() && capture.denoise.stack_frames < 2,
+    }
+}
+
 /// Pause after a RUN frame: the configured interval, or back to back
 /// (`0`) with at least 1 s per frame, so that a camera answering instantly
 /// (fault) never makes the loop spin on the CPU.
@@ -2331,6 +2342,21 @@ mod tests {
         assert_eq!(run_pause(10, Duration::from_secs(3)), Some(Duration::from_secs(10)));
         assert_eq!(run_pause(0, Duration::from_millis(300)), Some(Duration::from_millis(700)), "camera answering instantly");
         assert_eq!(run_pause(0, Duration::from_secs(8)), None, "long exposure: next photo at once");
+    }
+
+    #[test]
+    fn pace_of_the_camera() {
+        let mut c = AppConfig::default().capture;
+        c.output_format = OutputFormat::RawDng;
+        c.denoise.stack_frames = 0;
+        assert_eq!(night_pace(Phase::Run, 0, &c), Pace { back_to_back: true, small_jpg: true });
+        assert_eq!(night_pace(Phase::Run, 10, &c), Pace { back_to_back: false, small_jpg: true });
+        assert_eq!(night_pace(Phase::Watch, 0, &c), Pace::default());
+        c.denoise.stack_frames = 4;
+        assert!(!night_pace(Phase::Run, 0, &c).small_jpg, "stacks are made of full photos");
+        c.denoise.stack_frames = 0;
+        c.output_format = OutputFormat::RawAndJpg;
+        assert!(!night_pace(Phase::Run, 0, &c).small_jpg);
     }
 
     #[test]

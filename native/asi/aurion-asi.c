@@ -4,6 +4,8 @@
  *   aurion-asi list
  *   aurion-asi capture --exposure-us N --gain G --out FILE
  *                      [--roi x,y,w,h] [--bias]
+ *   aurion-asi serve
+ *   aurion-asi reset BUS DEVICE
  *
  * A separate program on purpose: the ZWO library only exists for glibc (the
  * Aurion binary is static, musl) and is closed source. A crash or a hang in
@@ -13,19 +15,32 @@
  * $AURION_ASI_LIB (tests). One JSON object per line on stdout; errors on
  * stderr, always starting with "asi: " (core::camera_info reads them).
  * --gain is in the unit of the camera, 0.1 dB. --roi is in fractions of the
- * sensor. --bias takes one more frame first, at the shortest exposure, and
+ * sensor. --bias takes one more frame after it, at the shortest exposure, and
  * reports its mean: the black level.
+ *
+ * "serve" keeps the camera open and takes the options of "capture" on stdin,
+ * one photo per line, with two more: --next starts the following exposure at
+ * once with the same settings, while Aurion works on this photo; --max-age-ms
+ * is the age above which such a photo is thrown away. A failure ends the
+ * program, like a minute without a request.
+ *
+ * "reset" is what unplugging and plugging the cable does, for a camera that
+ * no longer answers (numbers of `lsusb`).
  */
 #define _DEFAULT_SOURCE
 #include <dlfcn.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <libgen.h>
 #include <limits.h>
+#include <poll.h>
+#include <linux/usbdevice_fs.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/prctl.h>
 #include <time.h>
 #include <unistd.h>
@@ -52,6 +67,7 @@ static struct {
 
 static volatile sig_atomic_t stopped;
 static int opened = -1;
+static int serving;
 
 static void on_signal(int s)
 {
@@ -184,41 +200,61 @@ static double now(void)
 	return (double)t.tv_sec + (double)t.tv_nsec / 1e9;
 }
 
-/* One exposure into buf. A frame lost on the USB bus is tried once more. */
-static void expose(int id, long us, unsigned char *buf, long size)
+static double exposure_end; /* of the exposure in progress */
+
+static void start_exposure(int id, long us)
+{
+	int e = asi.set(id, ASI_EXPOSURE, us, ASI_FALSE);
+	if (e != ASI_SUCCESS)
+		fail("exposure time refused", e);
+	if ((e = asi.start(id, ASI_FALSE)) != ASI_SUCCESS)
+		fail("exposure not started", e);
+	exposure_end = now() + (double)us / 1e6;
+}
+
+/* Aurion is gone: nobody waits for this photo any more */
+static int orphan(void)
+{
+	struct pollfd p = {.fd = 0, .events = 0};
+	return serving && poll(&p, 1, 0) > 0 && (p.revents & (POLLHUP | POLLERR));
+}
+
+/* End of the exposure in progress, into buf. A frame lost on the USB bus is
+ * tried once more. */
+static void finish_exposure(int id, long us, unsigned char *buf, long size)
 {
 	for (int attempt = 0;; attempt++) {
-		int e = asi.set(id, ASI_EXPOSURE, us, ASI_FALSE);
-		if (e != ASI_SUCCESS)
-			fail("exposure time refused", e);
-		if ((e = asi.start(id, ASI_FALSE)) != ASI_SUCCESS)
-			fail("exposure not started", e);
-		double end = now() + (double)us / 1e6;
+		int e;
 		ASI_EXPOSURE_STATUS st = ASI_EXP_WORKING;
 		for (;;) {
-			/* Sleep until the end of the exposure, then look often */
-			double left = end - now();
-			usleep(left > 0.25 ? 200000 : left > 0.02 ? 10000 : 2000);
-			if (stopped) {
-				asi.stop(id);
-				fail("interrupted", 0);
-			}
 			if ((e = asi.status(id, &st)) != ASI_SUCCESS)
 				fail("camera lost", e);
 			if (st != ASI_EXP_WORKING)
 				break;
-			if (now() > end + 15) {
+			/* Sleep until the end of the exposure, then look often */
+			double left = exposure_end - now();
+			usleep(left > 0.25 ? 200000 : left > 0.02 ? 10000 : 2000);
+			if (stopped || orphan()) {
+				asi.stop(id);
+				fail("interrupted", 0);
+			}
+			if (now() > exposure_end + 15) {
 				asi.stop(id);
 				fail("exposure timeout", 0);
 			}
 		}
-		if (st == ASI_EXP_SUCCESS) {
-			if ((e = asi.data(id, buf, size)) == ASI_SUCCESS)
-				return;
-		}
+		if (st == ASI_EXP_SUCCESS && asi.data(id, buf, size) == ASI_SUCCESS)
+			return;
 		if (attempt == 1)
 			fail("exposure failed", (int)st);
+		start_exposure(id, us);
 	}
+}
+
+static void expose(int id, long us, unsigned char *buf, long size)
+{
+	start_exposure(id, us);
+	finish_exposure(id, us, buf, size);
 }
 
 static double mean_of(const unsigned char *buf, long size)
@@ -241,40 +277,58 @@ static long number(const char *text)
 	return v;
 }
 
-static int cmd_capture(int argc, char **argv)
+struct request {
+	long exposure, gain, max_age_ms;
+	const char *out;
+	double rx, ry, rw, rh;
+	int bias, next;
+};
+
+static struct request parse(int argc, char **argv)
 {
-	long exposure = 0, gain = 0;
-	const char *out = NULL;
-	double rx = 0, ry = 0, rw = 1, rh = 1;
-	int bias = 0;
-	for (int i = 2; i < argc; i++) {
+	struct request q = {.rw = 1, .rh = 1, .max_age_ms = 10000};
+	for (int i = 0; i < argc; i++) {
 		const char *a = argv[i];
 		if (!strcmp(a, "--bias")) {
-			bias = 1;
+			q.bias = 1;
+			continue;
+		}
+		if (!strcmp(a, "--next")) {
+			q.next = 1;
 			continue;
 		}
 		if (i + 1 >= argc)
 			fail("missing value", 0);
 		const char *v = argv[++i];
 		if (!strcmp(a, "--exposure-us"))
-			exposure = number(v);
+			q.exposure = number(v);
 		else if (!strcmp(a, "--gain"))
-			gain = number(v);
+			q.gain = number(v);
+		else if (!strcmp(a, "--max-age-ms"))
+			q.max_age_ms = number(v);
 		else if (!strcmp(a, "--out"))
-			out = v;
+			q.out = v;
 		else if (!strcmp(a, "--roi")) {
-			if (sscanf(v, "%lf,%lf,%lf,%lf", &rx, &ry, &rw, &rh) != 4 || !(rx >= 0 && ry >= 0 && rw > 0 && rh > 0) ||
-			    rx + rw > 1.0001 || ry + rh > 1.0001)
+			if (sscanf(v, "%lf,%lf,%lf,%lf", &q.rx, &q.ry, &q.rw, &q.rh) != 4 ||
+			    !(q.rx >= 0 && q.ry >= 0 && q.rw > 0 && q.rh > 0) || q.rx + q.rw > 1.0001 ||
+			    q.ry + q.rh > 1.0001)
 				fail("bad roi", 0);
 		} else
 			fail("unknown option", 0);
 	}
-	if (!out || exposure <= 0)
+	if (!q.out || q.exposure <= 0)
 		fail("--out and --exposure-us are required", 0);
+	return q;
+}
 
+static ASI_CAMERA_INFO info;
+static long w, h, min_us = 32, max_us = LONG_MAX, min_gain, max_gain = LONG_MAX;
+
+/* Open the first camera on the wanted part of its sensor */
+static void open_camera(const struct request *q)
+{
 	if (asi.count() < 1)
 		fail("no camera", 0);
-	ASI_CAMERA_INFO info;
 	memset(&info, 0, sizeof info);
 	int e = asi.property(&info, 0);
 	if (e != ASI_SUCCESS)
@@ -289,67 +343,158 @@ static int cmd_capture(int argc, char **argv)
 
 	/* The library wants a width multiple of 8 and an even height; an even
 	 * origin keeps the Bayer pattern */
-	long w = clamp((long)(rw * (double)info.MaxWidth + 0.5), 64, info.MaxWidth) / 8 * 8;
-	long h = clamp((long)(rh * (double)info.MaxHeight + 0.5), 64, info.MaxHeight) / 2 * 2;
-	long x = clamp((long)(rx * (double)info.MaxWidth), 0, info.MaxWidth - w) / 2 * 2;
-	long y = clamp((long)(ry * (double)info.MaxHeight), 0, info.MaxHeight - h) / 2 * 2;
+	w = clamp((long)(q->rw * (double)info.MaxWidth + 0.5), 64, info.MaxWidth) / 8 * 8;
+	h = clamp((long)(q->rh * (double)info.MaxHeight + 0.5), 64, info.MaxHeight) / 2 * 2;
+	long x = clamp((long)(q->rx * (double)info.MaxWidth), 0, info.MaxWidth - w) / 2 * 2;
+	long y = clamp((long)(q->ry * (double)info.MaxHeight), 0, info.MaxHeight - h) / 2 * 2;
 	if ((e = asi.format(id, (int)w, (int)h, 1, ASI_IMG_RAW16)) != ASI_SUCCESS)
 		fail("image format refused", e);
 	if ((e = asi.start_pos(id, (int)x, (int)y)) != ASI_SUCCESS)
 		fail("image position refused", e);
 
 	ASI_CONTROL_CAPS c;
-	long min_us = 32;
 	if (caps_of(id, ASI_EXPOSURE, &c)) {
 		min_us = c.MinValue;
-		exposure = clamp(exposure, c.MinValue, c.MaxValue);
+		max_us = c.MaxValue;
 	}
-	if (caps_of(id, ASI_GAIN, &c))
-		gain = clamp(gain, c.MinValue, c.MaxValue);
-	if ((e = asi.set(id, ASI_GAIN, gain, ASI_FALSE)) != ASI_SUCCESS)
-		fail("gain refused", e);
+	if (caps_of(id, ASI_GAIN, &c)) {
+		min_gain = c.MinValue;
+		max_gain = c.MaxValue;
+	}
 	/* Full ADC resolution, and a calm USB bus: thin cables and shared ports
 	 * lose frames at full speed */
 	set_if_present(id, ASI_HIGH_SPEED_MODE, 0);
 	set_if_present(id, ASI_BANDWIDTHOVERLOAD, 40);
+}
 
+/* Exposure started ahead by --next */
+static struct {
+	int running;
+	long exposure, gain;
+} ahead;
+
+/* The automatic exposure moves a little at every photo. An exposure started
+ * ahead still serves when it is close (a third of a stop): its real settings
+ * are reported, and the next one follows. */
+static int close_enough(const struct request *q)
+{
+	double r = (double)q->exposure / (double)ahead.exposure, late = now() - exposure_end;
+	return ahead.running && r < 1.3 && r > 1 / 1.3 && labs(q->gain - ahead.gain) <= 20 &&
+	       late * 1000 <= (double)q->max_age_ms;
+}
+
+static void photo(struct request q)
+{
+	int e, id = info.CameraID;
+	q.exposure = clamp(q.exposure, min_us, max_us);
+	q.gain = clamp(q.gain, min_gain, max_gain);
 	/* A hang inside the library: SIGALRM kills the process */
-	alarm((unsigned)(exposure / 1000000 * 2 + 45));
+	alarm((unsigned)(q.exposure / 1000000 * 2 + 45));
 
 	long size = w * h * 2;
-	unsigned char *buf = malloc((size_t)size);
-	if (!buf)
+	static unsigned char *buf;
+	if (!buf && !(buf = malloc((size_t)size)))
 		fail("out of memory", 0);
 	double bias_mean = -1;
-	if (bias) {
-		expose(id, min_us, buf, size);
-		bias_mean = mean_of(buf, size);
+	int chained = close_enough(&q);
+	if (chained) {
+		finish_exposure(id, ahead.exposure, buf, size);
+	} else {
+		if (ahead.running)
+			asi.stop(id);
+		if ((e = asi.set(id, ASI_GAIN, q.gain, ASI_FALSE)) != ASI_SUCCESS)
+			fail("gain refused", e);
+		expose(id, q.exposure, buf, size);
 	}
-	expose(id, exposure, buf, size);
+	ahead.running = 0;
+	double age = now() - exposure_end;
 
-	long offset = -1, temp = LONG_MIN, got_gain = gain, got_us = exposure;
+	long offset = -1, temp = LONG_MIN, got_gain = q.gain, got_us = q.exposure;
 	ASI_BOOL is_auto;
 	asi.get(id, ASI_OFFSET, &offset, &is_auto);
 	if (asi.get(id, ASI_TEMPERATURE, &temp, &is_auto) != ASI_SUCCESS)
 		temp = LONG_MIN;
 	asi.get(id, ASI_GAIN, &got_gain, &is_auto);
 	asi.get(id, ASI_EXPOSURE, &got_us, &is_auto);
-	asi.close(id);
-	opened = -1;
+	double mean = mean_of(buf, size);
 
-	FILE *f = fopen(out, "wb");
+	FILE *f = fopen(q.out, "wb");
 	if (!f || fwrite(buf, 1, (size_t)size, f) != (size_t)size || fclose(f) != 0)
 		fail("image not written", errno);
+	if (q.bias) { /* the photo is written: its buffer is free */
+		expose(id, min_us, buf, size);
+		bias_mean = mean_of(buf, size);
+	}
+	if (q.next) {
+		if (got_gain != q.gain && (e = asi.set(id, ASI_GAIN, q.gain, ASI_FALSE)) != ASI_SUCCESS)
+			fail("gain refused", e);
+		start_exposure(id, q.exposure);
+		ahead.running = 1;
+		ahead.exposure = q.exposure;
+		ahead.gain = q.gain;
+	} else if (!serving) {
+		asi.close(id);
+		opened = -1;
+	}
+
 	printf("{");
 	print_info(&info);
-	printf(",\"width\":%ld,\"height\":%ld,\"exposure_us\":%ld,\"gain\":%ld,\"offset\":%ld,\"mean\":%.3f", w, h, got_us,
-	       got_gain, offset, mean_of(buf, size));
+	printf(",\"width\":%ld,\"height\":%ld,\"exposure_us\":%ld,\"gain\":%ld,\"offset\":%ld,\"mean\":%.3f,"
+	       "\"age_ms\":%.0f,\"chained\":%s",
+	       w, h, got_us, got_gain, offset, mean, age > 0 ? age * 1000 : 0, chained ? "true" : "false");
 	if (temp != LONG_MIN)
 		printf(",\"temp_c\":%.1f", (double)temp / 10);
-	if (bias)
+	if (bias_mean >= 0)
 		printf(",\"bias_us\":%ld,\"bias_mean\":%.3f", min_us, bias_mean);
 	printf("}\n");
-	free(buf);
+	fflush(stdout);
+	alarm(0);
+}
+
+static int cmd_serve(void)
+{
+	char line[2 * PATH_MAX];
+	size_t n = 0;
+	serving = 1;
+	while (!stopped) {
+		struct pollfd p = {.fd = 0, .events = POLLIN};
+		if (poll(&p, 1, 60000) <= 0)
+			break; /* a minute without a request: leave the camera alone */
+		ssize_t got = read(0, line + n, sizeof line - 1 - n);
+		if (got <= 0)
+			break;
+		n += (size_t)got;
+		if (line[n - 1] != '\n') {
+			if (n == sizeof line - 1)
+				fail("request too long", 0);
+			continue;
+		}
+		line[n] = 0;
+		n = 0;
+		char *args[24];
+		int count = 0;
+		for (char *t = strtok(line, " \n"); t && count < 24; t = strtok(NULL, " \n"))
+			args[count++] = t;
+		struct request q = parse(count, args);
+		if (opened < 0)
+			open_camera(&q);
+		photo(q);
+	}
+	if (opened >= 0) {
+		if (ahead.running)
+			asi.stop(opened);
+		asi.close(opened);
+	}
+	return 0;
+}
+
+static int cmd_reset(const char *bus, const char *device)
+{
+	char path[64];
+	snprintf(path, sizeof path, "/dev/bus/usb/%03ld/%03ld", number(bus), number(device));
+	int fd = open(path, O_WRONLY | O_CLOEXEC);
+	if (fd < 0 || ioctl(fd, USBDEVFS_RESET, 0) < 0)
+		fail("reset refused", errno);
 	return 0;
 }
 
@@ -360,17 +505,26 @@ int main(int argc, char **argv)
 	sa.sa_handler = on_signal;
 	sigaction(SIGTERM, &sa, NULL);
 	sigaction(SIGINT, &sa, NULL);
-	/* Aurion gave up on this photo: free the camera too */
-	prctl(PR_SET_PDEATHSIG, SIGTERM);
 	if (argc < 2) {
-		fprintf(stderr, "asi: usage: aurion-asi list | capture ...\n");
+		fprintf(stderr, "asi: usage: aurion-asi list | capture ... | serve | reset\n");
 		return 2;
 	}
+	if (!strcmp(argv[1], "reset") && argc == 4)
+		return cmd_reset(argv[2], argv[3]);
 	load();
 	if (!strcmp(argv[1], "list"))
 		return cmd_list();
-	if (!strcmp(argv[1], "capture"))
-		return cmd_capture(argc, argv);
+	if (!strcmp(argv[1], "serve"))
+		return cmd_serve();
+	if (!strcmp(argv[1], "capture")) {
+		/* Aurion gave up on this photo: free the camera too */
+		prctl(PR_SET_PDEATHSIG, SIGTERM);
+		struct request q = parse(argc - 2, argv + 2);
+		q.next = 0;
+		open_camera(&q);
+		photo(q);
+		return 0;
+	}
 	fprintf(stderr, "asi: unknown command\n");
 	return 2;
 }

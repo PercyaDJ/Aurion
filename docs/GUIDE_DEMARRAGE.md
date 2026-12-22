@@ -3,7 +3,7 @@
 ## Ce qu'il faut
 
 Liste d'achat détaillée, avec les liens et les références exactes pour le Pi 4 et le Pi 5 :
-[README, section « Le matériel »](../README.md#1-le-matériel-liste-dachat).
+[la liste d'achat (HBOM)](HBOM.md).
 
 | Matériel | Détail |
 |---|---|

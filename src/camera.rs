@@ -35,15 +35,26 @@ static ZWO: RwLock<Option<ZwoCamera>> = RwLock::new(None);
 
 /// A ZWO camera is on the USB bus (`AURION_USB_DIR`: test bench only).
 fn zwo_plugged() -> bool {
-    let dir = std::env::var_os("AURION_USB_DIR").map(PathBuf::from).unwrap_or_else(|| "/sys/bus/usb/devices".into());
-    zwo_plugged_at(&dir)
+    zwo_plugged_at(&usb_dir())
+}
+
+fn usb_dir() -> PathBuf {
+    std::env::var_os("AURION_USB_DIR").map(PathBuf::from).unwrap_or_else(|| "/sys/bus/usb/devices".into())
+}
+
+fn read(p: PathBuf) -> String {
+    std::fs::read_to_string(p).unwrap_or_default().trim().to_string()
 }
 
 pub fn zwo_plugged_at(dir: &Path) -> bool {
-    let read = |p: PathBuf| std::fs::read_to_string(p).unwrap_or_default().trim().to_string();
-    std::fs::read_dir(dir).into_iter().flatten().flatten().any(|d| {
-        let product = read(d.path().join("product")).to_ascii_uppercase();
-        read(d.path().join("idVendor")).eq_ignore_ascii_case(ZWO_VENDOR)
+    zwo_device(dir).is_some()
+}
+
+/// Folder of the ZWO camera in the USB list.
+fn zwo_device(dir: &Path) -> Option<PathBuf> {
+    std::fs::read_dir(dir).into_iter().flatten().flatten().map(|d| d.path()).find(|d| {
+        let product = read(d.join("product")).to_ascii_uppercase();
+        read(d.join("idVendor")).eq_ignore_ascii_case(ZWO_VENDOR)
             // Focuser, filter wheel, rotator, guide port: not cameras
             && !["EAF", "EFW", "CAA", "ST4"].iter().any(|k| product.contains(k))
     })
@@ -81,6 +92,14 @@ pub fn asi_program() -> PathBuf {
     std::env::var_os("AURION_ASI").map(PathBuf::from).unwrap_or_else(|| {
         std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("asi/aurion-asi"))).unwrap_or_default()
     })
+}
+
+/// Reset the USB link of a camera that no longer answers, as if its cable was
+/// unplugged and plugged back in.
+pub async fn reset_zwo() -> Result<(), String> {
+    let device = zwo_device(&usb_dir()).ok_or("asi: no camera (absente de l'USB)")?;
+    let (bus, number) = (read(device.join("busnum")), read(device.join("devnum")));
+    crate::sys::run(&asi_program().to_string_lossy(), &["reset", &bus, &number], Duration::from_secs(10)).await.map(|_| ())
 }
 
 /// Ask the ZWO library which camera is there, and remember it.

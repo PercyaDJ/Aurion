@@ -3,7 +3,8 @@
  * Same functions as libASICamera2.so, no hardware. $AURION_FAUX_ASI points to
  * a folder; files in it change the behaviour: "absente" (unplugged), "refus"
  * (permission), "perdue" (every frame lost), "une-perdue" (removed after one
- * lost frame), "bloquee" (the library never answers), "usb2", "mono".
+ * lost frame), "bloquee" (the library never answers), "usb2", "mono", "carree"
+ * (square sensor of the ASI676MC).
  */
 #define _DEFAULT_SOURCE
 #include <math.h>
@@ -19,6 +20,8 @@
 #define BLACK 200 /* 12-bit ADU */
 static long gain, exposure = 10000, w = 3840, h = 2160, org_x, org_y;
 static double end;
+#define SENSOR_W (flag("carree") ? 3552 : 3840)
+#define SENSOR_H (flag("carree") ? 3552 : 2160)
 
 static const char *flag_path(const char *name)
 {
@@ -41,12 +44,12 @@ ASI_ERROR_CODE ASIGetCameraProperty(ASI_CAMERA_INFO *i, int n)
 	if (n != 0)
 		return ASI_ERROR_INVALID_INDEX;
 	memset(i, 0, sizeof *i);
-	strcpy(i->Name, flag("mono") ? "ZWO ASI585MM" : "ZWO ASI585MC");
-	i->MaxWidth = 3840;
-	i->MaxHeight = 2160;
+	strcpy(i->Name, flag("mono") ? "ZWO ASI585MM" : flag("carree") ? "ZWO ASI676MC" : "ZWO ASI585MC");
+	i->MaxWidth = SENSOR_W;
+	i->MaxHeight = SENSOR_H;
 	i->IsColorCam = flag("mono") ? ASI_FALSE : ASI_TRUE;
 	i->BayerPattern = ASI_BAYER_RG;
-	i->PixelSize = 2.9;
+	i->PixelSize = flag("carree") ? 2.0 : 2.9;
 	i->BitDepth = 12;
 	i->IsUSB3Host = flag("usb2") ? ASI_FALSE : ASI_TRUE;
 	return ASI_SUCCESS;
@@ -95,7 +98,7 @@ ASI_ERROR_CODE ASISetControlValue(int id, ASI_CONTROL_TYPE t, long v, ASI_BOOL a
 ASI_ERROR_CODE ASISetROIFormat(int id, int ww, int hh, int bin, ASI_IMG_TYPE t)
 {
 	(void)id;
-	if (ww % 8 || hh % 2 || ww > 3840 || hh > 2160 || bin != 1 || t != ASI_IMG_RAW16)
+	if (ww % 8 || hh % 2 || ww > SENSOR_W || hh > SENSOR_H || bin != 1 || t != ASI_IMG_RAW16)
 		return ASI_ERROR_INVALID_SIZE;
 	w = ww;
 	h = hh;
@@ -104,7 +107,7 @@ ASI_ERROR_CODE ASISetROIFormat(int id, int ww, int hh, int bin, ASI_IMG_TYPE t)
 ASI_ERROR_CODE ASISetStartPos(int id, int x, int y)
 {
 	(void)id;
-	if (x < 0 || y < 0 || x + w > 3840 || y + h > 2160)
+	if (x < 0 || y < 0 || x + w > SENSOR_W || y + h > SENSOR_H)
 		return ASI_ERROR_OUTOF_BOUNDARY;
 	org_x = x;
 	org_y = y;
@@ -122,6 +125,8 @@ ASI_ERROR_CODE ASIStopExposure(int id) { (void)id; return ASI_SUCCESS; }
 ASI_ERROR_CODE ASIGetExpStatus(int id, ASI_EXPOSURE_STATUS *s)
 {
 	(void)id;
+	if (flag("absente"))
+		return ASI_ERROR_CAMERA_REMOVED;
 	*s = now() < end ? ASI_EXP_WORKING : ASI_EXP_SUCCESS;
 	if (*s == ASI_EXP_SUCCESS && (flag("perdue") || flag("une-perdue"))) {
 		*s = ASI_EXP_FAILED;

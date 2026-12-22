@@ -13,7 +13,7 @@ Résultat au 23/09/2026 : **tous les tests passent.**
 | Rappel des darks | `tests/dark_reminder_tests.rs` | 3 | rappel servi puis ignoré, disparition quand une série à ces réglages réussit (faux `rpicam-still`), maintien après une série à d'autres réglages |
 | Non-régression | `tests/regression_tests.rs` | 11 | un test par bug corrigé + valeurs de référence de la détection (écart toléré 5 %) |
 | Mise à jour en ligne | `tests/update_tests.rs` | 3 | téléchargement depuis un faux GitHub (curl), fichier non conforme refusé, requêtes invalides, retour arrière |
-| Caméra USB ZWO | `tests/zwo_tests.rs` | 4 | toute la chaîne avec le vrai programme de capture et une fausse bibliothèque ZWO : photo et RAW relus, petites photos et mise au point, pannes et leurs conseils, photo abandonnée qui libère la caméra (demande `cc`) |
+| Caméra USB ZWO | `tests/zwo_tests.rs` | 7 | toute la chaîne avec le vrai programme de capture et une fausse bibliothèque ZWO : photo et RAW relus, petites photos et mise au point, capteur carré, poses enchaînées, pannes et leurs conseils, photo abandonnée qui libère la caméra (demande `cc`) |
 | Helper root | `tests/helper_test.sh` | 130 cas | arguments valides et malveillants, commandes générées, crochets ignorés sous sudo |
 | Banc virtuel | `tests/banc/banc.sh` | 8 scénarios | Aurion installé comme sur un Pi (vrai systemd, vrai sudo, vrai helper root ; caméra, Wi-Fi et clé simulés) : nuit avec clé perdue ou en lecture seule, coupure de courant, programme figé, mise à jour depuis la version précédente, retour arrière, clé pleine, Wi-Fi qui rate son démarrage, deux nuits d'expédition sur un faux Pi 5, caméra USB ZWO débranchée en pleine nuit. Sur demande : endurance |
 | Image carte SD | `tests/image_test.sh` | 11 contrôles | fabrication de l'image sur une copie factice de Raspberry Pi OS : partition agrandie, système de fichiers sain, Aurion et l'installation au premier démarrage présents, compte de maintenance, SSH désactivé |
@@ -24,7 +24,7 @@ Résultat au 23/09/2026 : **tous les tests passent.**
 | Dépendances | cargo audit | 233 crates | aucune vulnérabilité ; voir AUDIT_SECURITE.md |
 | Couverture | cargo llvm-cov | - | 82,4 % des lignes (mesure de la 1.5.0) |
 
-Total Rust : **425 tests**, dont 50 simulations de nuit qui s'exécutent en environ 2 min (4 cœurs, sans optimisation) grâce au temps virtuel
+Total Rust : **431 tests**, dont 50 simulations de nuit qui s'exécutent en environ 2 min (4 cœurs, sans optimisation) grâce au temps virtuel
 (`tokio::time::pause` : chaque attente de l'orchestrateur avance l'horloge instantanément).
 
 ## Lancer les tests
