@@ -56,7 +56,7 @@ reste ce qu'il simule : la caméra, le Wi-Fi, la clé USB, l'horloge et la conso
 | 14 | Lancer la vérification d'Aurion, puis ouvrir le RAW dans votre logiciel habituel | *Prêt*, RAW lisible, durée d'une photo notée | nouveau |
 | 15 | Nuit de 30 min ; débrancher la caméra 2 min, la rebrancher | les photos reprennent, le journal parle du câble | nouveau |
 | 16 | Une heure sur batterie, puis la même heure avec la HQ Camera | Wh relevés pour les deux caméras | E1 |
-| 18 | Même ciel, même pose, HQ Camera puis ZWO, en RAW. ASI294MC et Laowa : regarder aussi les coins | bruit nettement plus faible, coins utilisables, couleurs crédibles | nouveau |
+| 18 | Même ciel, même pose, HQ Camera puis ZWO, en RAW. | bruit nettement plus faible, couleurs crédibles | nouveau |
 
 Mode d'emploi : [CAMERA_ZWO.md](CAMERA_ZWO.md).
 

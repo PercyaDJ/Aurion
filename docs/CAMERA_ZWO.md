@@ -29,9 +29,8 @@ logiciel de la caméra ZWO.
 | Consommation maximale | **1,36 W** | 2,86 W | 1,85 W |
 
 - *Tout le ciel* : ASI676MC, prête à l'emploi.
-- *Paysage, comme un 14 à 15 mm* : ASI294MC avec un Laowa 7,5 mm f/2. C'est l'objectif qui fait la différence : un grand
-  capteur permet une focale plus longue, donc une ouverture plus large. Voir [HBOM.md](HBOM.md#kit-c).
-- Pose la plus longue avant des étoiles filées avec ce montage : 28 s (règle NPF).
+- *Paysage, comme un 14 à 15 mm* : l'ASI294MC avec un Laowa 7,5 mm f/2 reçoit le plus de lumière, mais coûte plus de
+  1 200 € sans le Pi, et pèse environ 350 g. Trop pour un kit de voyage : elle n'est pas dans la [liste d'achat](HBOM.md).
 
 ## Ce qui marche comme avec la HQ Camera
 

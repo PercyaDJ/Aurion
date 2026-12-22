@@ -4,27 +4,23 @@ Prix TTC sans livraison, relevés le **22/12/2026**. Vérifiez avant de payer.
 
 ## 1. Quel kit ?
 
-| | **Kit A : photo, économique** | **Kit B : science** | **Kit C : photo, peu de bruit** |
-|---|---|---|---|
-| Caméra | HQ Camera M12 | ZWO ASI676MC | ZWO ASI294MC |
-| Ce que l'on voit | 100° × 83°, comme un **15 mm** plein format | environ 170°, tout le ciel dans un cercle | 104° × 82°, comme un **14 à 15 mm** plein format |
-| Image | lignes droites | courbée | lignes droites |
-| Lumière reçue, à pose égale (1) | 1 | 3,4 à 4,7 | **15** |
-| Bruit visible (1) | 1 | divisé par 2 environ | **divisé par 4 environ** |
-| Encombrement | petite carte, nappe | 62 mm de diamètre, 126 g, câble USB | 62 mm de diamètre, environ 350 g avec l'objectif, câble USB |
-| Prix complet | **environ 345 €** | **environ 710 €** | **environ 1 500 €** |
-| Essai réel | une nuit d'hiver, avec un autre objectif | jamais | jamais |
-
-(1) Calcul, pas une mesure : surface de l'ouverture de l'objectif (focale ÷ nombre f), pour un même morceau de ciel. Le
-rendement de chaque capteur n'est pas compté.
+| | **Kit A : photo et timelapse** | **Kit B : science** |
+|---|---|---|
+| Caméra | HQ Camera M12 | ZWO ASI676MC |
+| Ce que l'on voit | 100° × 83°, comme un **15 mm** plein format : paysage en bas, ciel au-dessus | environ 170°, tout le ciel dans un cercle |
+| Image | lignes droites | courbée |
+| Lumière reçue à pose égale (calcul, pas une mesure) | 1 | 3,4 à 4,7 |
+| Encombrement | petite carte, reliée au Pi par une nappe | cylindre de 62 × 37 mm (sans l'objectif) et 126 g, câble USB |
+| Prix complet | **environ 345 €** | **environ 710 €** |
+| Essai réel | une nuit d'hiver, avec un autre objectif | jamais |
 
 **Fisheye ou objectif droit ?** Le fisheye voit presque tout, mais courbe l'horizon, comme un judas de porte. L'objectif
 droit voit moins large et garde l'horizon droit.
 
-**Vous avez déjà une HQ Camera M12 ?** Horizon courbé : changez l'objectif (10,90 €). Trop de bruit : prenez le kit C, un
-objectif droit ne suffira pas.
+**Vous avez déjà une HQ Camera M12 ?** Horizon courbé : changez l'objectif (10,90 €). Trop de bruit : essayez d'abord les
+[réglages contre le bruit](GUIDE_PHOTO.md) ; le kit B reçoit plus de lumière, mais courbe l'horizon.
 
-## 2. Commun aux trois kits
+## 2. Commun aux deux kits
 
 | Article | Prix |
 |---|---|
@@ -58,26 +54,12 @@ La HQ Camera **C/CS** marche aussi, mais aucun objectif droit de ce cadrage n'a 
 |---|---|---|
 | [ZWO ASI676MC](https://www.pierro-astro.com/materiel-astronomique/cameras-astro/cameras-planetaires/cam%C3%A9ra-asi676mc-couleur-zwo_detail), fisheye et câble USB inclus | 431,10 € | oui |
 
-### Kit C
-
-| Article | Prix | Stock |
-|---|---|---|
-| [ZWO ASI294MC](https://www.univers-astro.fr/fr/camera-non-refroidie/203-camera-zwo-asi294mc-couleur.html), **sans** « Pro » | 801 € (promotion, 890 € sinon) | 3 à 10 jours |
-| Objectif [Laowa 7,5 mm f/2, Micro 4/3](https://www.venuslens.net/product/laowa-7-5mm-f2/), **manuel** (Standard ou Lightweight) | 344 à 379 € [d'occasion](https://www.mpb.com/en-eu/product/venus-laowa-7-5mm-f-2-micro-four-thirds-fit) | 3 pièces |
-| [Bague ZWO T2-M43](https://www.teleskop-express.de/en/adaptors-10/adapter-t2-m42x0-75-122/zwo-t2-to-micro-4-3-adapter-for-asi-cameras-13600) | 46 € | à vérifier |
-| [Vitre ZWO D32](https://astronomy.store/en/products/zwd32ar), traitement **UV/IR-cut** | 30 € | 7 jours ; **faites confirmer le traitement avant de payer** |
-
-- **La vitre** remplace celle de la caméra, qui laisse passer l'infrarouge : sans elle, couleurs fausses et étoiles moins nettes.
-- **Pas la version « Automatic Aperture »** du Laowa : la bague n'a aucun contact électrique, le diaphragme ne serait pas réglable.
-- Le montage caméra + bague + Laowa 7,5 mm [a déjà servi](https://www.iceinspace.com.au/forum/archive/index.php/t-210547.html)
-  sur un Pi 4, avec la version Pro et un autre logiciel.
-- Capteur un peu plus large que le Micro 4/3 : coins peut-être sombres.
-
 ### Et la ZWO ASI585MC ?
 
-**Pas conseillée.** Avec un objectif droit, elle voit moins large et reçoit moins de lumière que le kit C, pour un prix
-proche : [Laowa 6 mm f/2](https://www.foto-erhardt.com/lenses/laowa-lenses/laowa-6mm-f2-zero-d-for-mft.html) (environ 590 €), soit un
-19 mm équivalent. Comparaison : [CAMERA_ZWO.md](CAMERA_ZWO.md#quelle-caméra-zwo-).
+**Pas conseillée** : vendue sans objectif. Les objectifs trouvés sont un fisheye de 136°
+([4,9 mm, 249 $](https://commonlands.com/products/5mm-c-mount-fisheye-lens)) ou un 6 mm droit de 353 g et 78 mm de long
+([fiche](https://www.maxxvision.com/downloads//Objektive/Entozentrisch/Hikrobot/Hikrobot_MVL-KF0618M-12MPE.pdf)). Ensemble
+trop cher ou trop gros pour un sac à dos. Comparaison : [CAMERA_ZWO.md](CAMERA_ZWO.md#quelle-caméra-zwo-).
 
 ## 4. Pour dehors
 
