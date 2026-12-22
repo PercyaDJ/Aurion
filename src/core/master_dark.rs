@@ -304,7 +304,7 @@ pub fn count_hot_pixels(pixels: &[u16], k: f64) -> DarkFrameCount {
 mod tests {
     use super::*;
     use crate::core::denoise::XorShift;
-    use crate::core::dng::{test_dng_bytes, TestDngOptions};
+    use crate::core::dng::{test_dng_bytes, DngLayout};
 
     #[test]
     fn names() {
@@ -354,7 +354,7 @@ mod tests {
                 px[(10 * w + 10) as usize] = 4095; // cosmic ray on one frame
             }
             let p = dir.join(format!("dark_{:02}.dng", k));
-            std::fs::write(&p, test_dng_bytes(w, h, &px, &TestDngOptions { rows_per_strip: 3, ..Default::default() })).unwrap();
+            std::fs::write(&p, test_dng_bytes(w, h, &px, &DngLayout { rows_per_strip: 3, ..Default::default() })).unwrap();
             paths.push(p);
         }
         (paths, hot)
@@ -427,7 +427,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (mut paths, _) = write_series(dir.path(), 2, 64, 48);
         let other = dir.path().join("other.dng");
-        std::fs::write(&other, test_dng_bytes(16, 16, &[0; 256], &TestDngOptions::default())).unwrap();
+        std::fs::write(&other, test_dng_bytes(16, 16, &[0; 256], &DngLayout::default())).unwrap();
         paths.push(other);
         assert!(median_stack(&paths, |_, _| {}).unwrap_err().contains("other.dng"));
         let broken = dir.path().join("broken.dng");

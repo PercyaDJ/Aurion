@@ -12,4 +12,9 @@ COPY ciel.jpg /banc/ciel.jpg
 COPY NetworkManager.service partage.service /etc/systemd/system/
 RUN chmod 0755 /usr/local/bin/* && systemctl enable NetworkManager.service partage.service
 STOPSIGNAL SIGRTMIN+3
+# systemd répond : le faux Pi est démarré
+HEALTHCHECK --interval=60s --timeout=10s --start-period=30s CMD systemctl show-environment >/dev/null || exit 1
+# Sans droits par défaut. systemd (PID 1) a besoin de root : banc.sh le demande
+# explicitement, avec "docker run --user root".
+USER pi
 CMD ["/sbin/init"]

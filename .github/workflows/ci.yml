@@ -89,7 +89,7 @@ jobs:
           if [ -z "$BASE" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           git fetch -q --depth=1 origin "$BASE"
           if git diff --name-only "$BASE" HEAD | grep -qE \
-            '^(Cargo\.(toml|lock)|scripts/(package|install|build-image|image-sbom)\.sh|scripts/aurion-helper|deploy/|config/|keys/|tests/image_test\.sh|\.github/workflows/)'; then
+            '^(Cargo\.(toml|lock)|scripts/(package|install|build-image|image-sbom)\.sh|scripts/aurion-helper|native/|deploy/|config/|keys/|tests/image_test\.sh|\.github/workflows/)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
@@ -103,7 +103,8 @@ jobs:
           # Update package installed from the phone: what aurion-helper app-update expects
           tar -tzf dist/aurion-update.tar.gz | tee /dev/stderr | sort >/tmp/paquet.txt
           for f in ./aurion ./aurion-helper ./install.sh ./deploy/aurion.service ./deploy/99-aurion-usb.rules \
-                   ./config/default.json ./keys/aurion-signing.pub ./keys/aurion-secours.pub; do
+                   ./config/default.json ./keys/aurion-signing.pub ./keys/aurion-secours.pub \
+                   ./asi/aurion-asi ./asi/libASICamera2.so ./asi/LICENCE-ZWO.txt; do
             grep -qx "$f" /tmp/paquet.txt || { echo "::error::$f absent de aurion-update.tar.gz"; exit 1; }
           done
       - name: Test de fabrication de l'image carte SD
@@ -127,7 +128,7 @@ jobs:
           if [ -z "$BASE" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           git fetch -q --depth=1 origin "$BASE"
           if git diff --name-only "$BASE" HEAD | grep -qE \
-            '^(scripts/(install\.sh|aurion-helper)|deploy/|tests/banc/|src/(main|sys)\.rs|src/adapters/rpi/|src/core/(orchestrator|night|config)\.rs|src/web/(api|update|selftest)\.rs|\.github/workflows/ci\.yml)'; then
+            '^(scripts/(install\.sh|aurion-helper)|deploy/|native/|tests/banc/|src/(main|sys|camera)\.rs|src/cli/zwo_still\.rs|src/adapters/rpi/|src/core/(orchestrator|night|config)\.rs|src/web/(api|update|selftest)\.rs|\.github/workflows/ci\.yml)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
             git worktree add -q --detach "$RUNNER_TEMP/ancien" "$BASE"
             echo "ANCIEN=$RUNNER_TEMP/ancien" >> "$GITHUB_ENV"

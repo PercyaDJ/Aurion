@@ -38,9 +38,9 @@ pub fn npf_max_exposure_s(focal_mm: f64, aperture: f64, pixel_um: f64) -> f64 {
     (35.0 * aperture + 30.0 * pixel_um) / focal_mm
 }
 
-/// The exposure is longer than the NPF limit of the lens on the HQ Camera.
+/// The exposure is longer than the NPF limit of the lens on the camera in use.
 pub fn stars_trail(focal_mm: f64, aperture: Option<f64>, shutter_us: u64) -> bool {
-    shutter_us as f64 / 1e6 > npf_max_exposure_s(focal_mm, aperture.unwrap_or(DEFAULT_APERTURE), HQ_CAMERA_PIXEL_UM)
+    shutter_us as f64 / 1e6 > npf_max_exposure_s(focal_mm, aperture.unwrap_or(DEFAULT_APERTURE), crate::camera::pixel_um())
 }
 
 #[cfg(test)]

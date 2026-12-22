@@ -4,9 +4,11 @@ use tokio::process::Command;
 use tokio::time::{timeout, Duration};
 
 use crate::core::models::{CaptureFormat, CaptureFrame, ExposureSettings, FrameMetadata};
-use crate::ports::camera::{CameraError, CameraPort};
+use crate::adapters::zwo_session::{Request, ZwoSession};
+use crate::ports::camera::{CameraError, CameraPort, Pace};
 
-/// Raspberry Pi camera adapter using rpicam-still.
+/// Raspberry Pi camera adapter using rpicam-still, or `aurion zwo-still` when
+/// a ZWO USB camera is plugged in (see [`crate::camera`]).
 /// Uses async tokio::process::Command so captures never block the Tokio runtime.
 ///
 /// Requires: rpicam-apps installed on the Pi.
@@ -22,7 +24,18 @@ pub struct CameraRpi {
     /// Watch frames at half size (experimental). Switched off for the rest
     /// of the night when the camera refuses it.
     small_watch: std::sync::atomic::AtomicBool,
+    pace: std::sync::Mutex<Pace>,
+    /// ZWO camera kept open between back to back photos.
+    zwo: tokio::sync::Mutex<ZwoSession>,
+    /// Photos of the ZWO camera failed in a row.
+    zwo_failures: std::sync::atomic::AtomicU32,
 }
+
+/// The USB link of a ZWO camera is reset every so many failures in a row.
+const RESET_EVERY: u32 = 3;
+
+/// Age above which a photo taken ahead no longer shows the sky of now.
+const MAX_PHOTO_AGE: Duration = Duration::from_secs(10);
 
 /// Half the 4056x3040 sensor in each direction, read in full then reduced by
 /// the ISP: same field of view, same metering, 4 times less to encode.
@@ -49,10 +62,10 @@ impl CameraRpi {
         if connected {
             info!("CameraRpi: rpicam-still detected");
         } else {
-            error!("CameraRpi: rpicam-still NOT found — camera unavailable");
+            error!("CameraRpi: rpicam-still NOT found: only a USB camera can work");
         }
 
-        Self { connected, isp_denoise: "cdn_hq".into(), awb: "daylight".into(), immediate: false, small_watch: false.into() }
+        Self { connected, isp_denoise: "cdn_hq".into(), awb: "daylight".into(), immediate: false, small_watch: false.into(), pace: Default::default(), zwo: Default::default(), zwo_failures: 0.into() }
     }
 
     /// Choose the white balance mode (validated by the config).
@@ -90,7 +103,9 @@ impl CameraRpi {
         raw: bool,
         metadata_path: &std::path::Path,
     ) -> Command {
-        let mut cmd = Command::new("rpicam-still");
+        let (program, first) = crate::camera::still_program();
+        let mut cmd = Command::new(program);
+        cmd.args(first);
         cmd.arg("--nopreview");
         cmd.arg("-o").arg(output_path);
         // Values really applied (exposure, gains) and sensor temperature
@@ -128,6 +143,53 @@ impl CameraRpi {
         cmd
     }
 
+    /// Count the failures in a row of a ZWO camera, and reset its USB link
+    /// when it seems stuck.
+    async fn watch_zwo<T>(&self, result: Result<T, CameraError>) -> Result<T, CameraError> {
+        use std::sync::atomic::Ordering::Relaxed;
+        if result.is_ok() {
+            self.zwo_failures.store(0, Relaxed);
+        } else if crate::camera::is_zwo() && (self.zwo_failures.fetch_add(1, Relaxed) + 1).is_multiple_of(RESET_EVERY) {
+            self.zwo.lock().await.close().await;
+            match crate::camera::reset_zwo().await {
+                Ok(()) => warn!("CameraRpi: USB camera reset after {} failures", RESET_EVERY),
+                Err(e) => warn!("CameraRpi: USB camera not reset: {}", e),
+            }
+        }
+        result
+    }
+
+    /// ZWO camera and photos back to back: take this one with the camera kept
+    /// open, and return the options that develop it. Empty otherwise.
+    async fn shoot_ahead(&self, exposure: &ExposureSettings, output: &std::path::Path) -> Result<Vec<String>, CameraError> {
+        let pace = *self.pace.lock().unwrap();
+        if !crate::camera::is_zwo() {
+            return Ok(Vec::new());
+        }
+        let mut args: Vec<String> = Vec::new();
+        if pace.back_to_back {
+            let frame = output.with_extension("asi.raw");
+            let gain: f64 = crate::core::exposure::rpicam_gain(exposure.iso).parse().unwrap_or(1.0);
+            let bias = crate::cli::zwo_still::wants_black(std::path::Path::new("/tmp"), gain);
+            let request = Request { exposure_us: exposure.shutter_us, gain, out: &frame, bias, max_age: MAX_PHOTO_AGE };
+            let timeout = Duration::from_secs(Self::capture_timeout_secs(exposure));
+            let failed = |e: String| CameraError::CaptureFailed(format!("zwo-still failed: {}", crate::core::camera_info::explain(&e)));
+            let report = self.zwo.lock().await.shoot(&request, timeout).await.map_err(failed)?;
+            let report_file = output.with_extension("asi.json");
+            std::fs::write(&report_file, report).map_err(|e| failed(e.to_string()))?;
+            args.extend(["--frame".into(), frame.to_string_lossy().into(), "--report".into(), report_file.to_string_lossy().into()]);
+        }
+        if pace.small_jpg {
+            args.extend(["--width".into(), "1920".into()]);
+        }
+        Ok(args)
+    }
+
+    /// For the messages (`core::camera_info` reads them).
+    fn program_name() -> &'static str {
+        if crate::camera::is_zwo() { "zwo-still" } else { "rpicam-still" }
+    }
+
     /// Compute a safe async timeout. With long exposures libcamera needs
     /// several frames of the requested duration before the capture, so
     /// allow three times the shutter time plus 20 s of headroom.
@@ -153,7 +215,11 @@ impl CameraRpi {
 
     /// One JPEG, with these extra `rpicam-still` arguments.
     async fn take_jpg(&self, exposure: &ExposureSettings, extra: &[&str]) -> Result<CaptureFrame, CameraError> {
-        if !self.connected {
+        self.watch_zwo(self.try_jpg(exposure, extra).await).await
+    }
+
+    async fn try_jpg(&self, exposure: &ExposureSettings, extra: &[&str]) -> Result<CaptureFrame, CameraError> {
+        if !self.is_connected() {
             return Err(CameraError::NotConnected);
         }
 
@@ -166,19 +232,21 @@ impl CameraRpi {
         let _ = std::fs::remove_file(&tmp_path); // never re-read a previous frame
         let _ = std::fs::remove_file(Self::metadata_path());
 
+        let ahead = self.shoot_ahead(exposure, &tmp_path).await?;
         let timeout_secs = Self::capture_timeout_secs(exposure);
         let output = timeout(
             Duration::from_secs(timeout_secs),
-            self.build_capture_command(exposure, &tmp_path_str, false, &Self::metadata_path()).args(extra).kill_on_drop(true).output(),
+            self.build_capture_command(exposure, &tmp_path_str, false, &Self::metadata_path()).args(ahead).args(extra).kill_on_drop(true).output(),
         )
         .await
-        .map_err(|_| CameraError::CaptureFailed(crate::core::camera_info::explain(&format!("rpicam-still timeout after {}s", timeout_secs))))?
+        .map_err(|_| CameraError::CaptureFailed(crate::core::camera_info::explain(&format!("{} timeout after {}s", Self::program_name(), timeout_secs))))?
         .map_err(|e| CameraError::CaptureFailed(e.to_string()))?;
 
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
             return Err(CameraError::CaptureFailed(format!(
-                "rpicam-still failed: {}",
+                "{} failed: {}",
+                Self::program_name(),
                 crate::core::camera_info::explain(&stderr)
             )));
         }
@@ -200,30 +268,9 @@ impl CameraRpi {
             raw_bytes: data, // original JPEG bytes — used for lossless save
         })
     }
-}
 
-#[async_trait]
-impl CameraPort for CameraRpi {
-    async fn capture_jpg(&self, exposure: &ExposureSettings, _tmp_dir: &std::path::Path) -> Result<CaptureFrame, CameraError> {
-        self.take_jpg(exposure, &[]).await
-    }
-
-    async fn capture_watch(&self, exposure: &ExposureSettings, tmp_dir: &std::path::Path) -> Result<CaptureFrame, CameraError> {
-        use std::sync::atomic::Ordering::Relaxed;
-        if self.small_watch.load(Relaxed) {
-            match self.take_jpg(exposure, &WATCH_SIZE).await {
-                Ok(frame) => return Ok(frame),
-                Err(e) => {
-                    warn!("CameraRpi: small watch frame refused, back to full size: {}", e);
-                    self.small_watch.store(false, Relaxed);
-                }
-            }
-        }
-        self.capture_jpg(exposure, tmp_dir).await
-    }
-
-    async fn capture_raw(&self, exposure: &ExposureSettings, _tmp_dir: &std::path::Path) -> Result<CaptureFrame, CameraError> {
-        if !self.connected {
+    async fn try_raw(&self, exposure: &ExposureSettings) -> Result<CaptureFrame, CameraError> {
+        if !self.is_connected() {
             return Err(CameraError::NotConnected);
         }
 
@@ -237,21 +284,23 @@ impl CameraPort for CameraRpi {
         let _ = std::fs::remove_file(&tmp_dng);
         let _ = std::fs::remove_file(Self::metadata_path());
 
+        let ahead = self.shoot_ahead(exposure, &tmp_jpg).await?;
         let timeout_secs = Self::capture_timeout_secs(exposure);
 
         // rpicam-still --raw produces a DNG alongside the JPG
         let output = timeout(
             Duration::from_secs(timeout_secs),
-            self.build_capture_command(exposure, &tmp_jpg_str, true, &Self::metadata_path()).kill_on_drop(true).output(),
+            self.build_capture_command(exposure, &tmp_jpg_str, true, &Self::metadata_path()).args(ahead).kill_on_drop(true).output(),
         )
         .await
-        .map_err(|_| CameraError::CaptureFailed(crate::core::camera_info::explain(&format!("rpicam-still RAW timeout after {}s", timeout_secs))))?
+        .map_err(|_| CameraError::CaptureFailed(crate::core::camera_info::explain(&format!("{} RAW timeout after {}s", Self::program_name(), timeout_secs))))?
         .map_err(|e| CameraError::CaptureFailed(e.to_string()))?;
 
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
             return Err(CameraError::CaptureFailed(format!(
-                "rpicam-still raw failed: {}",
+                "{} raw failed: {}",
+                Self::program_name(),
                 crate::core::camera_info::explain(&stderr)
             )));
         }
@@ -271,6 +320,38 @@ impl CameraPort for CameraRpi {
             metadata: Self::frame_metadata(exposure),
             raw_bytes: dng_data, // original DNG bytes — used for lossless save
         })
+    }
+}
+
+#[async_trait]
+impl CameraPort for CameraRpi {
+    async fn set_pace(&self, pace: Pace) {
+        *self.pace.lock().unwrap() = pace;
+        if !pace.back_to_back {
+            self.zwo.lock().await.close().await;
+        }
+    }
+
+    async fn capture_jpg(&self, exposure: &ExposureSettings, _tmp_dir: &std::path::Path) -> Result<CaptureFrame, CameraError> {
+        self.take_jpg(exposure, &[]).await
+    }
+
+    async fn capture_watch(&self, exposure: &ExposureSettings, tmp_dir: &std::path::Path) -> Result<CaptureFrame, CameraError> {
+        use std::sync::atomic::Ordering::Relaxed;
+        if self.small_watch.load(Relaxed) {
+            match self.take_jpg(exposure, &WATCH_SIZE).await {
+                Ok(frame) => return Ok(frame),
+                Err(e) => {
+                    warn!("CameraRpi: small watch frame refused, back to full size: {}", e);
+                    self.small_watch.store(false, Relaxed);
+                }
+            }
+        }
+        self.capture_jpg(exposure, tmp_dir).await
+    }
+
+    async fn capture_raw(&self, exposure: &ExposureSettings, _tmp_dir: &std::path::Path) -> Result<CaptureFrame, CameraError> {
+        self.watch_zwo(self.try_raw(exposure).await).await
     }
 
     async fn capture_raw_and_jpg(
@@ -305,6 +386,6 @@ impl CameraPort for CameraRpi {
     }
 
     fn is_connected(&self) -> bool {
-        self.connected
+        self.connected || crate::camera::is_zwo()
     }
 }

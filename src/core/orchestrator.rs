@@ -20,7 +20,7 @@ use crate::core::night::{
 };
 use crate::core::session_logger::SessionLogger;
 use crate::core::state_machine::StateMachine;
-use crate::ports::camera::CameraPort;
+use crate::ports::camera::{CameraPort, Pace};
 use crate::ports::clock::ClockPort;
 use crate::ports::network::NetworkApPort;
 use crate::ports::storage::StoragePort;
@@ -774,6 +774,7 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
             let (live_capture_interval, live_watch_interval) = self.live_intervals(&mut night.detector).await;
 
             let wants_raw = captures_raw_now(current_phase, config.capture.output_format);
+            self.camera.set_pace(night_pace(current_phase, live_capture_interval, &config.capture)).await;
             let capture_started = tokio::time::Instant::now();
             let Some((analysis_frame, raw_frame)) = self.capture(current_phase, wants_raw, &exposure, &mut night.failures, files).await else {
                 continue;
@@ -918,21 +919,18 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
             Err(e) => e,
         };
         let n = failures.failure();
-        let (kind, label, pause_msg) = if wants_raw {
-            ("RAW", "Capture RAW echouee", "5 erreurs RAW consecutives - pause 5min")
-        } else {
-            ("JPG", "Capture echouee", "5 erreurs consecutives - pause 5min")
-        };
+        let (kind, label) = if wants_raw { ("RAW", "Capture RAW echouee") } else { ("JPG", "Capture echouee") };
         let fail_msg = format!("CAPTURE ECHEC {}: {} ({}/{})", kind, e, n, MAX_CAMERA_FAILURES);
         error!("Orchestrator: {}", fail_msg);
         self.log(&format!("{}: {} ({}/{})", label, e, n, MAX_CAMERA_FAILURES)).await;
         files.text(&fail_msg);
         if failures.needs_pause() {
-            self.log(pause_msg).await;
-            files.text(pause_msg);
-            warn!("Orchestrator: 5 consecutive camera errors → pausing 5min for auto-recovery");
-            sleep(Duration::from_secs(300)).await;
-            failures.reset();
+            let pause = failures.start_pause();
+            let pause_msg = format!("{} erreurs consecutives ({}) - pause {} s", MAX_CAMERA_FAILURES, kind, pause.as_secs());
+            self.log(&pause_msg).await;
+            files.text(&pause_msg);
+            warn!("Orchestrator: {}", pause_msg);
+            sleep(pause).await;
         }
         sleep(Duration::from_secs(5)).await;
         None
@@ -1114,6 +1112,7 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
     /// sync and power off.
     async fn finish_night(&self, config: &AppConfig, files: NightFiles, night: NightLoop, marker_path: &Path, stop: StopReason) {
         self.state.expect_progress_within(STEP_BUDGET);
+        self.camera.set_pace(Pace::default()).await; // frees the camera
         let interrupted = stop == StopReason::Interrupted;
         let NightLoop { stats, mut report, failures, .. } = night;
         report.stop = stop;
@@ -1755,7 +1754,7 @@ pub fn exposure_controller(config: &AppConfig) -> ExposureController {
 /// (NPF rule, `core::lens`), in µs.
 fn npf_us(config: &AppConfig) -> Option<u64> {
     let n = config.capture.aperture.unwrap_or(crate::core::lens::DEFAULT_APERTURE);
-    let s = crate::core::lens::npf_max_exposure_s(config.capture.focal_length_mm, n, crate::core::lens::HQ_CAMERA_PIXEL_UM);
+    let s = crate::core::lens::npf_max_exposure_s(config.capture.focal_length_mm, n, crate::camera::pixel_um());
     s.is_finite().then(|| (s * 1e6).round() as u64)
 }
 
@@ -1994,15 +1993,22 @@ impl AuroraConfirmation {
 /// Camera failures in a row before a recovery pause.
 pub const MAX_CAMERA_FAILURES: u32 = 5;
 
+/// Recovery pauses, one after the other until a photo succeeds: short at
+/// first (a USB cable knocked by the wind costs 30 s of aurora, not 5 min).
+const CAMERA_PAUSES_SECS: [u64; 4] = [30, 60, 120, 300];
+
 #[derive(Debug, Clone, Default)]
 pub struct CameraFailures {
     count: u32,
     total: u64,
+    /// Pauses since the last photo.
+    pauses: usize,
 }
 
 impl CameraFailures {
     pub fn success(&mut self) {
         self.count = 0;
+        self.pauses = 0;
     }
 
     /// Record a failure; returns the number in a row.
@@ -2021,8 +2027,12 @@ impl CameraFailures {
         self.count >= MAX_CAMERA_FAILURES
     }
 
-    pub fn reset(&mut self) {
+    /// Length of the pause to make now; the count starts again after it.
+    pub fn start_pause(&mut self) -> Duration {
+        let secs = CAMERA_PAUSES_SECS[self.pauses.min(CAMERA_PAUSES_SECS.len() - 1)];
         self.count = 0;
+        self.pauses += 1;
+        Duration::from_secs(secs)
     }
 }
 
@@ -2056,6 +2066,15 @@ pub fn keeps_raw(
     match format {
         OutputFormat::JpgAuroraRaw => last_aurora_at.is_some_and(|t| secs_between(&t, &now) <= AURORA_RAW_HOLD_SECS),
         f => f.captures_raw(),
+    }
+}
+
+/// Pace of the camera: back to back while photographing without a pause; a
+/// smaller JPEG when it is neither saved nor stacked.
+fn night_pace(phase: Phase, interval_secs: u32, capture: &crate::core::config::CaptureConfig) -> Pace {
+    Pace {
+        back_to_back: phase == Phase::Run && interval_secs == 0,
+        small_jpg: phase == Phase::Run && !capture.output_format.saves_jpg() && capture.denoise.stack_frames < 2,
     }
 }
 
@@ -2285,8 +2304,11 @@ mod tests {
             f.failure();
         }
         assert!(f.needs_pause());
-        f.reset();
+        let pauses: Vec<u64> = (0..5).map(|_| f.start_pause().as_secs()).collect();
+        assert_eq!(pauses, [30, 60, 120, 300, 300]);
         assert!(!f.needs_pause());
+        f.success();
+        assert_eq!(f.start_pause().as_secs(), 30, "a photo makes the next pause short again");
     }
 
     #[test]
@@ -2320,6 +2342,21 @@ mod tests {
         assert_eq!(run_pause(10, Duration::from_secs(3)), Some(Duration::from_secs(10)));
         assert_eq!(run_pause(0, Duration::from_millis(300)), Some(Duration::from_millis(700)), "camera answering instantly");
         assert_eq!(run_pause(0, Duration::from_secs(8)), None, "long exposure: next photo at once");
+    }
+
+    #[test]
+    fn pace_of_the_camera() {
+        let mut c = AppConfig::default().capture;
+        c.output_format = OutputFormat::RawDng;
+        c.denoise.stack_frames = 0;
+        assert_eq!(night_pace(Phase::Run, 0, &c), Pace { back_to_back: true, small_jpg: true });
+        assert_eq!(night_pace(Phase::Run, 10, &c), Pace { back_to_back: false, small_jpg: true });
+        assert_eq!(night_pace(Phase::Watch, 0, &c), Pace::default());
+        c.denoise.stack_frames = 4;
+        assert!(!night_pace(Phase::Run, 0, &c).small_jpg, "stacks are made of full photos");
+        c.denoise.stack_frames = 0;
+        c.output_format = OutputFormat::RawAndJpg;
+        assert!(!night_pace(Phase::Run, 0, &c).small_jpg);
     }
 
     #[test]

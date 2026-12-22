@@ -1,3 +1,6 @@
 # Aurion : toute clé USB (FAT32 / exFAT / NTFS) est montée automatiquement
 # sur le dossier de capture, quelle que soit la clé (pas de liaison à un UUID).
 ACTION=="add", SUBSYSTEM=="block", KERNEL=="sd*", ENV{ID_BUS}=="usb", ENV{ID_FS_USAGE}=="filesystem", RUN+="/usr/local/sbin/aurion-helper usb-add %k"
+# Caméras USB ZWO (03c3) : ouvertes au groupe video, dont fait partie Aurion.
+# Mémoire USB du noyau portée à 200 Mo (16 par défaut) : une photo entière doit y tenir.
+ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="03c3", GROUP="video", MODE="0660", RUN+="/bin/sh -c 'test $$(cat /sys/module/usbcore/parameters/usbfs_memory_mb) -ge 200 || echo 200 >/sys/module/usbcore/parameters/usbfs_memory_mb'"

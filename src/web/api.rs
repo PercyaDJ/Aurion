@@ -94,7 +94,7 @@ pub async fn get_status(State(state): State<AppState>) -> Json<StatusResponse> {
     }
     if crate::core::lens::stars_trail(config.capture.focal_length_mm, config.capture.aperture, config.exposure.shutter_max_us) {
         let n = config.capture.aperture.unwrap_or(crate::core::lens::DEFAULT_APERTURE);
-        let max = crate::core::lens::npf_max_exposure_s(config.capture.focal_length_mm, n, crate::core::lens::HQ_CAMERA_PIXEL_UM);
+        let max = crate::core::lens::npf_max_exposure_s(config.capture.focal_length_mm, n, crate::camera::pixel_um());
         warnings.push(format!("Pose maximale au-delà de la règle NPF ({:.0} s pour cet objectif) : risque d'étoiles filées", max));
     }
 
@@ -291,7 +291,7 @@ pub fn bytes_per_capture(config: &AppConfig, images: &[(String, u64)]) -> u64 {
     // Typical: JPEG ~4 MB, night DNG 12 to 15 MB (field measurement);
     // replaced by the real sizes after the first night.
     let jpg = avg("jpg", 4_000_000);
-    let dng = avg("dng", 14_000_000);
+    let dng = avg("dng", crate::camera::typical_dng_bytes());
     use crate::core::models::OutputFormat::*;
     let thumb = 20_000;
     match config.capture.output_format {
@@ -329,6 +329,16 @@ pub async fn camera_detected(state: &AppState) -> bool {
             return ok;
         }
     }
+    if crate::camera::is_zwo() {
+        let found = crate::camera::detect_zwo().await;
+        if let Err(e) = &found {
+            tracing::warn!("Caméra USB ZWO : {}", crate::core::camera_info::explain(e));
+        }
+        let ok = found.is_ok();
+        *state.camera_models.write().await = found.map(|z| vec![z.name]).unwrap_or_default();
+        *state.camera_check.write().await = Some((std::time::Instant::now(), ok));
+        return ok;
+    }
     let out = crate::sys::run("rpicam-hello", &["--list-cameras"], Duration::from_secs(15)).await;
     let ok = out.as_ref().map(|o| o.contains("Available cameras") && !o.contains("No cameras")).unwrap_or(false);
     *state.camera_models.write().await =
@@ -362,6 +372,61 @@ pub fn camera_check_for(detected: bool, models: &[String]) -> Check {
     }
 }
 
+/// Same check for a ZWO USB camera (`None`: plugged in but not answering).
+pub fn zwo_check(camera: Option<&crate::camera::ZwoCamera>) -> Check {
+    use crate::core::camera_info::CameraFailure;
+    let Some(z) = camera else {
+        return check("camera", "error", "Caméra USB ne répond pas", CameraFailure::UsbLost.advice());
+    };
+    if !z.color {
+        return check("camera", "error", format!("{} : caméra monochrome", z.name), CameraFailure::UsbMono.advice());
+    }
+    let title = format!("Caméra {} détectée", z.name);
+    if !z.usb3 {
+        return check("camera", "warn", title,
+            "Elle est sur un port USB 2 : chaque photo met plus longtemps à arriver. Utilisez un port USB bleu (USB 3) \
+             du Raspberry Pi, et le câble fourni avec la caméra.");
+    }
+    check("camera", "ok", title, format!("Caméra USB, {} x {} pixels de {} µm.", z.sensor_width, z.sensor_height,
+        z.pixel_um.to_string().replace('.', ",")))
+}
+
+/// Raspberry Pi the camera runs on: the accepted boards are those of
+/// docs/HBOM.md. `None` when there is nothing to say (or not on a Pi).
+pub fn board_check(model: &str, mem_total_kb: u64) -> Option<Check> {
+    let model = model.trim_end_matches('\0').trim();
+    if !model.starts_with("Raspberry Pi") {
+        return None;
+    }
+    if !["Raspberry Pi 4 Model B", "Raspberry Pi 5 Model B"].iter().any(|m| model.starts_with(m)) {
+        return Some(check("board", "warn", format!("{} : carte non prévue", model),
+            "Aurion est fait pour les Raspberry Pi 4 Model B et Raspberry Pi 5. Faites un essai complet à la maison avant une vraie nuit."));
+    }
+    // A 2 GB board announces a little less, a 1 GB one less than 1 GB
+    (mem_total_kb > 0 && mem_total_kb < 1_400_000).then(|| check("board", "warn", "Raspberry Pi avec 1 Go de mémoire",
+        "Aurion est prévu pour 2 Go ou plus. Laissez l'empilement et le retrait des pixels chauds désactivés."))
+}
+
+fn mem_total_kb(meminfo: &str) -> u64 {
+    meminfo.lines().find_map(|l| l.strip_prefix("MemTotal:")?.split_whitespace().next()?.parse().ok()).unwrap_or(0)
+}
+
+/// Raspberry Pi 5 on a 3 A supply: it gives 600 mA to its USB ports, and a ZWO
+/// camera alone may take 570 (docs/HBOM.md). `usb_max` is
+/// `chosen/power/usb_max_current_enable` of the device tree, absent elsewhere.
+pub fn usb_power_check(zwo: bool, usb_max: Option<&[u8]>) -> Option<Check> {
+    (zwo && usb_max.is_some_and(|b| !b.is_empty() && b.iter().all(|&x| x == 0))).then(|| {
+        check("usb_power", "warn", "Courant USB limité pour la caméra",
+            "Ce Raspberry Pi 5 n'est pas sur une alimentation 5 V / 5 A : ses ports USB ne donnent que 0,6 A, trop juste \
+             pour la caméra et la clé. Utilisez l'alimentation officielle 27 W, ou un Raspberry Pi 4 sur batterie.")
+    })
+}
+
+/// Camera in use, for the settings page (pixel size of the NPF rule).
+pub async fn get_camera() -> Json<serde_json::Value> {
+    Json(serde_json::json!({ "name": crate::camera::instrument(), "pixel_um": crate::camera::pixel_um() }))
+}
+
 /// Everything the user must know before leaving the camera for the night,
 /// in plain words, ordered by importance.
 pub async fn get_preflight(State(state): State<AppState>) -> Json<Preflight> {
@@ -372,7 +437,10 @@ pub async fn get_preflight(State(state): State<AppState>) -> Json<Preflight> {
 
     // Camera
     let detected = camera_detected(&state).await;
-    checks.push(camera_check_for(detected, &state.camera_models.read().await));
+    checks.push(match crate::camera::is_zwo() {
+        true => zwo_check(crate::camera::zwo().filter(|_| detected).as_ref()),
+        false => camera_check_for(detected, &state.camera_models.read().await),
+    });
 
     // USB key and capacity
     let health = crate::sys::storage_health(&mount);
@@ -434,6 +502,17 @@ pub async fn get_preflight(State(state): State<AppState>) -> Json<Preflight> {
     } else {
         checks.push(check("clock", "ok", format!("Heure : {}", now.strftime("%H:%M")), ""));
     }
+
+    // Board
+    checks.extend(board_check(
+        &std::fs::read_to_string("/proc/device-tree/model").unwrap_or_default(),
+        mem_total_kb(&std::fs::read_to_string("/proc/meminfo").unwrap_or_default()),
+    ));
+
+    checks.extend(usb_power_check(
+        crate::camera::is_zwo(),
+        std::fs::read("/proc/device-tree/chosen/power/usb_max_current_enable").ok().as_deref(),
+    ));
 
     // Power supply and temperature (Raspberry Pi only)
     if let Ok(out) = crate::sys::run("vcgencmd", &["get_throttled"], Duration::from_secs(3)).await {
@@ -554,8 +633,7 @@ async fn rpicam_still(
     let gain = crate::core::exposure::rpicam_gain(settings.iso);
     let out = output.to_string_lossy().to_string();
     let timeout = Duration::from_secs(settings.shutter_us.div_ceil(1_000_000) * 3 + 20);
-    crate::sys::run(
-        "rpicam-still",
+    crate::camera::still(
         // Small EXIF thumbnail: the auto-exposure meters it, not the 12 MP image
         &["--nopreview", "-o", &out, "-t", "100", "--shutter", &shutter, "--gain", &gain, "--awb", awb,
           "--thumb", "320:240:90"],
@@ -684,7 +762,7 @@ pub async fn focus_shot(State(state): State<AppState>, body: Option<Json<FocusRe
         let args = focus::rpicam_args(&tmp.to_string_lossy(), &awb, shutter_us, gain);
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let timeout = Duration::from_secs(shutter_us.div_ceil(1_000_000) * 3 + 20);
-        if let Err(e) = crate::sys::run("rpicam-still", &args, timeout).await {
+        if let Err(e) = crate::camera::still(&args, timeout).await {
             return err(StatusCode::INTERNAL_SERVER_ERROR, format!("Caméra indisponible : {}", crate::core::camera_info::explain(&e))).into_response();
         }
         match tokio::fs::read(&tmp).await {
@@ -1045,7 +1123,7 @@ pub async fn capture_darks(
                 temp_source,
                 hot_k,
                 date_obs: started,
-                instrument: "Raspberry Pi HQ Camera (IMX477)".into(),
+                instrument: crate::camera::instrument(),
             };
             build_master_dark(&st, &mount_root, series.files, params).await;
         }
@@ -1102,8 +1180,7 @@ async fn dark_series(
         let _ = std::fs::remove_file(&tmp_dng);
         let _ = std::fs::remove_file(&tmp_meta);
         let timeout = Duration::from_secs(shutter_us.div_ceil(1_000_000) * 3 + 20);
-        let res = crate::sys::run(
-            "rpicam-still",
+        let res = crate::camera::still(
             &["--nopreview", "--raw", "-o", &out, "-t", "100", "--shutter", &shutter, "--gain", &gain,
               "--awb", "daylight", "--denoise", "off", "--thumb", "none",
               "--metadata", &meta, "--metadata-format", "json"],
@@ -1913,5 +1990,32 @@ mod tests {
         let mut obj = own;
         obj[16..18].copy_from_slice(&1u16.to_le_bytes());
         assert!(validate_update_binary(&obj).is_err());
+    }
+
+    #[test]
+    fn accepted_boards() {
+        let level = |m: &str, kb| board_check(m, kb).map(|c| c.title);
+        assert_eq!(level("Raspberry Pi 4 Model B Rev 1.5\0", 1_890_000), None);
+        assert_eq!(level("Raspberry Pi 5 Model B Rev 1.1\0", 16_500_000), None);
+        assert_eq!(level("", 16_000_000), None, "PC");
+        assert!(level("Raspberry Pi 5 Model B Rev 1.1\0", 990_000).unwrap().contains("1 Go"));
+        assert!(level("Raspberry Pi 500 Rev 1.0\0", 8_000_000).unwrap().contains("non prévue"));
+        assert!(level("Raspberry Pi Zero 2 W Rev 1.0\0", 430_000).unwrap().contains("non prévue"));
+        assert_eq!(mem_total_kb("MemTotal:        1885000 kB\nMemFree: 1 kB\n"), 1_885_000);
+    }
+
+    #[test]
+    fn usb_camera_in_the_check_list() {
+        let z = |color, usb3| crate::camera::ZwoCamera {
+            name: "ZWO ASI585MC".into(), sensor_width: 3840, sensor_height: 2160, color, bayer: 0, pixel_um: 2.9, bits: 12, usb3,
+        };
+        assert_eq!(zwo_check(Some(&z(true, true))).level, "ok");
+        assert_eq!(zwo_check(Some(&z(true, false))).level, "warn");
+        assert_eq!(zwo_check(Some(&z(false, true))).level, "error");
+        assert_eq!(zwo_check(None).level, "error");
+        assert!(usb_power_check(true, Some(&[0, 0, 0, 0])).is_some());
+        for (zwo, value) in [(false, Some(&[0u8, 0, 0, 0][..])), (true, Some(&[0, 0, 0, 1])), (true, None)] {
+            assert!(usb_power_check(zwo, value).is_none());
+        }
     }
 }

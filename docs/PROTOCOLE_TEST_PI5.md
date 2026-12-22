@@ -34,7 +34,7 @@ carte SD et tout repart. Les vrais risques sont physiques, et tous s'évitent :
 | Risque réel | Comment l'éviter |
 |---|---|
 | Brancher ou débrancher la **nappe caméra** sous tension | toujours **débrancher l'alimentation** avant de toucher la nappe, la pile ou la carte SD |
-| Mettre une **mauvaise pile** d'horloge | uniquement la pile officielle **ML-2020** avec sa prise (liste d'achat du README). Jamais une pile bouton CR2032 bricolée |
+| Mettre une **mauvaise pile** d'horloge | uniquement la pile officielle **ML-2020** avec sa prise ([HBOM.md](HBOM.md)). Jamais une pile bouton CR2032 bricolée |
 | **Électricité statique** | toucher un objet métallique (radiateur, robinet) avant de manipuler la carte, la tenir par les bords |
 | Court-circuit sous le Pi | le poser sur une surface non métallique (bois, carton, plastique), jamais sur un plan de travail en inox ou un câble dénudé |
 | **Condensation** en rentrant du froid | laisser la caméra 1 à 2 h dans un sac fermé avant de l'ouvrir au chaud |
@@ -55,7 +55,7 @@ arrêter des nuits, changer les réglages, mettre à jour depuis le téléphone 
 
 ## Matériel pour les essais
 
-- Raspberry Pi 5, HQ Camera, nappe Pi 5, objectif (liste d'achat du README).
+- Raspberry Pi 5, HQ Camera, nappe Pi 5, objectif ([HBOM.md](HBOM.md)).
 - **Pile d'horloge officielle ML-2020** branchée.
 - Carte SD **TEST** gravée avec Aurion 1.13.9 et clé USB de test.
 - Alimentation secteur officielle 27 W, et la batterie UGREEN chargée à 100 %.

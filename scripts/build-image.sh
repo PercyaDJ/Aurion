@@ -116,7 +116,7 @@ if [[ $APT -eq 1 ]]; then
     set -e
     export DEBIAN_FRONTEND=noninteractive
     apt-get update
-    apt-get install -y --no-install-recommends iw nftables rfkill dosfstools exfatprogs dnsmasq-base curl util-linux-extra \
+    apt-get install -y --no-install-recommends iw nftables rfkill dosfstools exfatprogs dnsmasq-base curl util-linux-extra libusb-1.0-0 \
       xz-utils
     command -v rpicam-still >/dev/null || apt-get install -y --no-install-recommends rpicam-apps-lite || apt-get install -y --no-install-recommends rpicam-apps
     # Security fixes published since the Raspberry Pi OS image

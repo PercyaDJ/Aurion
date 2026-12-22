@@ -125,7 +125,7 @@ pub fn preview_rgb(img: &BinnedRaw) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::dng::{test_dng_bytes, TestDngOptions};
+    use crate::core::dng::{test_dng_bytes, DngLayout};
     use std::io::Cursor;
 
     /// CFA image of a flat scene of linear levels (r, g, b) above `black`,
@@ -141,7 +141,7 @@ mod tests {
         let (w, h) = (64, 48);
         for (pat, big_endian) in [([0, 1, 1, 2], false), ([2, 1, 1, 0], true), ([1, 0, 2, 1], false)] {
             let px = flat(w, h, pat, [100, 300, 50], 256);
-            let opt = TestDngOptions { cfa_pattern: pat, rows_per_strip: 7, big_endian, ..Default::default() };
+            let opt = DngLayout { cfa_pattern: pat, rows_per_strip: 7, big_endian, ..Default::default() };
             let mut r = DngReader::new(Cursor::new(test_dng_bytes(w, h, &px, &opt))).unwrap();
             let b = bin_raw(&mut r, 2).unwrap();
             assert_eq!((b.width, b.height), (16, 12));
@@ -161,7 +161,7 @@ mod tests {
         let (w, h) = (256, 256);
         let mut rng = crate::core::denoise::XorShift::new(4);
         let px: Vec<u16> = (0..w * h).map(|_| (256.0 + 20.0 + 8.0 * rng.gaussian()).round() as u16).collect();
-        let bytes = test_dng_bytes(w, h, &px, &TestDngOptions::default());
+        let bytes = test_dng_bytes(w, h, &px, &DngLayout::default());
         let snr = |v: &[u16]| {
             let m = v.iter().map(|&x| x as f64).sum::<f64>() / v.len() as f64;
             let sd = (v.iter().map(|&x| (x as f64 - m).powi(2)).sum::<f64>() / v.len() as f64).sqrt();
@@ -176,9 +176,9 @@ mod tests {
     #[test]
     fn refuses_bad_factors_and_patterns() {
         let px = vec![300u16; 32 * 32];
-        let mut r = DngReader::new(Cursor::new(test_dng_bytes(32, 32, &px, &TestDngOptions::default()))).unwrap();
+        let mut r = DngReader::new(Cursor::new(test_dng_bytes(32, 32, &px, &DngLayout::default()))).unwrap();
         assert!(matches!(bin_raw(&mut r, 0), Err(DngError::Unsupported(_))));
-        let opt = TestDngOptions { cfa_pattern: [0, 0, 1, 2], ..Default::default() };
+        let opt = DngLayout { cfa_pattern: [0, 0, 1, 2], ..Default::default() };
         let mut r = DngReader::new(Cursor::new(test_dng_bytes(32, 32, &px, &opt))).unwrap();
         assert!(matches!(bin_raw(&mut r, 2), Err(DngError::Unsupported(_))));
     }
@@ -188,7 +188,7 @@ mod tests {
         assert_eq!(factor_for(4056, 3040, 320, 240), 7);
         assert_eq!(factor_for(64, 48, 320, 240), 1);
         let px = flat(64, 48, [0, 1, 1, 2], [100, 300, 50], 256);
-        let mut r = DngReader::new(Cursor::new(test_dng_bytes(64, 48, &px, &TestDngOptions::default()))).unwrap();
+        let mut r = DngReader::new(Cursor::new(test_dng_bytes(64, 48, &px, &DngLayout::default()))).unwrap();
         let rgb = preview_rgb(&bin_raw(&mut r, 1).unwrap());
         assert_eq!(rgb.len(), 32 * 24 * 3);
         // Green is the brightest plane: white

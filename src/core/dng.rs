@@ -1,4 +1,5 @@
-//! Minimal DNG (TIFF) reader for the files written by `rpicam-still --raw`.
+//! Minimal DNG (TIFF) reader for the files written by `rpicam-still --raw`,
+//! and writer for the USB cameras (`cli::zwo_still`).
 //!
 //! Layout written by rpicam-apps (`image/dng.cpp`, checked in November 2026):
 //! - IFD0: small 8-bit RGB thumbnail (width/16 × height/16), with a
@@ -42,6 +43,19 @@ const TAG_SAMPLES_PER_PIXEL: u16 = 277;
 const TAG_ROWS_PER_STRIP: u16 = 278;
 const TAG_STRIP_BYTE_COUNTS: u16 = 279;
 const TAG_PLANAR_CONFIG: u16 = 284;
+const TAG_MAKE: u16 = 271;
+const TAG_MODEL: u16 = 272;
+const TAG_ORIENTATION: u16 = 274;
+const TAG_SOFTWARE: u16 = 305;
+const TAG_DATE_TIME: u16 = 306;
+const TAG_EXPOSURE_TIME: u16 = 33434;
+const TAG_ISO: u16 = 34855;
+const TAG_DNG_VERSION: u16 = 50706;
+const TAG_DNG_BACKWARD_VERSION: u16 = 50707;
+const TAG_UNIQUE_CAMERA_MODEL: u16 = 50708;
+const TAG_COLOR_MATRIX_1: u16 = 50721;
+const TAG_AS_SHOT_NEUTRAL: u16 = 50728;
+const TAG_CALIBRATION_ILLUMINANT_1: u16 = 50778;
 const TAG_TILE_WIDTH: u16 = 322;
 const TAG_SUB_IFDS: u16 = 330;
 const TAG_CFA_REPEAT_PATTERN_DIM: u16 = 33421;
@@ -389,11 +403,26 @@ fn cfa_info(ifd: &Ifd, little_endian: bool) -> Result<DngInfo, DngError> {
     })
 }
 
-// ─── Test writer ────────────────────────────────────────────
+// ─── Writer ─────────────────────────────────────────────────
 
-/// Options of [`write_test_dng`].
+/// What a RAW developer needs beyond the pixels (IFD0 of a real DNG).
 #[derive(Debug, Clone)]
-pub struct TestDngOptions {
+pub struct DngCamera {
+    pub make: String,
+    pub model: String,
+    /// `YYYY:MM:DD HH:MM:SS`, local time.
+    pub date_time: String,
+    pub exposure_us: u64,
+    pub iso: u32,
+    /// XYZ (D65) to camera colours.
+    pub color_matrix: [f64; 9],
+    /// Camera colours of a neutral grey, green = 1.
+    pub neutral: [f64; 3],
+}
+
+/// Layout and levels of the raw image.
+#[derive(Debug, Clone)]
+pub struct DngLayout {
     /// 0 = red, 1 = green, 2 = blue (rpicam-apps: RGGB = [0, 1, 1, 2]).
     pub cfa_pattern: [u8; 4],
     pub black_level: [f64; 4],
@@ -402,7 +431,7 @@ pub struct TestDngOptions {
     pub big_endian: bool,
 }
 
-impl Default for TestDngOptions {
+impl Default for DngLayout {
     fn default() -> Self {
         // Values of a 12-bit HQ camera frame: black 4096/65536 × 4096 = 256
         Self { cfa_pattern: [0, 1, 1, 2], black_level: [256.0; 4], white_level: 4095, rows_per_strip: 1, big_endian: false }
@@ -412,7 +441,19 @@ impl Default for TestDngOptions {
 /// Write a small DNG with the layout of rpicam-apps (thumbnail in IFD0, CFA
 /// image in a SubIFD, BlackLevel as RATIONAL). Used by the tests and by the
 /// PC mock camera; not meant to produce files for other software.
-pub fn write_test_dng<W: Write>(out: &mut W, width: u32, height: u32, pixels: &[u16], opt: &TestDngOptions) -> std::io::Result<()> {
+pub fn write_test_dng<W: Write>(out: &mut W, width: u32, height: u32, pixels: &[u16], opt: &DngLayout) -> std::io::Result<()> {
+    write_dng(out, width, height, pixels, opt, None)
+}
+
+/// Write a DNG. With `camera`, a complete one, for any RAW developer.
+pub fn write_dng<W: Write>(
+    out: &mut W,
+    width: u32,
+    height: u32,
+    pixels: &[u16],
+    opt: &DngLayout,
+    camera: Option<&DngCamera>,
+) -> std::io::Result<()> {
     assert_eq!(pixels.len(), (width * height) as usize, "pixel count");
     let be = opt.big_endian;
     let p16 = |v: u16| if be { v.to_be_bytes() } else { v.to_le_bytes() };
@@ -427,7 +468,7 @@ pub fn write_test_dng<W: Write>(out: &mut W, width: u32, height: u32, pixels: &[
     let thumb_len = tw * th * 3;
     let raw_off = thumb_off + thumb_len;
     let raw_len = width * height * 2;
-    let ifd0_entries = 11u32;
+    let ifd0_entries = if camera.is_some() { 24u32 } else { 11 };
     let ifd0_off = raw_off + raw_len;
     let ifd0_len = 2 + ifd0_entries * 12 + 4;
     let raw_entries = 15u32;
@@ -460,7 +501,7 @@ pub fn write_test_dng<W: Write>(out: &mut W, width: u32, height: u32, pixels: &[
     let shorts = |v: &[u16]| v.iter().flat_map(|&x| p16(x)).collect::<Vec<u8>>();
     let longs = |v: &[u32]| v.iter().flat_map(|&x| p32(x)).collect::<Vec<u8>>();
 
-    let ifd0: Vec<Field> = vec![
+    let mut ifd0: Vec<Field> = vec![
         (TAG_NEW_SUBFILE_TYPE, 4, 1, long(1)),
         (TAG_WIDTH, 4, 1, long(tw)),
         (TAG_HEIGHT, 4, 1, long(th)),
@@ -479,6 +520,31 @@ pub fn write_test_dng<W: Write>(out: &mut W, width: u32, height: u32, pixels: &[
         let (n, d) = ((v * 1000.0).round() as u32, 1000u32);
         [p32(n), p32(d)].concat()
     };
+    if let Some(c) = camera {
+        let ascii = |t: &str| {
+            let mut v: Vec<u8> = t.bytes().filter(|b| (32..127).contains(b)).collect();
+            v.push(0);
+            v
+        };
+        let text = |tag: u16, t: &str| -> Field { let v = ascii(t); (tag, 2, v.len() as u32, v) };
+        let signed = |v: f64| [p32((v * 10_000.0).round() as i32 as u32), p32(10_000)].concat();
+        ifd0.extend([
+            text(TAG_MAKE, &c.make),
+            text(TAG_MODEL, &c.model),
+            (TAG_ORIENTATION, 3, 1, short(1)),
+            text(TAG_SOFTWARE, &format!("Aurion {}", crate::VERSION)),
+            text(TAG_DATE_TIME, &c.date_time),
+            (TAG_EXPOSURE_TIME, 5, 1, [p32(c.exposure_us.min(u32::MAX as u64) as u32), p32(1_000_000)].concat()),
+            (TAG_ISO, 3, 1, short(c.iso.min(65_535) as u16)),
+            (TAG_DNG_VERSION, 1, 4, vec![1, 4, 0, 0]),
+            (TAG_DNG_BACKWARD_VERSION, 1, 4, vec![1, 1, 0, 0]),
+            text(TAG_UNIQUE_CAMERA_MODEL, &c.model),
+            (TAG_COLOR_MATRIX_1, 10, 9, c.color_matrix.iter().flat_map(|&v| signed(v)).collect()),
+            (TAG_AS_SHOT_NEUTRAL, 5, 3, c.neutral.iter().flat_map(|&v| rational(v)).collect()),
+            (TAG_CALIBRATION_ILLUMINANT_1, 3, 1, short(21)), // D65
+        ]);
+        ifd0.sort_by_key(|f| f.0); // TIFF: tags in ascending order
+    }
     let raw: Vec<Field> = vec![
         (TAG_NEW_SUBFILE_TYPE, 4, 1, long(0)),
         (TAG_WIDTH, 4, 1, long(width)),
@@ -532,7 +598,7 @@ pub fn write_test_dng<W: Write>(out: &mut W, width: u32, height: u32, pixels: &[
 }
 
 /// [`write_test_dng`] into a byte vector.
-pub fn test_dng_bytes(width: u32, height: u32, pixels: &[u16], opt: &TestDngOptions) -> Vec<u8> {
+pub fn test_dng_bytes(width: u32, height: u32, pixels: &[u16], opt: &DngLayout) -> Vec<u8> {
     let mut v = Vec::new();
     write_test_dng(&mut v, width, height, pixels, opt).expect("write to memory");
     v
@@ -553,7 +619,7 @@ mod tests {
         let px = ramp(w, h);
         for big_endian in [false, true] {
             for rps in [1, 5, 48] {
-                let opt = TestDngOptions { rows_per_strip: rps, big_endian, ..Default::default() };
+                let opt = DngLayout { rows_per_strip: rps, big_endian, ..Default::default() };
                 let mut r = DngReader::new(Cursor::new(test_dng_bytes(w, h, &px, &opt))).unwrap();
                 let info = r.info().clone();
                 assert_eq!((info.width, info.height, info.bits_per_sample), (w, h, 16));
@@ -576,7 +642,7 @@ mod tests {
     fn other_bayer_orders() {
         let px = vec![0u16; 16 * 16];
         for (pat, name) in [([2, 1, 1, 0], "BGGR"), ([1, 0, 2, 1], "GRBG"), ([1, 2, 0, 1], "GBRG")] {
-            let opt = TestDngOptions { cfa_pattern: pat, ..Default::default() };
+            let opt = DngLayout { cfa_pattern: pat, ..Default::default() };
             let r = DngReader::new(Cursor::new(test_dng_bytes(16, 16, &px, &opt))).unwrap();
             assert_eq!(r.info().bayer_pattern().as_deref(), Some(name));
         }
@@ -587,14 +653,14 @@ mod tests {
         assert!(matches!(DngReader::new(Cursor::new(b"DNG".to_vec())), Err(DngError::Io(_))));
         assert!(matches!(DngReader::new(Cursor::new(b"GIF89a-not-a-tiff".to_vec())), Err(DngError::Invalid(_))));
         // A TIFF without CFA image (an ordinary RGB TIFF)
-        let mut rgb_only = test_dng_bytes(32, 32, &vec![0; 1024], &TestDngOptions::default());
+        let mut rgb_only = test_dng_bytes(32, 32, &vec![0; 1024], &DngLayout::default());
         // Point IFD0's SubIFDs entry to nothing: only the RGB thumbnail stays
         let ifd0_off = u32::from_le_bytes(rgb_only[4..8].try_into().unwrap()) as usize;
         let last_entry = ifd0_off + 2 + 10 * 12;
         rgb_only[last_entry + 8..last_entry + 12].copy_from_slice(&0u32.to_le_bytes());
         assert!(matches!(DngReader::new(Cursor::new(rgb_only)), Err(DngError::Invalid(_))));
         // Truncated pixel data
-        let full = test_dng_bytes(32, 32, &vec![1; 1024], &TestDngOptions::default());
+        let full = test_dng_bytes(32, 32, &vec![1; 1024], &DngLayout::default());
         let mut r = DngReader::new(Cursor::new(full)).unwrap();
         let mut out = vec![0u16; 32 * 4];
         assert!(r.read_rows(30, 4, &mut out).is_err(), "rows past the end");

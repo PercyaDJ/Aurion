@@ -13,8 +13,9 @@ Résultat au 23/09/2026 : **tous les tests passent.**
 | Rappel des darks | `tests/dark_reminder_tests.rs` | 3 | rappel servi puis ignoré, disparition quand une série à ces réglages réussit (faux `rpicam-still`), maintien après une série à d'autres réglages |
 | Non-régression | `tests/regression_tests.rs` | 11 | un test par bug corrigé + valeurs de référence de la détection (écart toléré 5 %) |
 | Mise à jour en ligne | `tests/update_tests.rs` | 3 | téléchargement depuis un faux GitHub (curl), fichier non conforme refusé, requêtes invalides, retour arrière |
+| Caméra USB ZWO | `tests/zwo_tests.rs` | 7 | toute la chaîne avec le vrai programme de capture et une fausse bibliothèque ZWO : photo et RAW relus, petites photos et mise au point, capteur carré, poses enchaînées, pannes et leurs conseils, photo abandonnée qui libère la caméra (demande `cc`) |
 | Helper root | `tests/helper_test.sh` | 130 cas | arguments valides et malveillants, commandes générées, crochets ignorés sous sudo |
-| Banc virtuel | `tests/banc/banc.sh` | 7 scénarios | Aurion installé comme sur un Pi (vrai systemd, vrai sudo, vrai helper root ; caméra, Wi-Fi et clé simulés) : nuit avec clé perdue ou en lecture seule, coupure de courant, programme figé, mise à jour depuis la version précédente, retour arrière, clé pleine, Wi-Fi qui rate son démarrage, deux nuits d'expédition sur un faux Pi 5. Sur demande : endurance |
+| Banc virtuel | `tests/banc/banc.sh` | 8 scénarios | Aurion installé comme sur un Pi (vrai systemd, vrai sudo, vrai helper root ; caméra, Wi-Fi et clé simulés) : nuit avec clé perdue ou en lecture seule, coupure de courant, programme figé, mise à jour depuis la version précédente, retour arrière, clé pleine, Wi-Fi qui rate son démarrage, deux nuits d'expédition sur un faux Pi 5, caméra USB ZWO débranchée en pleine nuit. Sur demande : endurance |
 | Image carte SD | `tests/image_test.sh` | 11 contrôles | fabrication de l'image sur une copie factice de Raspberry Pi OS : partition agrandie, système de fichiers sain, Aurion et l'installation au premier démarrage présents, compte de maintenance, SSH désactivé |
 | Installeur | `tests/install_test.sh` | 39 contrôles | installation dans une fausse racine, mise à jour, mode paquet, réparation d'une config invalide, désinstallation |
 | Interface (bout en bout) | `tests/e2e/ui_test.mjs` | 48 étapes | les 8 pages dans Chromium, format téléphone : aucune erreur JavaScript, accueil (vérifications, rappel des darks, dernière nuit, lien RAW), menu simple puis expert, redirection de l'ancien tableau de bord, mot de passe au premier démarrage, réglages enregistrés sur disque, presets, galerie, téléchargements RAW / JPG par nuit, meilleures aurores, darks, mode expédition et format RAW des aurores, lancement de la nuit depuis l'accueil |
@@ -23,7 +24,7 @@ Résultat au 23/09/2026 : **tous les tests passent.**
 | Dépendances | cargo audit | 233 crates | aucune vulnérabilité ; voir AUDIT_SECURITE.md |
 | Couverture | cargo llvm-cov | - | 82,4 % des lignes (mesure de la 1.5.0) |
 
-Total Rust : **413 tests**, dont 50 simulations de nuit qui s'exécutent en environ 2 min (4 cœurs, sans optimisation) grâce au temps virtuel
+Total Rust : **431 tests**, dont 50 simulations de nuit qui s'exécutent en environ 2 min (4 cœurs, sans optimisation) grâce au temps virtuel
 (`tokio::time::pause` : chaque attente de l'orchestrateur avance l'horloge instantanément).
 
 ## Lancer les tests
@@ -63,6 +64,7 @@ AUDIT_SECURITE.md, section 5).
 | Point | Comment le valider |
 |---|---|
 | `rpicam-still` réel (options `--thumb`, `--denoise`, `--awb`, `--raw`) | preview puis courte nuit, vérifier les DNG et la miniature de galerie |
+| Caméra ZWO réelle (USB, couleurs, durée, consommation) | essais 13 à 16 de ESSAIS_JANVIER_2027.md |
 | Hotspot NetworkManager et portail captif | se connecter au Wi-Fi « Aurion » depuis iOS et Android |
 | Montage USB udev + réparation `--fsck` | brancher une clé, débrancher l'alimentation pendant une capture, rebrancher |
 | Économie d'énergie (`config.txt`) | mesurer le courant avec un testeur USB avant / après |

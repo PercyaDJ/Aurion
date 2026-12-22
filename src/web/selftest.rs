@@ -140,8 +140,7 @@ async fn hot_pixel_capture(state: &AppState) -> Result<(crate::core::master_dark
     let out = jpg.to_string_lossy().to_string();
     let shutter = HOT_TEST_SHUTTER_US.to_string();
     let gain = format!("{:.1}", NIGHT_TEST_GAIN);
-    let result = crate::sys::run(
-        "rpicam-still",
+    let result = crate::camera::still(
         &["--nopreview", "-o", &out, "-t", "100", "--shutter", &shutter, "--gain", &gain, "--raw"],
         Duration::from_secs(40),
     )
@@ -215,7 +214,7 @@ async fn night_capture(state: &AppState, config: &crate::core::config::AppConfig
     }
     let timeout = Duration::from_secs(shutter_us.div_ceil(1_000_000) * 3 + 20);
     let start = Instant::now();
-    let result = crate::sys::run("rpicam-still", &args, timeout).await;
+    let result = crate::camera::still(&args, timeout).await;
     let capture_ms = start.elapsed().as_millis() as u64;
     let m = crate::core::rpicam_metadata::read(&meta);
     for f in [&jpg, &dng, &meta] {
@@ -348,8 +347,7 @@ async fn capture_pair(state: &AppState, awb: &str) -> Result<(Vec<u8>, Vec<u8>, 
     }
     let out = jpg.to_string_lossy().to_string();
     let meta_arg = meta.to_string_lossy().to_string();
-    let result = crate::sys::run(
-        "rpicam-still",
+    let result = crate::camera::still(
         &["--nopreview", "-o", &out, "-t", "100", "--shutter", "10000", "--gain", "1", "--awb", awb,
           "--thumb", "320:240:90", "--raw", "--metadata", &meta_arg, "--metadata-format", "json"],
         Duration::from_secs(40),
