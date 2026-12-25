@@ -294,7 +294,7 @@ n'est presque jamais écrite.
 |---|---|
 | Coupure pendant l'écriture d'une photo | fichier temporaire, fsync, renommage, fsync du dossier |
 | Clé « sale » après coupure | `systemd-mount --fsck=yes` à chaque montage |
-| Nuit interrompue (batterie vide, changée) | `night.json` : reprise automatique au redémarrage, bornée à la fin prévue, 3 fois au plus, dans le même dossier de nuit ; fichiers `.part` nettoyés |
+| Nuit interrompue (batterie vide, changée) | `night.json` : reprise automatique au redémarrage, bornée à la fin prévue, sans limite tant qu'elle photographie (3 coupures de suite sinon), dans le même dossier de nuit ; fichiers `.part` nettoyés |
 | Des dizaines de milliers de photos (expédition) | un dossier par nuit ; galerie paginée (1000 images récentes, filtre par nuit) ; estimation de capacité sur un échantillon de la dernière nuit |
 | Démarrage automatique en plein jour | jamais sans heure fiable (téléphone ou horloge matérielle) ; la plage horaire décide de la capture |
 | Horloge fausse après coupure (Pi 4 sans horloge sauvegardée) | réévaluation après la fenêtre de 5 min (le téléphone corrige l'heure s'il se connecte) ; durée reprise plafonnée |

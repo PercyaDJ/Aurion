@@ -315,7 +315,7 @@ mod tests {
         ))
         .unwrap();
         assert_eq!((o.shutter_us, o.gain, o.awb.as_str(), o.raw, o.thumb), (4_000_000, 8.0, "cloudy", true, Some((320, 240))));
-        let focus = crate::core::focus::rpicam_args("/tmp/f.jpg", "daylight", 2_000_000, 16.0);
+        let focus = crate::core::focus::rpicam_args(crate::camera::sensor(), "/tmp/f.jpg", "daylight", 2_000_000, 16.0);
         assert_eq!(Options::parse(&focus).unwrap().roi.as_deref(), Some("0.4,0.4,0.2,0.2"));
         for bad in ["-o a.jpg", "--shutter 5", "-o a.jpg --shutter x", "-o a.jpg --shutter 5 --gain nan", "-o a.jpg --shutter 5 --zoom 2", "-o"] {
             assert!(Options::parse(&args(bad)).unwrap_err().starts_with("asi: "), "{}", bad);

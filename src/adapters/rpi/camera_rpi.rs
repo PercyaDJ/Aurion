@@ -37,9 +37,11 @@ const RESET_EVERY: u32 = 3;
 /// Age above which a photo taken ahead no longer shows the sky of now.
 const MAX_PHOTO_AGE: Duration = Duration::from_secs(10);
 
-/// Half the 4056x3040 sensor in each direction, read in full then reduced by
-/// the ISP: same field of view, same metering, 4 times less to encode.
-const WATCH_SIZE: [&str; 6] = ["--mode", "4056:3040:12:P", "--width", "2028", "--height", "1520"];
+/// Half the sensor in each direction, read in full then reduced by the ISP:
+/// same field of view, same metering, 4 times less to encode.
+fn watch_size(s: &crate::camera::Sensor) -> [String; 6] {
+    ["--mode".into(), s.full_mode(), "--width".into(), (s.width / 2).to_string(), "--height".into(), (s.height / 2).to_string()]
+}
 
 /// Width used when a capture has no EXIF thumbnail and must be decoded.
 const ANALYSIS_MAX_WIDTH: u32 = 640;
@@ -130,7 +132,7 @@ impl CameraRpi {
         cmd.arg("--thumb").arg("320:240:90");
 
         if raw {
-            cmd.arg("--raw");
+            cmd.arg("--raw").args(crate::camera::raw_options());
         }
 
         if self.immediate {
@@ -339,7 +341,7 @@ impl CameraPort for CameraRpi {
     async fn capture_watch(&self, exposure: &ExposureSettings, tmp_dir: &std::path::Path) -> Result<CaptureFrame, CameraError> {
         use std::sync::atomic::Ordering::Relaxed;
         if self.small_watch.load(Relaxed) {
-            match self.take_jpg(exposure, &WATCH_SIZE).await {
+            match self.take_jpg(exposure, &watch_size(crate::camera::sensor()).each_ref().map(String::as_str)).await {
                 Ok(frame) => return Ok(frame),
                 Err(e) => {
                     warn!("CameraRpi: small watch frame refused, back to full size: {}", e);

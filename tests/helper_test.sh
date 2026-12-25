@@ -47,7 +47,7 @@ ko    "$HELPER" set-time 0
 ko    "$HELPER" set-time "1767225600; reboot"
 ko    "$HELPER" set-time 9999999999
 # version (checked by the application)
-has   "6" "$HELPER" version
+has   "7" "$HELPER" version
 
 # app-rollback: a trial version that keeps failing is replaced by the previous one
 APP=$(mktemp -d)
@@ -241,6 +241,21 @@ ok    "$HELPER" mount-usb
 
 # misc
 has   "poweroff" "$HELPER" shutdown
+has   "reboot" "$HELPER" reboot
+
+# ribbon camera (config.txt)
+CAM_ROOT=$(mktemp -d); mkdir -p "$CAM_ROOT/boot/firmware"; CAM_CFG="$CAM_ROOT/boot/firmware/config.txt"
+printf 'arm_64bit=1\ncamera_auto_detect=1\n[cm5]\ndtoverlay=dwc2\n' >"$CAM_CFG"; cp "$CAM_CFG" "$CAM_ROOT/avant"
+ok    env AURION_FAKE_ROOT="$CAM_ROOT" "$HELPER" camera imx283
+ok    env AURION_FAKE_ROOT="$CAM_ROOT" "$HELPER" camera imx283 cam0
+has   "dtoverlay=imx283,cam0" cat "$CAM_CFG"
+has   "camera_auto_detect=0" cat "$CAM_CFG"
+ok    test "$(grep -c imx283 "$CAM_CFG")" = 1
+ok    env AURION_FAKE_ROOT="$CAM_ROOT" "$HELPER" camera auto
+ok    cmp "$CAM_CFG" "$CAM_ROOT/avant"
+ko    env AURION_FAKE_ROOT="$CAM_ROOT" "$HELPER" camera imx999
+ko    env AURION_FAKE_ROOT="$CAM_ROOT" "$HELPER" camera imx283 'cam0;reboot'
+rm -rf "$CAM_ROOT"
 ko    "$HELPER" rm -rf /
 ko    "$HELPER"
 

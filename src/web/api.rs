@@ -341,8 +341,9 @@ pub async fn camera_detected(state: &AppState) -> bool {
     }
     let out = crate::sys::run("rpicam-hello", &["--list-cameras"], Duration::from_secs(15)).await;
     let ok = out.as_ref().map(|o| o.contains("Available cameras") && !o.contains("No cameras")).unwrap_or(false);
-    *state.camera_models.write().await =
-        out.map(|o| crate::core::camera_info::parse_camera_models(&o)).unwrap_or_default();
+    let models = out.map(|o| crate::core::camera_info::parse_camera_models(&o)).unwrap_or_default();
+    crate::camera::set_ribbon(&models);
+    *state.camera_models.write().await = models;
     *state.camera_check.write().await = Some((std::time::Instant::now(), ok));
     ok
 }
@@ -358,15 +359,17 @@ pub fn measured_capture_secs(state: &AppState, config: &AppConfig) -> Option<f64
 
 /// Check of the camera for the home screen: detected, and which sensor.
 pub fn camera_check_for(detected: bool, models: &[String]) -> Check {
-    use crate::core::camera_info::is_hq_camera;
     if !detected {
         return check("camera", "error", "Caméra non détectée",
-            "Débranchez le Raspberry Pi, vérifiez la nappe (sens et loquet) des deux côtés, puis rallumez.");
+            "Éteignez. Caméra ZWO : rebranchez son câble sur un port bleu (USB 3). Caméra à nappe : vérifiez la nappe \
+             (sens et loquet) des deux côtés. Puis rallumez.");
     }
     match models.first() {
-        Some(m) if !is_hq_camera(m) => check("camera", "warn", format!("Caméra {} au lieu de la HQ Camera", m),
+        Some(m) if crate::camera::known_sensor(m).is_none() => check("camera", "warn", format!("Caméra {} au lieu de la HQ Camera", m),
             "Aurion est réglé pour la HQ Camera (capteur IMX477) : gain maximal, taille des RAW, règle NPF et \
              autonomie annoncée peuvent être faux avec cette caméra."),
+        Some(m) if m.to_ascii_lowercase().contains("imx283") => check("camera", "ok", "Caméra IMX283 détectée",
+            "Grand capteur, 20 millions de pixels. Un RAW pèse environ 40 Mo."),
         Some(m) => check("camera", "ok", "Caméra détectée", format!("Capteur {} (HQ Camera).", m)),
         None => check("camera", "ok", "Caméra détectée", ""),
     }
@@ -765,7 +768,7 @@ pub async fn focus_shot(State(state): State<AppState>, body: Option<Json<FocusRe
     let jpeg = if cfg!(feature = "rpi") {
         let tmp = state.paths.tmp_dir.join("aurion_focus.jpg");
         let _ = std::fs::remove_file(&tmp);
-        let args = focus::rpicam_args(&tmp.to_string_lossy(), &awb, shutter_us, gain);
+        let args = focus::rpicam_args(crate::camera::sensor(), &tmp.to_string_lossy(), &awb, shutter_us, gain);
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let timeout = Duration::from_secs(shutter_us.div_ceil(1_000_000) * 3 + 20);
         if let Err(e) = crate::camera::still(&args, timeout).await {

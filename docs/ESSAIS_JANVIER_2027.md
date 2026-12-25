@@ -34,6 +34,7 @@ reste ce qu'il simule : la caméra, le Wi-Fi, la clé USB, l'horloge et la conso
 | 6 | Nuit de 30 min ; à 10 min, arracher la clé ; la rebrancher 5 min plus tard | les photos reprennent dans le même dossier, le bilan signale la perte | V19 |
 | 7 | Même essai, mais rebrancher l'**autre** clé | la nuit continue sur la deuxième clé | nouveau |
 | 8 | Nuit de 1 h ; couper le courant à 20 min ; rebrancher sans téléphone | reprise seule après 5 min, aucune photo illisible | V3, V6 |
+| 8 bis | Pi 4 : juste après l'essai 8, avant d'ouvrir la page, lire l'heure dans le journal | « Horloge en retard après la coupure » si le Pi avait perdu l'heure, et la nuit continue jusqu'à la bonne fin | nouveau |
 | 9 | Ne rien toucher 1 h, aucune page ouverte | Aurion s'éteint seul | nouveau |
 | 10 | Pi 5 : rallumage par l'horloge, étapes 2 à 4 du protocole Pi 5 | « réussi » dans *Diagnostics* | V8 |
 
@@ -54,6 +55,7 @@ reste ce qu'il simule : la caméra, le Wi-Fi, la clé USB, l'horloge et la conso
 | 13 ter | Feuille blanche en plein jour, en RAW | valeurs rouge, vert et bleu notées : elles remplacent les couleurs provisoires de l'ASI294MC | nouveau |
 | 14 | Lancer la vérification d'Aurion, puis ouvrir le RAW dans votre logiciel habituel | *Prêt*, RAW lisible, durée d'une photo notée | nouveau |
 | 15 | Nuit de 30 min ; débrancher la caméra 2 min, la rebrancher | les photos reprennent, le journal parle du câble | nouveau |
+| 15 bis | Nuit de 1 h 30 ; débrancher la caméra 35 min, la rebrancher quand le Wi-Fi revient | un seul redémarrage, reprise dans le même dossier | nouveau |
 | 16 | Une heure sur batterie, puis la même heure avec la HQ Camera | Wh relevés pour les deux caméras | E1 |
 
 Mode d'emploi : [CAMERA_ZWO.md](CAMERA_ZWO.md).

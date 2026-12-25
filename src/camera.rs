@@ -30,6 +30,74 @@ pub struct ZwoCamera {
     pub usb3: bool,
 }
 
+/// A ribbon sensor that Aurion knows.
+#[derive(Debug, PartialEq)]
+pub struct Sensor {
+    /// Name given by libcamera.
+    pub model: &'static str,
+    pub name: &'static str,
+    pub width: u32,
+    pub height: u32,
+    pub pixel_um: f64,
+    /// Size of a RAW before the first one is on the key.
+    dng_bytes: u64,
+    /// Output of a focus shot: the central fifth, one pixel per sensor pixel.
+    pub focus: (u32, u32),
+}
+
+/// The HQ Camera first: it is assumed until the camera answers.
+static SENSORS: [Sensor; 2] = [
+    Sensor {
+        model: "imx477", name: "Raspberry Pi HQ Camera (IMX477)", width: 4056, height: 3040,
+        pixel_um: crate::core::lens::HQ_CAMERA_PIXEL_UM, dng_bytes: 14_000_000, focus: (812, 608),
+    },
+    // Readout mode 0 of the kernel driver (imx283.c): 5472x3648, 12 bits.
+    // Same highest analogue gain as the HQ Camera (x22.5), so same ISO limit.
+    // The DNG of rpicam-still is not compressed: 2 bytes per pixel.
+    Sensor {
+        model: "imx283", name: "Sony IMX283", width: 5472, height: 3648,
+        pixel_um: 2.4, dng_bytes: 40_000_000, focus: (1094, 730),
+    },
+];
+
+static RIBBON: RwLock<Option<&'static Sensor>> = RwLock::new(None);
+
+pub fn known_sensor(model: &str) -> Option<&'static Sensor> {
+    let model = model.to_ascii_lowercase();
+    SENSORS.iter().find(|s| model.contains(s.model))
+}
+
+/// Remember which ribbon camera answered (`rpicam-hello --list-cameras`).
+pub fn set_ribbon(models: &[String]) {
+    if let Some(s) = models.iter().find_map(|m| known_sensor(m)) {
+        *RIBBON.write().unwrap() = Some(s);
+    }
+}
+
+/// The ribbon sensor in use.
+pub fn sensor() -> &'static Sensor {
+    RIBBON.read().unwrap().unwrap_or(&SENSORS[0])
+}
+
+impl Sensor {
+    /// `--mode` of the full sensor, packed on 12 bits.
+    pub fn full_mode(&self) -> String {
+        format!("{}:{}:12:P", self.width, self.height)
+    }
+
+    /// Options of a RAW. On a Raspberry Pi 5 the default (packed) format goes
+    /// through a lossy compression of the image processor (PISP_COMP1 in
+    /// libcamera, `uncompress` in rpicam-apps): ask for whole values instead.
+    pub fn raw_options(&self, pi5: bool) -> Vec<String> {
+        if pi5 { vec!["--mode".into(), format!("{}:{}:12:U", self.width, self.height)] } else { Vec::new() }
+    }
+}
+
+/// Options to add to a RAW of the camera in use.
+pub fn raw_options() -> Vec<String> {
+    if is_zwo() { Vec::new() } else { sensor().raw_options(crate::sys::is_pi5()) }
+}
+
 static ZWO_SEEN: AtomicBool = AtomicBool::new(false);
 static ZWO: RwLock<Option<ZwoCamera>> = RwLock::new(None);
 
@@ -83,7 +151,8 @@ pub fn still_program() -> (&'static str, &'static [&'static str]) {
 /// Take a photo with the options of `rpicam-still`.
 pub async fn still(args: &[&str], timeout: Duration) -> Result<String, String> {
     let (program, first) = still_program();
-    let all: Vec<&str> = first.iter().chain(args).copied().collect();
+    let raw = if args.contains(&"--raw") && !args.contains(&"--mode") { raw_options() } else { Vec::new() };
+    let all: Vec<&str> = first.iter().chain(args).copied().chain(raw.iter().map(String::as_str)).collect();
     crate::sys::run(program, &all, timeout).await.map_err(|e| e.replace("/proc/self/exe", "zwo-still"))
 }
 
@@ -120,22 +189,37 @@ pub fn zwo() -> Option<ZwoCamera> {
 
 /// Pixel pitch of the camera in use, in µm (NPF rule).
 pub fn pixel_um() -> f64 {
-    zwo().map(|z| z.pixel_um).filter(|p| *p > 0.0).unwrap_or(crate::core::lens::HQ_CAMERA_PIXEL_UM)
+    zwo().map(|z| z.pixel_um).filter(|p| *p > 0.0).unwrap_or(sensor().pixel_um)
 }
 
 /// Name written in the calibration files.
 pub fn instrument() -> String {
-    zwo().map(|z| z.name).unwrap_or_else(|| "Raspberry Pi HQ Camera (IMX477)".into())
+    zwo().map(|z| z.name).unwrap_or_else(|| sensor().name.into())
 }
 
 /// Size of a RAW before the first one is on the key.
 pub fn typical_dng_bytes() -> u64 {
-    zwo().map(|z| z.sensor_width as u64 * z.sensor_height as u64 * 2).unwrap_or(14_000_000)
+    zwo().map(|z| z.sensor_width as u64 * z.sensor_height as u64 * 2).unwrap_or(sensor().dng_bytes)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ribbon_sensors() {
+        let s = known_sensor("imx283").unwrap();
+        assert_eq!((s.full_mode().as_str(), s.pixel_um), ("5472:3648:12:P", 2.4));
+        assert_eq!(s.raw_options(true), ["--mode", "5472:3648:12:U"]);
+        assert!(s.raw_options(false).is_empty());
+        for s in &SENSORS {
+            // About a fifth of the sensor, even numbers
+            assert!((s.focus.0 as f64 / s.width as f64 - 0.2).abs() < 0.001 && (s.focus.1 as f64 / s.height as f64 - 0.2).abs() < 0.001);
+            assert!(s.focus.0 % 2 == 0 && s.focus.1 % 2 == 0);
+        }
+        assert!(known_sensor("imx708_wide").is_none());
+        assert_eq!(sensor().model, "imx477", "until a camera answers");
+    }
 
     #[test]
     fn only_zwo_cameras_count() {

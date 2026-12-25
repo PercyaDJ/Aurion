@@ -64,6 +64,12 @@ const SAVE_TIMEOUT: Duration = Duration::from_secs(120);
 pub const KEY_RETRY: Duration = Duration::from_secs(30);
 /// ...then the night stops, rather than emptying the battery for nothing.
 pub const KEY_GIVE_UP: Duration = Duration::from_secs(30 * 60);
+/// Camera silent for this long: the board is restarted, once per night.
+pub const CAMERA_SILENT: Duration = Duration::from_secs(30 * 60);
+/// The night marker notes the time this often (one small file on the SD card).
+const MARKER_EVERY: Duration = Duration::from_secs(5 * 60);
+/// A resumed night that took photos for this long is a good one.
+pub const RESUME_PROVEN: Duration = Duration::from_secs(30 * 60);
 /// Failed photos in a row before the key is unmounted and mounted again.
 pub const KEY_MAX_FAILURES: u32 = 3;
 
@@ -182,12 +188,19 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
             key: KeyWatch::default(),
             report: self.start_report(files_name.as_deref(), resumes),
             report_saved_at: tokio::time::Instant::now(),
+            started_at: tokio::time::Instant::now(),
+            marker_saved_at: tokio::time::Instant::now(),
+            photo_at: tokio::time::Instant::now(),
+            photographed: false,
             dng_bytes: 0,
             raw_for_auroras: false,
         };
         let stop = self.capture_loop(&config, &mut files, &mut night, mode).await;
 
         *self.state.exposure_program.write().await = None;
+        if stop == StopReason::Restart {
+            return Ok(());
+        }
         self.finish_night(&config, files, night, &marker_path, stop).await;
         Ok(())
     }
@@ -344,6 +357,7 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
                 logged_wait = true;
             }
             self.state.expect_progress_within(STEP_BUDGET);
+            self.touch_marker(false);
             sleep(Duration::from_secs(60)).await;
         }
         let start_msg = format!("Plage horaire atteinte - demarrage capture ({} -> {})",
@@ -646,7 +660,8 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
             started_epoch_ms: self.now().timestamp().as_millisecond(),
             ..Default::default()
         });
-        report.resumes = resumes;
+        // The count of the marker starts again once a resumed night works
+        report.resumes = if resumes > 0 { (report.resumes + 1).max(resumes) } else { 0 };
         report.stop = StopReason::Running;
         self.save_report(&mut report);
         report
@@ -709,6 +724,63 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
         true
     }
 
+    /// Note in the night marker that the night is running at this time.
+    /// `proven`: this start took photos for a while, so the count of the
+    /// restarts begins again (it only stops a board that keeps falling).
+    fn touch_marker(&self, proven: bool) {
+        let path = &self.state.paths.night_marker;
+        let Some(mut marker) = NightMarker::load(path) else { return };
+        let now = self.clock.now().as_millisecond();
+        if !proven && marker.seen_epoch_ms.is_some_and(|seen| now - seen < MARKER_EVERY.as_millis() as i64) {
+            return;
+        }
+        marker.seen_epoch_ms = Some(now);
+        if proven {
+            marker.resumes = 0;
+        }
+        if let Err(e) = marker.save(path) {
+            warn!("Orchestrator: cannot update night marker: {}", e);
+        }
+    }
+
+    /// The camera has been silent for [`CAMERA_SILENT`], even after the resets of
+    /// its USB link: restart the board, once per night. The marker resumes
+    /// the night. `false`: already done, or refused.
+    async fn restart_board(&self, files: &mut NightFiles, night: &mut NightLoop) -> bool {
+        let path = &self.state.paths.night_marker;
+        let Some(mut marker) = NightMarker::load(path).filter(|m| !m.rebooted) else { return false };
+        marker.rebooted = true;
+        marker.seen_epoch_ms = Some(self.clock.now().as_millisecond());
+        // Written first: never a loop of restarts
+        if let Err(e) = marker.save(path) {
+            warn!("Orchestrator: no restart, night marker not written: {}", e);
+            return false;
+        }
+        let msg = "Caméra muette depuis 30 min : redémarrage du Raspberry Pi, la nuit reprendra seule";
+        self.log(msg).await;
+        files.text(msg);
+        if let Some(ref mut sl) = files.logger {
+            let _ = sl.flush();
+        }
+        night.report.stop = StopReason::Restart;
+        night.report.camera_failures += night.failures.total();
+        self.save_report(&mut night.report);
+        self.camera.set_pace(Pace::default()).await;
+        let _ = self.storage.sync().await;
+        match self.system.reboot().await {
+            Ok(()) => {
+                self.set_phase(Phase::Shutdown).await;
+                true
+            }
+            Err(e) => {
+                night.report.stop = StopReason::Running;
+                night.report.camera_failures -= night.failures.total();
+                self.log(&format!("Redémarrage impossible ({}) : la nuit continue", e)).await;
+                false
+            }
+        }
+    }
+
     /// Write one file on the key. A key that no longer answers counts as a
     /// failure instead of freezing the night.
     async fn store(&self, path: &str, data: &[u8]) -> bool {
@@ -734,6 +806,11 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
             if night.report_saved_at.elapsed() >= Duration::from_secs(night_report::SAVE_EVERY_SECS) {
                 self.save_report(&mut night.report);
                 night.report_saved_at = tokio::time::Instant::now();
+            }
+
+            if night.marker_saved_at.elapsed() >= MARKER_EVERY {
+                self.touch_marker(night.photographed && night.started_at.elapsed() >= RESUME_PROVEN);
+                night.marker_saved_at = tokio::time::Instant::now();
             }
 
             let now = self.now();
@@ -771,6 +848,7 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
             }
 
             if !self.storage.is_available() || night.key.needs_recovery() {
+                night.photo_at = tokio::time::Instant::now(); // the camera is not asked
                 if !self.recover_key(config, files, night).await {
                     return StopReason::KeyLost;
                 }
@@ -792,8 +870,13 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
                 night.beat.start(capture_started);
             }
             let Some((analysis_frame, raw_frame)) = self.capture(current_phase, wants_raw, &exposure, &mut night.failures, files).await else {
+                if night.photo_at.elapsed() >= CAMERA_SILENT && self.restart_board(files, night).await {
+                    return StopReason::Restart;
+                }
                 continue;
             };
+            night.photo_at = tokio::time::Instant::now();
+            night.photographed = true;
             let capture_ms = capture_started.elapsed().as_millis() as u64;
 
             let sky = self.update_gate(config, files, night).await;
@@ -1441,6 +1524,14 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
     async fn resume_window(&self) -> Option<(NightMarker, ResumePlan)> {
         let path = self.state.paths.night_marker.clone();
         let marker = NightMarker::load(&path)?;
+        // Before any decision on the time (a phone can still correct it)
+        if let Some(seen) = marker.clock_floor(self.clock.now()) {
+            match self.system.set_clock(seen).await {
+                Ok(()) => self.log(&format!("Horloge en retard après la coupure : remise à {}, dernière heure connue de la nuit",
+                    crate::core::time::to_local(seen).strftime("%H:%M"))).await,
+                Err(e) => warn!("Orchestrator: clock behind the interrupted night: {}", e),
+            }
+        }
         let config = self.state.config.read().await.clone();
         let range = TimeRange { start: config.time_range.start, end: config.time_range.end };
         if marker.resume_plan(self.now(), &range).is_none() {
@@ -1698,6 +1789,12 @@ struct NightLoop {
     key: KeyWatch,
     report: NightReport,
     report_saved_at: tokio::time::Instant,
+    started_at: tokio::time::Instant,
+    marker_saved_at: tokio::time::Instant,
+    /// Last answer of the camera (or the start of the night).
+    photo_at: tokio::time::Instant,
+    /// The camera answered since this start.
+    photographed: bool,
     /// Size of the last DNG (0: none yet).
     dng_bytes: u64,
     /// The key fills up: RAW for the auroras only, see [`aurora_reserve_bytes`].
@@ -2544,6 +2641,10 @@ mod tests {
             key: KeyWatch::default(),
             report: NightReport::default(),
             report_saved_at: tokio::time::Instant::now(),
+            started_at: tokio::time::Instant::now(),
+            marker_saved_at: tokio::time::Instant::now(),
+            photo_at: tokio::time::Instant::now(),
+            photographed: false,
             dng_bytes: 0,
             raw_for_auroras: false,
         };
