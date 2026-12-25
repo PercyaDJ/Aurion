@@ -96,7 +96,7 @@ demarrer() { # <paquet> ; CLE : taille de la clé
   local _; for _ in $(seq 30); do dans 'systemctl show-environment' >/dev/null 2>&1 && break; sleep 1; done
   # Journal gardé hors de systemd : lisible même Pi éteint
   dans 'mkdir -p /etc/systemd/journald.conf.d; printf "[Journal]\nStorage=persistent\n" >/etc/systemd/journald.conf.d/banc.conf
-        printf "[Unit]\nDescription=Journal du banc\n[Service]\nExecStart=/bin/sh -c \"exec journalctl -f -n all -o short-iso -u aurion -u aurion-rollback >>/banc/journal.txt\"\n[Install]\nWantedBy=multi-user.target\n" >/etc/systemd/system/banc-journal.service
+        printf "[Unit]\nDescription=Journal du banc\n[Service]\nExecStart=/bin/sh -c \"exec journalctl -f -n all -o short-iso -u aurion -u aurion-rollback -u mnt-capture.mount >>/banc/journal.txt\"\n[Install]\nWantedBy=multi-user.target\n" >/etc/systemd/system/banc-journal.service
         systemctl daemon-reload; systemctl restart systemd-journald; systemctl enable -q --now banc-journal
         truncate -s '"${CLE:-300M}"' /banc/cle.img && mkfs.ext4 -q -E root_owner=$(id -u pi):$(id -g pi) /banc/cle.img && touch /banc/cle-branchee' \
     || rate "préparation du conteneur"
