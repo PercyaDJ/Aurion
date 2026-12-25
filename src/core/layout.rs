@@ -31,6 +31,10 @@ pub const THUMBS_DIR: &str = "thumbs";
 pub const CLEAN_DIR: &str = "PROPRE";
 /// In the name of these files, followed by the number of photos.
 pub const CLEAN_TAG: &str = "_PROPRE";
+/// Same, made on a computer the day after, with the remaining noise removed
+/// (`cli::denoise_photos`). Never on the camera.
+pub const COMPUTER_DIR: &str = "DEBRUITE";
+pub const COMPUTER_TAG: &str = "_DEBRUITE";
 /// Analysis thumbnails of the watch frames (data set), one per minute.
 pub const WATCH_DIR: &str = "watch";
 /// Labels given in the gallery (data set).

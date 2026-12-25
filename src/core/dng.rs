@@ -56,6 +56,7 @@ const TAG_SOFTWARE: u16 = 305;
 const TAG_DATE_TIME: u16 = 306;
 const TAG_EXPOSURE_TIME: u16 = 33434;
 const TAG_ISO: u16 = 34855;
+const TAG_EXIF_IFD: u16 = 34665;
 const TAG_DNG_VERSION: u16 = 50706;
 const TAG_DNG_BACKWARD_VERSION: u16 = 50707;
 const TAG_UNIQUE_CAMERA_MODEL: u16 = 50708;
@@ -723,6 +724,22 @@ fn compress_tiles(pixels: &[u16], width: usize) -> Vec<Vec<u8>> {
             .collect();
         work.into_iter().flat_map(|w| w.join().expect("compression")).collect()
     })
+}
+
+/// ISO and exposure (µs) written in a DNG, in its first directory or in its
+/// EXIF directory.
+pub fn exposure_settings(path: &Path) -> Option<(u32, u64)> {
+    let mut r = BufReader::new(File::open(path).ok()?);
+    let mut head = [0; 8];
+    r.read_exact(&mut head).ok()?;
+    let le = &head[..2] == b"II";
+    let at = [head[4], head[5], head[6], head[7]];
+    let first = if le { u32::from_le_bytes(at) } else { u32::from_be_bytes(at) };
+    let mut tiff = Tiff { r: &mut r, le };
+    let ifd = tiff.read_ifd(first).ok()?;
+    let exif = ifd.first(TAG_EXIF_IFD).and_then(|o| tiff.read_ifd(o as u32).ok());
+    let get = |tag| ifd.first(tag).or_else(|| exif.as_ref()?.first(tag)).filter(|v| *v > 0.0);
+    Some((get(TAG_ISO)? as u32, (get(TAG_EXPOSURE_TIME)? * 1e6).round() as u64))
 }
 
 /// Copy a DNG so that [`DngInfo::write_rows`] can change its rows. Same

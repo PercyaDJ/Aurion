@@ -14,9 +14,12 @@ pub const PASSWORD_MASK: &str = "********";
 /// Minimum Wi-Fi password length enforced by Aurion (WPA2 allows 8).
 pub const MIN_WIFI_PASSWORD_LEN: usize = 10;
 
-/// Write `data` to `path` atomically with the given Unix permissions.
+/// Write `data` to `path` atomically with the given Unix permissions
+/// (ignored on Windows, where only the photo tool runs).
+#[cfg_attr(not(unix), allow(unused_variables))]
 pub fn write_atomic(path: &Path, data: &[u8], mode: u32) -> std::io::Result<()> {
     use std::io::Write;
+    #[cfg(unix)]
     use std::os::unix::fs::OpenOptionsExt;
 
     let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
@@ -24,12 +27,11 @@ pub fn write_atomic(path: &Path, data: &[u8], mode: u32) -> std::io::Result<()> 
     let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
     let tmp = parent.join(format!(".{}.tmp.{}", file_name, std::process::id()));
     {
-        let mut f = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(mode)
-            .open(&tmp)?;
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        options.mode(mode);
+        let mut f = options.open(&tmp)?;
         f.write_all(data)?;
         f.sync_all()?;
     }

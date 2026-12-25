@@ -240,6 +240,7 @@ le format n'ont pas changé.
 | `sessions/AAAA-MM-JJ_HH-MM/JPG/aurora_AAAAMMJJ_HHMMSS_NNNNN[_AURORA].jpg` | JPEG, numéro d'image sur 5 chiffres (continu après une reprise) |
 | `sessions/…/RAW/aurora_….dng` | DNG natifs, même nom que leur JPEG |
 | `sessions/…/PROPRE/aurora_…_PROPREn.dng` | RAW au bruit réduit, `n` photos combinées à la demande (`core::raw_merge`) ; copie du DNG d'origine avec d'autres valeurs de pixels |
+| `sessions/…/DEBRUITE/aurora_…_DEBRUITEn.dng` | même chose, faite sur un ordinateur par `aurion-photo` (`cli::denoise_photos`), puis nettoyée par `core::raw_denoise` ; jamais écrit par la caméra |
 | `sessions/…/JPG/aurora_…_STACK.jpg` | JPEG empilé (si activé) |
 | `sessions/…/thumbs/` | miniatures de galerie |
 | `sessions/…/watch/watch_AAAAMMJJ_HHMMSS.jpg` | vignettes de surveillance (mode *Aurores seulement*), une par minute environ, non listées dans la galerie, incluses dans le ZIP complet de la nuit |

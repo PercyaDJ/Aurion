@@ -27,10 +27,18 @@
 **Moins de bruit sur les plus belles photos** (*Photos*, bouton **Réduire le bruit**)
 - Aurion combine un RAW avec ceux pris juste avant et après (8 au plus) et enregistre **un RAW en plus** dans `PROPRE/`.
   Les originaux ne sont jamais modifiés.
-- Bruit divisé par 3 au mieux avec 9 photos (ciel calculé). Ce qui a bougé, comme un rayon rapide ou une étoile, est
-  repris de la photo choisie : net, avec son bruit d'origine.
-- Se lance à la demande, hors de la nuit, sur une photo ou sur les 10 plus belles aurores. Le master dark aux mêmes
-  réglages est retiré quand il existe. Fonctionne avec toute caméra qui donne des DNG à matrice de Bayer.
+- Le bruit baisse là où rien ne bouge (paysage, ciel calme), par 3 au mieux avec 9 photos. Un rayon, une étoile ou un
+  satellite est repris de la photo choisie : net, avec son bruit d'origine.
+- Le contrôle du mouvement est plus strict que dans la première version, qui effaçait la moitié du détail des rayons
+  fins et faibles sur un petit capteur (ciel calculé).
+- Se lance à la demande, hors de la nuit, sur une photo ou sur les 10 plus belles aurores. Le master dark le plus proche
+  est choisi et dosé tout seul. Fonctionne avec toute caméra qui donne des DNG à matrice de Bayer.
+
+**Débruitage poussé sur ordinateur** (commande `aurion-photo`, Windows compris)
+- Sur les photos choisies après le tri : elle combine les voisines, puis nettoie aussi ce qui a bougé. Bruit des rayons
+  divisé par 4,4, netteté gardée à 98 % (vrais mouvements d'aurore, bruit simulé, grand capteur).
+- Donne un DNG en plus dans `DEBRUITE/`, sans modèle appris ni carte graphique. Mode d'emploi, mesures et limites :
+  [GUIDE_PHOTO.md](docs/GUIDE_PHOTO.md), levier 4.
 
 **Clé trop petite : les aurores d'abord**
 - Quand la clé se remplit, Aurion garde de quoi enregistrer 3 heures d'aurore en RAW (ou la fin de la nuit si elle est plus

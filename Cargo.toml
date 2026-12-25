@@ -4,6 +4,8 @@ version = "1.22.0"
 edition = "2021"
 description = "Aurion — Autonomous aurora camera for Raspberry Pi"
 authors = ["Aurion"]
+# `src/bin/aurion-photo.rs` is the photo tool for a computer
+default-run = "aurion"
 
 [features]
 default = []

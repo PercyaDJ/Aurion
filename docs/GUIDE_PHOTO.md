@@ -114,34 +114,58 @@ de réempiler les DNG de `darks/`.
   disparaître et non se dédoubler.
 
 ### Levier 4 : combiner plusieurs photos
-**Dans Aurion, en RAW** : *Photos*, ouvrir une image, puis **Réduire le bruit** ; ou *Meilleures aurores*, puis **Réduire
-le bruit des 10 premières**. Aurion prend jusqu'à 8 RAW voisins, à 90 secondes au plus et aux mêmes réglages (15 % près),
-et écrit un DNG en plus, `sessions/<nuit>/PROPRE/…_PROPRE9.dng` (le chiffre est le nombre de photos). Les RAW d'origine
-restent tels quels.
+Deux façons, à utiliser après le tri, sur les seules photos choisies. Les RAW d'origine ne sont jamais modifiés.
 
-C'est comme décalquer neuf fois le même dessin : là où les traits se superposent, la moyenne efface les tremblements. Là
-où le modèle a bougé, Aurion ne garde que la photo choisie. Endroit par endroit :
-- ciel calme, lueur lente et paysage sont moyennés : bruit divisé par √N au mieux, soit 3 avec 9 photos ;
-- un rayon rapide, une étoile qui a tourné ou un satellite viennent de la seule photo choisie : nets, avec leur bruit.
+| | Dans la caméra | Sur l'ordinateur |
+|---|---|---|
+| Lancement | *Photos*, puis **Réduire le bruit** (ou les 10 premières de *Meilleures aurores*) | commande `aurion-photo` |
+| Ce qu'elle fait | combine jusqu'à 9 photos voisines | la même chose, puis nettoie ce qui a bougé |
+| Où le bruit baisse | paysage et ciel immobile | partout |
+| Résultat | `PROPRE/…_PROPRE9.dng` | `DEBRUITE/…_DEBRUITE9.dng` |
 
-Sur un ciel calculé, 9 photos, rayon de 20 pixels de large :
+Combiner, c'est décalquer neuf fois le même dessin : là où les traits se superposent, la moyenne efface les tremblements.
+Là où le modèle a bougé (rayon, étoile, satellite), Aurion ne garde que la photo choisie, nette mais avec son bruit.
+L'ordinateur s'occupe de ce reste : dans chaque petit carré, il sépare le motif du grain. Aucun modèle appris, donc aucun
+détail inventé.
 
-| Déplacement entre deux photos | Bruit dans un rayon moyen | dans un rayon fort | dans le ciel autour |
-|---|---|---|---|
-| immobile | divisé par 3,0 | 3,0 | 3,0 |
-| 2 pixels | 2,8 | 1,6 | 3,0 |
-| 10 pixels | 1,9 | 1,3 | 3,0 |
+**Mesures**, 9 photos à 12 s d'écart. Bruit divisé par, et part du détail gardée :
 
-Ces chiffres comptent l'écart total avec l'image exacte, flou compris. **À valider** sur de vraies aurores. Si le grain
-est trop différent entre le rayon et le ciel, débruiter légèrement l'ensemble dans le logiciel de retouche.
+| Scène | Dans la caméra | Sur l'ordinateur |
+|---|---|---|
+| Vrais mouvements d'aurore, grand capteur : rayons | 1,0 et 100 % | 4,4 et 98 % |
+| Ciel calculé, grand capteur : rayons fins | 1,0 et 100 % | 3,0 et 97 % |
+| Ciel calculé, grand capteur : paysage | 2,4 et 100 % | 2,7 et 96 % |
+| Ciel calculé, petit capteur peu lumineux : rayons fins | 1,0 et 100 % | 3,6 et 88 % |
+| Ciel calculé, petit capteur peu lumineux : paysage | 2,8 et 100 % | 5,2 et 78 % |
 
-- Le master dark aux mêmes ISO et pose est retiré s'il existe à moins de 10 °C près. Sans lui, les pixels chauds restent :
-  ils sont au même endroit sur toutes les photos. Faites donc les darks avant.
+Pour les vrais mouvements, la mesure est la netteté des rayons. Ils viennent des images TREx RGB de l'université de Calgary
+([trex-imager-readfile](https://github.com/ucalgary-srs/trex-imager-readfile)). **Le bruit, lui, est simulé** : rien n'a encore
+été essayé sur un vrai RAW d'Aurion.
+
+Sur un petit capteur dans le noir, le nettoyage complet emporte une partie du détail. Baisser alors `--force`.
+
+**La commande** (Windows, Linux ou Mac, sans carte graphique) :
+
+```
+aurion-photo RAW\aurora_….dng [autres photos] [--sortie DOSSIER] [--force 0..100] [--darks DOSSIER] [--refaire] [--json]
+```
+
+- Les photos voisines doivent être dans le même dossier, avec leur nom d'origine : 90 secondes d'écart au plus, mêmes
+  réglages à 15 % près. Une photo seule est nettoyée aussi, avec un résultat moins bon.
+- `--force` : 100 par défaut, 70 garde plus de grain et de détail, 0 combine seulement.
+- `--json` : une ligne par photo, pour un autre logiciel. Code de sortie 1 si une photo a échoué.
+- Pour une image de l'ASI294MC : environ 40 secondes et 600 Mo de mémoire avec 4 cœurs (machine de test, pas un PC réel).
+- DNG à matrice de Bayer seulement. Les CR3 du Canon R6 ne sont pas lus.
+
+**Dans les deux cas** :
+- Le master dark le plus proche est choisi seul : ISO et pose dans un rapport de 1,6 au plus, 10 °C d'écart au plus. Sa
+  force est réglée sur les pixels chauds de la photo. Sans dark, les pixels chauds restent : ils sont au même endroit sur
+  toutes les photos. Faites donc les darks avant.
 - `RAW/` ne change pas : le timelapse et `calibrer.ssf` ne voient pas ces fichiers. Un fichier déjà calibré ne doit pas
   l'être une seconde fois dans Siril.
-- À lancer hors de la nuit. Une nuit ne démarre pas pendant le calcul.
+- Dans la caméra, à lancer hors de la nuit. Une nuit ne démarre pas pendant le calcul.
 
-**Sur ordinateur** :
+**Avec un autre logiciel** :
 Pour une image fixe très propre : empiler 4 à 8 RAW consécutifs dans Sequator ou Siril (le bruit baisse d'environ √N).
 Aurion peut aussi produire un JPEG empilé (`_STACKn.jpg`, réglage *Empilement JPEG*) pour un aperçu immédiat.
 Désactivé par défaut (calcul, mémoire et batterie).

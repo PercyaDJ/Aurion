@@ -21,6 +21,7 @@ pub mod master_dark;
 pub mod stars;
 pub mod align;
 pub mod raw_bin;
+pub mod raw_denoise;
 pub mod raw_merge;
 pub mod siril_script;
 pub mod sky;
