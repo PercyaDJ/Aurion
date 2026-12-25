@@ -655,6 +655,7 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
     /// Write the report next to the config (best effort).
     fn save_report(&self, report: &mut NightReport) {
         report.ended_epoch_ms = self.now().timestamp().as_millisecond();
+        report.spare_camera |= crate::camera::spare_used();
         if let Err(e) = report.save(&self.state.paths.night_report) {
             warn!("Orchestrator: cannot write the night report: {}", e);
         }

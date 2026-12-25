@@ -11,7 +11,7 @@
 set -euo pipefail
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 ICI="$REPO/tests/banc"
-SCENARIOS=(nuit coupure gel maj pleine wifi expedition asi asi_coupure)
+SCENARIOS=(nuit coupure gel maj pleine wifi expedition asi asi_secours asi_coupure)
 [[ $# -gt 0 ]] && SCENARIOS=("$@")
 W=$(mktemp -d)
 IMAGE=aurion-banc
@@ -174,6 +174,23 @@ scenario_asi() {
   attendre 90 "câble rebranché : les photos reprennent" "test \$(find /mnt/capture/sessions -path '*/JPG/*.jpg' | wc -l) -gt $((avant + 3))"
   verifier "un seul programme tient la caméra" 'test $(pgrep -c aurion-asi) -le 1'
   eteint 300
+}
+
+# Caméra USB muette pour de bon, caméra à nappe branchée aussi : elle prend la suite
+scenario_asi_secours() {
+  demarrer neuf
+  camera_usb
+  regler 0.1
+  lancer_nuit
+  dans 'touch /banc/asi/absente'
+  attendre 150 "la caméra à nappe prend la suite" 'grep -q "la caméra à nappe prend les photos" /banc/journal.txt'
+  local avant; avant=$(photos)
+  attendre 60 "les photos continuent" "test \$(find /mnt/capture/sessions -path '*/JPG/*.jpg' | wc -l) -gt $((avant + 3))"
+  verifier "dernière photo : pas de la ZWO" '! grep -qa "ZWO ASI294MC" "$(ls /mnt/capture/sessions/*/JPG/*.jpg | tail -1)"'
+  eteint 400
+  docker start "$C" >/dev/null
+  attendre 90 "rallumé" "curl -fsS http://127.0.0.1:8080/api/status"
+  verifier "bilan : le changement de caméra est signalé" 'curl -fsS http://127.0.0.1:8080/api/night/report | grep -q "caméra à nappe a pris des photos"'
 }
 
 # Caméra USB en RAW, alimentation coupée en pleine nuit : reprise sans téléphone

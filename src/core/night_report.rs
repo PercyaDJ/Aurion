@@ -46,6 +46,8 @@ pub struct NightReport {
     /// Photos taken but not written on the key.
     pub save_failures: u64,
     pub camera_failures: u64,
+    /// The ribbon camera took photos in place of the USB one.
+    pub spare_camera: bool,
     /// The key was lost, then found again.
     pub remounts: u32,
     /// Restarts after a power cut.
@@ -133,6 +135,9 @@ impl NightReport {
             p.push(format!("{} photo{} prise{} mais non enregistrée{}.", self.save_failures,
                 plural(self.save_failures), plural(self.save_failures), plural(self.save_failures)));
         }
+        if self.spare_camera {
+            p.push("La caméra USB ne répondait plus : la caméra à nappe a pris des photos à sa place. Vérifiez le câble USB.".into());
+        }
         if self.camera_failures > 0 {
             p.push(format!("{} prise{} de vue ratée{} : vérifiez la nappe de la caméra si cela se répète.", self.camera_failures,
                 plural(self.camera_failures), plural(self.camera_failures)));
@@ -196,12 +201,12 @@ mod tests {
     #[test]
     fn every_problem_is_told() {
         let r = NightReport {
-            stop: StopReason::KeyLost, photos: 1, save_failures: 3, camera_failures: 1, remounts: 2, resumes: 1,
+            stop: StopReason::KeyLost, photos: 1, save_failures: 3, camera_failures: 1, remounts: 2, resumes: 1, spare_camera: true,
             ..Default::default()
         };
         let v = r.view();
         assert_eq!(v.level, "warn");
-        assert_eq!(v.problems.len(), 5, "{:?}", v.problems);
+        assert_eq!(v.problems.len(), 6, "{:?}", v.problems);
         assert!(v.summary.starts_with("1 photo enregistrée,"));
         // Written while running, never closed: power cut
         assert_eq!(NightReport::default().view().title, "Nuit interrompue");

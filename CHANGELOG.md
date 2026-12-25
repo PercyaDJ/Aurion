@@ -53,6 +53,11 @@
 - Les RAW de la ZWO portent la date de prise de vue avec son fuseau (`DateTimeOriginal`). Leur description passe avant
   l'image : un site web peut lire la caméra et la date sans charger tout le fichier.
 
+**Deux caméras branchées : l'une remplace l'autre**
+- Si la caméra USB ne répond plus après deux réinitialisations (six photos ratées de suite), la caméra à nappe prend la
+  suite. La caméra USB a une nouvelle chance toutes les 30 minutes. Le bilan du matin le dit.
+- Avec une seule caméra branchée, rien ne change. Les images des deux caméras n'ont ni la même taille ni le même cadrage.
+
 **À faire sur le matériel** : vérifié sur un ciel calculé, jamais sur de vraies aurores. Essai 5 bis de la
 [fiche de janvier](docs/ESSAIS_JANVIER_2027.md).
 

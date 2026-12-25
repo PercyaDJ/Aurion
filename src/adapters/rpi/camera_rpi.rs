@@ -1,3 +1,5 @@
+use std::future::Future;
+
 use async_trait::async_trait;
 use tracing::{info, error, warn};
 use tokio::process::Command;
@@ -27,12 +29,7 @@ pub struct CameraRpi {
     pace: std::sync::Mutex<Pace>,
     /// ZWO camera kept open between back to back photos.
     zwo: tokio::sync::Mutex<ZwoSession>,
-    /// Photos of the ZWO camera failed in a row.
-    zwo_failures: std::sync::atomic::AtomicU32,
 }
-
-/// The USB link of a ZWO camera is reset every so many failures in a row.
-const RESET_EVERY: u32 = 3;
 
 /// Age above which a photo taken ahead no longer shows the sky of now.
 const MAX_PHOTO_AGE: Duration = Duration::from_secs(10);
@@ -65,7 +62,7 @@ impl CameraRpi {
             error!("CameraRpi: rpicam-still NOT found: only a USB camera can work");
         }
 
-        Self { connected, isp_denoise: "cdn_hq".into(), awb: "daylight".into(), immediate: false, small_watch: false.into(), pace: Default::default(), zwo: Default::default(), zwo_failures: 0.into() }
+        Self { connected, isp_denoise: "cdn_hq".into(), awb: "daylight".into(), immediate: false, small_watch: false.into(), pace: Default::default(), zwo: Default::default() }
     }
 
     /// Choose the white balance mode (validated by the config).
@@ -143,16 +140,15 @@ impl CameraRpi {
         cmd
     }
 
-    /// Count the failures in a row of a ZWO camera, and reset its USB link
-    /// when it seems stuck.
-    async fn watch_zwo<T>(&self, result: Result<T, CameraError>) -> Result<T, CameraError> {
-        use std::sync::atomic::Ordering::Relaxed;
-        if result.is_ok() {
-            self.zwo_failures.store(0, Relaxed);
-        } else if crate::camera::is_zwo() && (self.zwo_failures.fetch_add(1, Relaxed) + 1).is_multiple_of(RESET_EVERY) {
+    /// Tell [`crate::camera`] how the photo went: it resets the USB link of a
+    /// stuck camera, or changes camera.
+    async fn watched<T>(&self, photo: impl Future<Output = Result<T, CameraError>>) -> Result<T, CameraError> {
+        crate::camera::before_photo();
+        let result = photo.await;
+        if crate::camera::after_photo(result.is_ok()).await {
             self.zwo.lock().await.close().await;
             match crate::camera::reset_zwo().await {
-                Ok(()) => warn!("CameraRpi: USB camera reset after {} failures", RESET_EVERY),
+                Ok(()) => warn!("CameraRpi: USB camera reset"),
                 Err(e) => warn!("CameraRpi: USB camera not reset: {}", e),
             }
         }
@@ -215,7 +211,7 @@ impl CameraRpi {
 
     /// One JPEG, with these extra `rpicam-still` arguments.
     async fn take_jpg(&self, exposure: &ExposureSettings, extra: &[&str]) -> Result<CaptureFrame, CameraError> {
-        self.watch_zwo(self.try_jpg(exposure, extra).await).await
+        self.watched(self.try_jpg(exposure, extra)).await
     }
 
     async fn try_jpg(&self, exposure: &ExposureSettings, extra: &[&str]) -> Result<CaptureFrame, CameraError> {
@@ -351,7 +347,7 @@ impl CameraPort for CameraRpi {
     }
 
     async fn capture_raw(&self, exposure: &ExposureSettings, _tmp_dir: &std::path::Path) -> Result<CaptureFrame, CameraError> {
-        self.watch_zwo(self.try_raw(exposure).await).await
+        self.watched(self.try_raw(exposure)).await
     }
 
     async fn capture_raw_and_jpg(

@@ -76,7 +76,8 @@ assistant range. Le ciel est donc photographié presque sans trou, ce qui rend u
 
 La nuit continue et chaque photo ratée est réessayée, avec des attentes de 30 secondes à 5 minutes entre les séries
 d'essais. Une fois la caméra revenue, les photos reprennent à l'essai suivant. Après trois photos ratées de suite, Aurion réinitialise la liaison
-USB, comme si on débranchait le câble. Le journal dit quoi vérifier : le câble,
+USB, comme si on débranchait le câble. Après six, la caméra à nappe prend la suite si elle est branchée aussi, et la ZWO a une nouvelle
+chance toutes les 30 minutes. Le journal dit quoi vérifier : le câble,
 le port et l'alimentation.
 
 ## Pour les développeurs
