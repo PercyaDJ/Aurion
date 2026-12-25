@@ -24,6 +24,7 @@ reste ce qu'il simule : la caméra, le Wi-Fi, la clé USB, l'horloge et la conso
 | 3 | Créer un mot de passe unique, enregistrer l'étiquette, scanner le QR code avec un autre téléphone | l'autre téléphone rejoint le Wi-Fi sans rien taper | nouveau |
 | 4 | Cocher *Photos de surveillance réduites*, lancer 10 min en *Aurores seulement*, regarder le journal | aucune ligne « small watch frame refused » | V20 |
 | 5 | Objectif vers une lampe forte, puis bouché, 5 min de nuit chacun | l'exposition baisse, puis remonte | nouveau |
+| 5 bis | Pièce sombre, *Toute la nuit*, attendre la pose longue, puis éclairer le haut du cadre en vert (écran de téléphone) 3 min, puis éteindre | dans `event.jsonl`, `exposure_us` à 8 s ou moins sur la photo après la détection, `aurora_detected` reste vrai, pose longue de retour après l'extinction | nouveau |
 
 ## Après-midi : les pannes (environ 2 h 30)
 
