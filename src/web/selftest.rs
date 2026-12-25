@@ -159,9 +159,9 @@ async fn hot_pixel_capture(state: &AppState) -> Result<(crate::core::master_dark
     counted
 }
 
-/// Photos per hour for one photo of `capture_ms` and a pause of `pause_secs`.
-pub fn frames_per_hour(capture_ms: u64, pause_secs: u32) -> f64 {
-    let period = capture_ms as f64 / 1000.0 + pause_secs as f64;
+/// Photos per hour for photos of `capture_ms` at the pace of the settings.
+pub fn frames_per_hour(capture_ms: u64, capture: &crate::core::config::CaptureConfig) -> f64 {
+    let period = capture.period_secs(capture_ms as f64 / 1000.0);
     if period <= 0.0 { 0.0 } else { (3600.0 / period * 10.0).round() / 10.0 }
 }
 
@@ -171,14 +171,15 @@ pub fn analogue_gain_max(requested: f64, reported: Option<f64>) -> Option<f64> {
 }
 
 /// Step of the night photo, from its measure.
-pub fn night_step(n: &NightCapture, pause_secs: u32) -> Step {
+pub fn night_step(n: &NightCapture, capture: &crate::core::config::CaptureConfig) -> Step {
+    let pause_secs = capture.capture_interval_secs;
     let mut detail = format!(
         "Pose de {:.0} s{} : {:.1} s au total, soit environ {:.0} photos par heure{}.",
         n.shutter_us as f64 / 1e6,
         if n.raw { " avec RAW" } else { "" },
         n.capture_ms as f64 / 1000.0,
         n.frames_per_hour,
-        if pause_secs > 0 { format!(" avec {} s de pause", pause_secs) } else { String::new() },
+        if let Some(s) = capture.regular_secs { format!(" (une toutes les {} s)", s) } else if pause_secs > 0 { format!(" avec {} s de pause", pause_secs) } else { String::new() },
     );
     match analogue_gain_max(n.gain_requested, n.analogue_gain) {
         Some(g) => detail.push_str(&format!(
@@ -190,13 +191,18 @@ pub fn night_step(n: &NightCapture, pause_secs: u32) -> Step {
         None => detail.push_str(" Gain analogique maximal non donné par la caméra."),
     }
     detail.push_str(" La place sur la clé est estimée avec cette cadence.");
+    if let Some(s) = capture.regular_secs.filter(|&s| n.capture_ms > s as u64 * 1000) {
+        return step("night", "warn", "Rythme trop rapide pour la caméra", format!(
+            "Une photo prend {:.1} s, plus que les {} s du timelapse régulier : il manquerait des images. Choisissez un rythme plus lent. {}",
+            n.capture_ms as f64 / 1000.0, s, detail));
+    }
     step("night", "ok", "Photo aux réglages de nuit", detail)
 }
 
 /// One photo at the longest exposure of the settings, as the night takes
 /// it (same white balance, denoise, thumbnail, RAW when the format has one).
 async fn night_capture(state: &AppState, config: &crate::core::config::AppConfig) -> Result<NightCapture, String> {
-    let shutter_us = config.exposure.shutter_max_us;
+    let shutter_us = config.longest_shutter_us();
     let raw = night_frames_raw(config.capture.output_format);
     let jpg = state.paths.tmp_dir.join("aurion_selftest_night.jpg");
     let dng = jpg.with_extension("dng");
@@ -225,7 +231,7 @@ async fn night_capture(state: &AppState, config: &crate::core::config::AppConfig
         shutter_us,
         raw,
         capture_ms,
-        frames_per_hour: frames_per_hour(capture_ms, config.capture.capture_interval_secs),
+        frames_per_hour: frames_per_hour(capture_ms, &config.capture),
         gain_requested: NIGHT_TEST_GAIN,
         analogue_gain: m.analogue_gain,
         digital_gain: m.digital_gain,
@@ -474,7 +480,7 @@ pub async fn run_selftest(State(state): State<AppState>, Query(options): Query<S
         }
         match night_capture(&state, &config).await {
             Ok(n) => {
-                steps.push(night_step(&n, config.capture.capture_interval_secs));
+                steps.push(night_step(&n, &config.capture));
                 night = Some(n);
             }
             Err(e) => steps.push(step("night", "warn", "Photo aux réglages de nuit impossible",
@@ -698,15 +704,20 @@ mod tests {
 
     #[test]
     fn night_photo_gives_the_pace_and_the_gain_maximum() {
-        assert_eq!(frames_per_hour(36_000, 0), 100.0);
-        assert_eq!(frames_per_hour(30_000, 10), 90.0);
-        assert_eq!(frames_per_hour(0, 0), 0.0);
+        let mut c = crate::core::config::AppConfig::default().capture;
+        assert_eq!(frames_per_hour(36_000, &c), 100.0);
+        assert_eq!(frames_per_hour(0, &c), 0.0);
+        c.capture_interval_secs = 10;
+        assert_eq!(frames_per_hour(30_000, &c), 90.0);
+        c.regular_secs = Some(12);
+        assert_eq!(frames_per_hour(11_000, &c), 300.0);
+        assert_eq!(frames_per_hour(12_500, &c), 150.0, "too slow: every other beat");
         assert_eq!(analogue_gain_max(32.0, Some(22.26)), Some(22.26));
         assert_eq!(analogue_gain_max(32.0, Some(32.0)), None, "request applied in full");
         assert_eq!(analogue_gain_max(32.0, None), None);
         let n = NightCapture { shutter_us: 30_000_000, raw: true, capture_ms: 36_000, frames_per_hour: 100.0,
             gain_requested: 32.0, analogue_gain: Some(22.26), digital_gain: Some(1.44) };
-        let s = night_step(&n, 0);
+        let s = night_step(&n, &crate::core::config::AppConfig::default().capture);
         assert_eq!(s.level, "ok");
         assert!(s.detail.starts_with("Pose de 30 s avec RAW : 36.0 s au total, soit environ 100 photos par heure."), "{}", s.detail);
         assert!(s.detail.contains("Gain analogique maximal de la caméra : 22.3 (ISO 2226 environ)"), "{}", s.detail);

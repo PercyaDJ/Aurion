@@ -41,6 +41,14 @@ et `event.jsonl` le plafond de pose de chaque image (`shutter_ceiling_us`). Le s
 effet. Les photos d'aurore n'ont pas la même pose que les autres : l'encadré des darks le signale par l'écart minimum
 et maximum ; pour les photos d'aurore, faites aussi une série de darks à leur pose (page *Cadrage*).
 
+**Photos et timelapse la même nuit : le timelapse régulier** (*Réglages photo*). Par défaut, une photo suit l'autre et le
+rythme change avec la pose : une vidéo accélère quand l'aurore arrive. Avec un rythme fixe, c'est un métronome. Pour une
+photo toutes les 12 s :
+- pose de 9 s au plus par ciel calme, 8 à 4 s pendant une aurore ;
+- le saut de luminosité au début d'une aurore tombe à 1,2 IL au plus au gain maximal, contre 2,9 IL depuis une pose de 30 s ;
+- environ 300 photos par heure, soit 4,2 Go par heure avec des RAW de 14 Mo ;
+- le ciel calme reçoit 1,7 IL de lumière en moins par photo qu'à 30 s. Empiler trois ou quatre photos voisines la rend.
+
 ### Levier 3 : darks
 Page *Cadrage (aperçu)*, section *Darks* : bouchon sur l'objectif, la caméra enregistre 10 à 30 poses noires en RAW **aux
 réglages de la dernière preview** (même ISO, même temps de pose), dans `darks/` sur la clé. Soustraites au

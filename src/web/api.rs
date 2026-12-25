@@ -92,7 +92,7 @@ pub async fn get_status(State(state): State<AppState>) -> Json<StatusResponse> {
     if config.exposure.iso_max > 1600 {
         warnings.push("ISO élevé : risque de bruit capteur".into());
     }
-    if crate::core::lens::stars_trail(config.capture.focal_length_mm, config.capture.aperture, config.exposure.shutter_max_us) {
+    if crate::core::lens::stars_trail(config.capture.focal_length_mm, config.capture.aperture, config.longest_shutter_us()) {
         let n = config.capture.aperture.unwrap_or(crate::core::lens::DEFAULT_APERTURE);
         let max = crate::core::lens::npf_max_exposure_s(config.capture.focal_length_mm, n, crate::camera::pixel_um());
         warnings.push(format!("Pose maximale au-delà de la règle NPF ({:.0} s pour cet objectif) : risque d'étoiles filées", max));
@@ -314,8 +314,8 @@ const CAPTURE_OVERHEAD_SECS: f64 = 2.0;
 /// built-in check (`selftest`), exposure included; without it, longest
 /// exposure + [`CAPTURE_OVERHEAD_SECS`].
 pub fn capacity_hours(config: &AppConfig, free_bytes: u64, bytes_per_frame: u64, capture_secs: Option<f64>) -> f64 {
-    let photo = capture_secs.unwrap_or(config.exposure.shutter_max_us as f64 / 1e6 + CAPTURE_OVERHEAD_SECS);
-    let period = config.capture.capture_interval_secs as f64 + photo;
+    let photo = capture_secs.unwrap_or(config.longest_shutter_us() as f64 / 1e6 + CAPTURE_OVERHEAD_SECS);
+    let period = config.capture.period_secs(photo);
     let frames = free_bytes as f64 / bytes_per_frame.max(1) as f64;
     round1(frames * period / 3600.0)
 }
@@ -352,7 +352,7 @@ pub async fn camera_detected(state: &AppState) -> bool {
 pub fn measured_capture_secs(state: &AppState, config: &AppConfig) -> Option<f64> {
     let test = crate::web::selftest::load(&state.paths.selftest).test?;
     let m = test.night_capture?;
-    (m.shutter_us == config.exposure.shutter_max_us && m.raw == crate::web::selftest::night_frames_raw(config.capture.output_format))
+    (m.shutter_us == config.longest_shutter_us() && m.raw == crate::web::selftest::night_frames_raw(config.capture.output_format))
         .then_some(m.capture_ms as f64 / 1000.0)
 }
 
@@ -658,7 +658,7 @@ pub async fn capture_preview(State(state): State<AppState>) -> Response {
     let tmp_path = state.paths.tmp_dir.join("aurion_preview.jpg");
 
     // Same starting point as the night calibration (middle of the range)
-    let mut expo = crate::core::exposure::ExposureController::from_config(&config.exposure);
+    let mut expo = crate::core::exposure::ExposureController::from_config(&config.night_exposure());
     expo.calibration_start();
 
     let mut last: Option<(Vec<u8>, crate::core::models::ExposureSettings)> = None;

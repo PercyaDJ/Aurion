@@ -1372,3 +1372,33 @@ async fn a_wifi_that_failed_at_power_on_is_tried_again() {
     assert_eq!(night.state.current_phase().await, Phase::Arm);
     run.abort();
 }
+
+#[tokio::test(start_paused = true)]
+async fn regular_timelapse_keeps_its_beat_through_an_aurora() {
+    use aurion::core::exposure::AURORA_CEILING_WEAK_US;
+    let (night, _) = setup(|c| {
+        c.capture.regular_secs = Some(12);
+        c.time_range.duration_hours = Some(0.5);
+    });
+    let calib = aurion::core::exposure::CALIBRATION_MAX_FRAMES as usize;
+    let storage = StorageMock::new(night.capture.clone());
+    let camera = CameraMock::with_pattern(SkyPattern::Burst { from: calib + 30, to: calib + 70 }).with_real_exposure();
+    run_night(&night, camera, storage, clock()).await;
+
+    let events = session_events(&night.capture);
+    let run: Vec<&serde_json::Value> = events.iter().filter(|e| e["phase"] == "Run").collect();
+    let shutter = |e: &serde_json::Value| e["exposure_us"].as_u64().unwrap();
+    assert!(run.len() > 120, "{} photos", run.len());
+    assert!(run.iter().all(|e| shutter(e) <= 9_000_000), "every exposure fits the beat");
+    let first = run.iter().position(|e| e["aurora_detected"] == true).expect("aurora detected");
+    assert!(shutter(run[first + 1]) <= AURORA_CEILING_WEAK_US, "still sharp at once");
+    // An event is dated at the end of its photo: take the exposure off
+    let starts: Vec<f64> = run.iter().map(|e| {
+        let t = CivilDateTime::strptime("%Y-%m-%dT%H:%M:%S", e["timestamp"].as_str().unwrap()).unwrap();
+        (t.hour() as f64 * 60.0 + t.minute() as f64) * 60.0 + t.second() as f64 - shutter(e) as f64 / 1e6
+    }).collect();
+    for w in starts.windows(2) {
+        let gap = (w[1] - w[0]).rem_euclid(86_400.0);
+        assert!((gap - 12.0).abs() <= 1.01, "{} s between two photos", gap); // whole seconds in the log
+    }
+}

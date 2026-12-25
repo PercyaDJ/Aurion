@@ -159,6 +159,10 @@ limitée à +3 % / -5 % de lumière par image en capture (+15 % / -20 % en surve
    coup à l'apparition, puis au plus de la limite de vitesse de la phase (`rebalance()`). `detection_gain()` rend cette
    lumière à la copie analysée par le détecteur, pour qu'il ne perde pas l'aurore.
 
+**Timelapse régulier** (`capture.regular_secs`, absent par défaut) : `Beat` cale le début des photos sur une grille fixe et
+`AppConfig::longest_shutter_us()` borne la pose à la période moins `REGULAR_MARGIN_SECS` (3 s), pour la nuit, l'aperçu et
+la vérification. `capture_interval_secs` est alors ignoré.
+
 Champs de configuration (`config/aurion.json`, écrits seulement s'ils diffèrent du défaut, donc format inchangé) :
 `exposure.aurora_priority` (défaut `true`) et `time_range.nautical_start` (défaut `false`, départ de la nuit à -6°
 au lieu de -12° avec « Du crépuscule à l'aube »).

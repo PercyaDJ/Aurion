@@ -265,6 +265,12 @@ pub struct CaptureConfig {
     pub aperture: Option<f64>,
     #[serde(default = "default_capture_interval")]
     pub capture_interval_secs: u32,
+    /// Regular timelapse: one photo every this many seconds, from start to
+    /// start, all night. The exposure is kept short enough to fit (see
+    /// [`AppConfig::longest_shutter_us`]) and `capture_interval_secs` is not
+    /// used. `None`: the exposure sets the pace. Written only when set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub regular_secs: Option<u32>,
     /// Noise reduction applied to the saved JPEG images.
     #[serde(default)]
     pub denoise: DenoiseConfig,
@@ -282,6 +288,21 @@ pub struct CaptureConfig {
     /// then smaller too. Written only when on.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub small_watch: bool,
+}
+
+/// Time kept free in each period of the regular timelapse for the camera
+/// start, the read-out and the writing. Assumed (about 2 s for the camera,
+/// never measured on the HQ Camera): to adjust with the real `capture_ms`.
+pub const REGULAR_MARGIN_SECS: u32 = 3;
+
+impl CaptureConfig {
+    /// Seconds between the starts of two photos that take `photo_secs` each.
+    pub fn period_secs(&self, photo_secs: f64) -> f64 {
+        match self.regular_secs {
+            Some(n) => (photo_secs / n as f64).ceil().max(1.0) * n as f64,
+            None => photo_secs + self.capture_interval_secs as f64,
+        }
+    }
 }
 
 fn default_awb() -> String { "daylight".into() }
@@ -564,6 +585,17 @@ impl AppConfig {
                 "L'intervalle de capture ne peut pas dépasser l'intervalle d'observation".into(),
             ));
         }
+        if let Some(n) = self.capture.regular_secs {
+            if !(8..=60).contains(&n) {
+                return Err(ConfigError::ValidationError("Le rythme régulier doit être entre 8 et 60 secondes".into()));
+            }
+            if self.exposure.shutter_min_us > (n - REGULAR_MARGIN_SECS) as u64 * 1_000_000 {
+                return Err(ConfigError::ValidationError(format!(
+                    "Rythme d'une photo toutes les {} s : la pose minimale doit être de {} s au plus",
+                    n, n - REGULAR_MARGIN_SECS
+                )));
+            }
+        }
         if self.capture.denoise.stack_frames == 1 || self.capture.denoise.stack_frames > 16 {
             return Err(ConfigError::ValidationError(
                 "L'empilement doit être désactivé (0) ou compter entre 2 et 16 images".into(),
@@ -652,6 +684,23 @@ impl AppConfig {
     }
 }
 
+impl AppConfig {
+    /// Longest exposure of the night (µs): the user maximum, shortened when
+    /// a regular timelapse is chosen so that every photo fits its period.
+    pub fn longest_shutter_us(&self) -> u64 {
+        let max = self.exposure.shutter_max_us;
+        self.capture.regular_secs.map_or(max, |n| {
+            max.min(n.saturating_sub(REGULAR_MARGIN_SECS) as u64 * 1_000_000).max(self.exposure.shutter_min_us)
+        })
+    }
+
+    /// Exposure settings with that longest exposure: night, preview and
+    /// darks must all use the same.
+    pub fn night_exposure(&self) -> ExposureConfig {
+        ExposureConfig { shutter_max_us: self.longest_shutter_us(), ..self.exposure.clone() }
+    }
+}
+
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
@@ -698,6 +747,7 @@ impl Default for AppConfig {
                 focal_length_mm: 2.7,
                 aperture: None,
                 capture_interval_secs: 0,
+                regular_secs: None,
                 denoise: DenoiseConfig::default(),
                 awb: default_awb(),
                 immediate: false,
@@ -905,6 +955,7 @@ mod tests {
     fn test_back_to_back_capture_is_the_default() {
         let config = AppConfig::default();
         assert_eq!(config.capture.capture_interval_secs, 0, "no pause: the exposure sets the pace");
+        assert_eq!(config.capture.regular_secs, None);
         assert_eq!(config.capture.output_format, OutputFormat::RawDng, "RAW only by default");
         assert!(config.validate().is_ok());
     }
@@ -1117,5 +1168,25 @@ mod tests {
         config.capture.watch_interval_secs = 10;
         config.capture.capture_interval_secs = 15; // > watch_interval
         assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn regular_timelapse_shortens_the_exposure_to_fit() {
+        let mut c = AppConfig::default();
+        assert_eq!(c.longest_shutter_us(), 30_000_000, "off: the user maximum");
+        assert!(!serde_json::to_string(&c).unwrap().contains("regular_secs"), "older files keep their format");
+        c.capture.regular_secs = Some(12);
+        c.validate().unwrap();
+        assert_eq!(c.longest_shutter_us(), 9_000_000);
+        assert_eq!(c.night_exposure().shutter_max_us, 9_000_000);
+        assert_eq!(c.capture.period_secs(11.0), 12.0);
+        c.exposure.shutter_max_us = 4_000_000;
+        assert_eq!(c.longest_shutter_us(), 4_000_000, "a shorter user maximum stays");
+        c.exposure.shutter_max_us = 30_000_000;
+        c.exposure.shutter_min_us = 10_000_000;
+        assert!(c.validate().is_err(), "the shortest exposure must fit");
+        c.exposure.shutter_min_us = 1_000_000;
+        c.capture.regular_secs = Some(5);
+        assert!(c.validate().is_err());
     }
 }
