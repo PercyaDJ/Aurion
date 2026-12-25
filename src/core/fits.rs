@@ -206,6 +206,49 @@ impl<W: Write> FitsU16Writer<W> {
     }
 }
 
+/// Read a file written by [`FitsU16Writer`] with [`row_order_bottom_up`]:
+/// width, height and values, first row = top of the picture.
+pub fn read_u16_bottom_up(mut input: impl std::io::Read) -> Result<(u32, u32, Vec<u16>), FitsError> {
+    let mut keys = std::collections::HashMap::new();
+    let mut block = [0u8; BLOCK];
+    'header: loop {
+        input.read_exact(&mut block)?;
+        for card in block.as_chunks::<CARD>().0 {
+            let card = String::from_utf8_lossy(card);
+            if card.starts_with("END ") {
+                break 'header;
+            }
+            if let Some((key, value)) = card.split_once("= ") {
+                let value = value.split('/').next().unwrap_or_default().trim().trim_matches('\'').trim();
+                keys.insert(key.trim().to_string(), value.to_string());
+            }
+        }
+        if keys.len() > 1000 {
+            return Err(FitsError::BadValue("END".into()));
+        }
+    }
+    for (key, expected) in [("BITPIX", "16"), ("BZERO", "32768"), ("ROWORDER", "BOTTOM-UP")] {
+        if keys.get(key).map(String::as_str) != Some(expected) {
+            return Err(FitsError::BadValue(key.into()));
+        }
+    }
+    let size = |key: &str| keys.get(key).and_then(|v| v.parse::<u32>().ok()).filter(|n| (1..=65_535).contains(n)).ok_or(FitsError::BadSize);
+    let (w, h) = (size("NAXIS1")?, size("NAXIS2")?);
+    // Grows with the data: a false size cannot reserve memory
+    let mut rows: Vec<u16> = Vec::new();
+    let mut row = vec![0u8; w as usize * 2];
+    for _ in 0..h {
+        input.read_exact(&mut row)?;
+        rows.extend(row.as_chunks::<2>().0.iter().map(|b| u16::from_be_bytes(*b) ^ 0x8000));
+    }
+    let (n, half) = (w as usize, h as usize / 2);
+    let (top, bottom) = rows.split_at_mut(h.div_ceil(2) as usize * n);
+    for (a, b) in top.chunks_exact_mut(n).take(half).zip(bottom.chunks_exact_mut(n).rev()) {
+        a.swap_with_slice(b);
+    }
+    Ok((w, h, rows))
+}
+
 /// UTC date for `DATE-OBS` (`YYYY-MM-DDThh:mm:ss`).
 pub fn date_obs(t: crate::core::time::Timestamp) -> String {
     t.to_zoned_datetime(crate::core::time::TimeZone::UTC).strftime("%Y-%m-%dT%H:%M:%S").to_string()
@@ -226,6 +269,21 @@ mod tests {
             }
         }
         out
+    }
+
+    #[test]
+    fn reads_back_what_it_wrote() {
+        for h in [3u32, 4] {
+            let rows: Vec<Vec<u16>> = (0..h as u16).map(|y| vec![y, 40_000 + y]).collect();
+            let mut w = FitsU16Writer::new(Vec::new(), 2, h, &[Card::str("BAYERPAT", "RGGB", ""), row_order_bottom_up()]).unwrap();
+            for r in rows.iter().rev() {
+                w.write_row(r).unwrap();
+            }
+            let bytes = w.finish().unwrap();
+            assert_eq!(read_u16_bottom_up(&bytes[..]).unwrap(), (2, h, rows.concat()));
+            assert!(read_u16_bottom_up(&bytes[..BLOCK]).is_err(), "cut file");
+        }
+        assert!(read_u16_bottom_up(&[b' '; BLOCK * 2][..]).is_err());
     }
 
     #[test]

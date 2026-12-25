@@ -131,6 +131,27 @@ impl DngInfo {
         }
     }
 
+    /// Overwrite whole rows from `y0` in a copy of this DNG (`rows × width`
+    /// samples), at the place where [`DngReader::read_rows`] reads them.
+    pub fn write_rows<W: Write + Seek>(&self, out: &mut W, y0: u32, pixels: &[u16]) -> std::io::Result<()> {
+        let mut buf = Vec::with_capacity(self.row_bytes() as usize);
+        for (r, row) in pixels.chunks_exact(self.width as usize).enumerate() {
+            let y = y0 + r as u32;
+            let start = self.strip_offsets[(y / self.rows_per_strip) as usize];
+            buf.clear();
+            for &v in row {
+                match (self.bits_per_sample, self.little_endian) {
+                    (8, _) => buf.push(v.min(255) as u8),
+                    (_, true) => buf.extend_from_slice(&v.to_le_bytes()),
+                    (_, false) => buf.extend_from_slice(&v.to_be_bytes()),
+                }
+            }
+            out.seek(SeekFrom::Start(start + (y % self.rows_per_strip) as u64 * self.row_bytes()))?;
+            out.write_all(&buf)?;
+        }
+        Ok(())
+    }
+
     fn row_bytes(&self) -> u64 {
         self.width as u64 * (self.bits_per_sample as u64 / 8)
     }

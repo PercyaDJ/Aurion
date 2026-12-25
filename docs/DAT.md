@@ -239,6 +239,7 @@ le format n'ont pas changé.
 |---|---|
 | `sessions/AAAA-MM-JJ_HH-MM/JPG/aurora_AAAAMMJJ_HHMMSS_NNNNN[_AURORA].jpg` | JPEG, numéro d'image sur 5 chiffres (continu après une reprise) |
 | `sessions/…/RAW/aurora_….dng` | DNG natifs, même nom que leur JPEG |
+| `sessions/…/PROPRE/aurora_…_PROPREn.dng` | RAW au bruit réduit, `n` photos combinées à la demande (`core::raw_merge`) ; copie du DNG d'origine avec d'autres valeurs de pixels |
 | `sessions/…/JPG/aurora_…_STACK.jpg` | JPEG empilé (si activé) |
 | `sessions/…/thumbs/` | miniatures de galerie |
 | `sessions/…/watch/watch_AAAAMMJJ_HHMMSS.jpg` | vignettes de surveillance (mode *Aurores seulement*), une par minute environ, non listées dans la galerie, incluses dans le ZIP complet de la nuit |
@@ -372,6 +373,7 @@ Toutes les routes sont en JSON sauf mention. Les écritures (`POST`, `DELETE`) s
 | `GET /api/gallery/stats`, `/api/gallery/sessions`, `/api/gallery/best` | galerie (sessions avec nombre de RAW) |
 | `GET /api/gallery/labels`, `POST /api/gallery/labels` | étiquettes de toutes les nuits (nom d'image vers étiquette) ; étiqueter une image (`{"filename", "label"}`, `label` vide pour retirer), écrit dans `labels.csv` de sa nuit |
 | `GET /api/gallery/sessions/:name/download[?only=raw\|jpg]` | ZIP d'une nuit, tout, RAW seuls ou JPEG seuls (flux, sans fichier temporaire) |
+| `POST /api/gallery/clean`, `GET /api/gallery/clean` | combiner des RAW voisins pour réduire le bruit (`filenames`, 1 à 50, phase ARM, 202) ; avancement et résultat |
 | `GET /api/gallery/:file`, `/api/gallery/thumbnail/:file` | image, miniature |
 | `POST /api/gallery/delete`, `/api/gallery/download-zip`, `DELETE /api/gallery/sessions/:name` | sélection |
 

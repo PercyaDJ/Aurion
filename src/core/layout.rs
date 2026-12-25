@@ -4,6 +4,7 @@
 //! sessions/2026-01-15_21-00/
 //!     JPG/aurora_20260115_213000_00000.jpg
 //!     RAW/aurora_20260115_213000_00000.dng
+//!     PROPRE/aurora_20260115_213000_00000_PROPRE9.dng   (several photos merged, on demand)
 //!     thumbs/aurora_20260115_213000_00000.jpg
 //!     watch/watch_20260115_213000.jpg   (watch thumbnails, 1.18)
 //!     event.jsonl  session.log  aurores.csv  labels.csv
@@ -25,6 +26,11 @@ pub const SESSIONS_DIR: &str = "sessions";
 pub const JPG_DIR: &str = "JPG";
 pub const RAW_DIR: &str = "RAW";
 pub const THUMBS_DIR: &str = "thumbs";
+/// Less noisy RAW merged from several photos (`core::raw_merge`). Apart from
+/// `RAW/`, which stays the exact sequence of the night (Siril, timelapse).
+pub const CLEAN_DIR: &str = "PROPRE";
+/// In the name of these files, followed by the number of photos.
+pub const CLEAN_TAG: &str = "_PROPRE";
 /// Analysis thumbnails of the watch frames (data set), one per minute.
 pub const WATCH_DIR: &str = "watch";
 /// Labels given in the gallery (data set).
@@ -73,6 +79,17 @@ impl NightLayout {
     }
 }
 
+/// Folder of an image inside its night.
+pub fn image_dir(name: &str) -> &'static str {
+    if name.contains(CLEAN_TAG) {
+        CLEAN_DIR
+    } else if is_raw(name) {
+        RAW_DIR
+    } else {
+        JPG_DIR
+    }
+}
+
 pub fn is_raw(name: &str) -> bool {
     matches!(crate::core::validate::extension_lower(name).as_deref(), Some("dng") | Some("raw"))
 }
@@ -114,7 +131,7 @@ pub fn max_frame_number(night_dir: &Path) -> Option<u64> {
 /// temporary name first). Returns how many were removed.
 pub fn remove_partial_files(dir: &Path) -> usize {
     let mut removed = 0;
-    for d in [dir.to_path_buf(), dir.join(JPG_DIR), dir.join(RAW_DIR), dir.join(THUMBS_DIR)] {
+    for d in [dir.to_path_buf(), dir.join(JPG_DIR), dir.join(RAW_DIR), dir.join(CLEAN_DIR), dir.join(THUMBS_DIR)] {
         for name in file_names(&d) {
             if name.starts_with('.') && name.ends_with(".part") && std::fs::remove_file(d.join(&name)).is_ok() {
                 removed += 1;

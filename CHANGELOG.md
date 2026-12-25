@@ -24,6 +24,14 @@
   ciel calme, une à ceux des aurores. Avant, une seule série à la moyenne des deux, qui ne correspondait à aucune photo.
 - Les darks reprennent les réglages les plus fréquents de la nuit au lieu de la moyenne.
 
+**Moins de bruit sur les plus belles photos** (*Photos*, bouton **Réduire le bruit**)
+- Aurion combine un RAW avec ceux pris juste avant et après (8 au plus) et enregistre **un RAW en plus** dans `PROPRE/`.
+  Les originaux ne sont jamais modifiés.
+- Bruit divisé par 3 au mieux avec 9 photos (ciel calculé). Ce qui a bougé, comme un rayon rapide ou une étoile, est
+  repris de la photo choisie : net, avec son bruit d'origine.
+- Se lance à la demande, hors de la nuit, sur une photo ou sur les 10 plus belles aurores. Le master dark aux mêmes
+  réglages est retiré quand il existe. Fonctionne avec toute caméra qui donne des DNG à matrice de Bayer.
+
 **À faire sur le matériel** : vérifié sur un ciel calculé, jamais sur de vraies aurores. Essai 5 bis de la
 [fiche de janvier](docs/ESSAIS_JANVIER_2027.md).
 

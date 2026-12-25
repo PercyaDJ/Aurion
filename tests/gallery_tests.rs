@@ -300,3 +300,122 @@ async fn delete_in_night_folders() {
     t.server.delete("/api/gallery/sessions/2026-03-05_21-30").await.assert_status_ok();
     assert!(!dir.exists());
 }
+
+/// Night with `n` small RAW photos, 12 s apart, and their event log.
+fn raw_night(t: &common::TestEnv, n: u32) -> std::path::PathBuf {
+    use aurion::core::{denoise::XorShift, dng::{test_dng_bytes, DngLayout}, models::SessionEvent};
+    let dir = t.add_session("2027-03-20_21-00");
+    std::fs::create_dir_all(dir.join("RAW")).unwrap();
+    let mut rng = XorShift::new(1);
+    let mut log = String::new();
+    for i in 0..n {
+        let px: Vec<u16> = (0..64 * 48).map(|_| (356.0 + 12.0 * rng.gaussian()) as u16).collect();
+        let name = format!("aurora_20270320_2130{:02}_{:05}_AURORA.dng", i * 12, i);
+        std::fs::write(dir.join("RAW").join(name), test_dng_bytes(64, 48, &px, &DngLayout::default())).unwrap();
+        let ev = SessionEvent { frame_number: Some(i as u64), iso: 2200, exposure_us: 4_000_000, aurora_score: 1.0 + i as f64, ..Default::default() };
+        log += &format!("{}\n", serde_json::to_string(&ev).unwrap());
+    }
+    std::fs::write(dir.join("event.jsonl"), log).unwrap();
+    dir
+}
+
+async fn clean_done(t: &common::TestEnv) -> Value {
+    for _ in 0..200 {
+        let p: Value = t.server.get("/api/gallery/clean").await.json();
+        if p["running"] == false {
+            return p;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    panic!("merge never finished");
+}
+
+#[tokio::test]
+async fn several_photos_make_a_less_noisy_raw_next_to_the_originals() {
+    let t = common::env();
+    let dir = raw_night(&t, 5);
+    let name = "aurora_20270320_213024_00002_AURORA.dng";
+    let clean = "aurora_20270320_213024_00002_AURORA_PROPRE5.dng";
+    let before = std::fs::read(dir.join("RAW").join(name)).unwrap();
+    assert_eq!(t.server.get("/api/gallery/clean").await.json::<Value>(), Value::Null);
+
+    let res = t.server.post("/api/gallery/clean").json(&json!({"filenames": [name, "aurora_20270320_213024_00099.dng"]})).await;
+    res.assert_status(StatusCode::ACCEPTED);
+    let p = clean_done(&t).await;
+    assert_eq!(p["photos"][0]["filename"], clean);
+    assert!(p["photos"][0]["stats"]["gain"].as_f64().unwrap() > 1.9, "{p}");
+    assert_eq!((p["done"].as_u64(), p["errors"].as_array().unwrap().len()), (Some(2), 1));
+    assert_eq!(std::fs::read(dir.join("RAW").join(name)).unwrap(), before, "original untouched");
+    assert_eq!(std::fs::read_dir(dir.join("RAW")).unwrap().count(), 5, "RAW/ stays the sequence of the night");
+
+    // Listed, downloadable, in the ZIP of the night, not a sixth aurora
+    t.server.get(&format!("/api/gallery/{clean}")).await.assert_status_ok();
+    let sessions: Value = t.server.get("/api/gallery/sessions").await.json();
+    assert_eq!((sessions[0]["image_count"].as_u64(), sessions[0]["aurora_count"].as_u64()), (Some(6), Some(5)));
+    let best: Value = t.server.get("/api/gallery/best").await.json();
+    assert_eq!(best.as_array().unwrap().len(), 5);
+    assert_eq!((&best[2]["dng"], &best[2]["clean"]), (&json!(name), &json!(clean)));
+    let zip = unzip(t.server.get("/api/gallery/sessions/2027-03-20_21-00/download?only=raw").await.as_bytes().to_vec()).await;
+    assert!(zip.iter().any(|(n, _)| n == &format!("2027-03-20_21-00/PROPRE/{clean}")));
+
+    // Asked again: nothing to do. Deleting it leaves the original
+    t.server.post("/api/gallery/clean").json(&json!({"filenames": [name]})).await.assert_status(StatusCode::ACCEPTED);
+    assert_eq!(clean_done(&t).await["photos"][0]["stats"], Value::Null);
+    let del: Value = t.server.post("/api/gallery/delete").json(&json!({"filenames": [clean]})).await.json();
+    assert_eq!(del["deleted"], 1);
+    assert!(dir.join("RAW").join(name).exists() && !dir.join("PROPRE").join(clean).exists());
+}
+
+#[tokio::test]
+async fn the_merge_uses_the_master_dark_of_the_same_settings() {
+    use aurion::core::fits::{row_order_bottom_up, FitsU16Writer};
+    let t = common::env();
+    let dir = raw_night(&t, 3);
+    let log = std::fs::read_to_string(dir.join("event.jsonl")).unwrap();
+    let log: String = log.lines().map(|l| format!("{},\"sensor_temp_c\":7.0}}\n", l.strip_suffix('}').unwrap())).collect();
+    std::fs::write(dir.join("event.jsonl"), log).unwrap();
+    let master = t.capture_dir().join("darks/master");
+    std::fs::create_dir_all(&master).unwrap();
+    // 20 above the black level: removed from every photo
+    let mut w = FitsU16Writer::new(Vec::new(), 64, 48, &[row_order_bottom_up()]).unwrap();
+    for _ in 0..48 {
+        w.write_row(&[276; 64]).unwrap();
+    }
+    let fits = w.finish().unwrap();
+    std::fs::write(master.join("master_dark_ISO2200_4.0s_T40.fits"), &fits).unwrap();
+    let mean = |f: &str| {
+        let mut r = aurion::core::dng::DngReader::open(&dir.join("PROPRE").join(f)).unwrap();
+        let mut px = vec![0; 64 * 48];
+        r.read_rows(0, 48, &mut px).unwrap();
+        px.iter().map(|&v| v as f64).sum::<f64>() / px.len() as f64
+    };
+    let ask = json!({"filenames": ["aurora_20270320_213000_00000_AURORA.dng"]});
+    t.server.post("/api/gallery/clean").json(&ask).await.assert_status(StatusCode::ACCEPTED);
+    let p = clean_done(&t).await;
+    let f = p["photos"][0]["filename"].as_str().unwrap();
+    assert_eq!(p["photos"][0]["dark"], Value::Null, "40 °C dark, photo at 7 °C");
+    assert!((mean(f) - 355.5).abs() < 1.0);
+    std::fs::remove_file(dir.join("PROPRE").join(f)).unwrap();
+
+    std::fs::write(master.join("master_dark_ISO2200_4.0s_T5.fits"), &fits).unwrap();
+    t.server.post("/api/gallery/clean").json(&ask).await.assert_status(StatusCode::ACCEPTED);
+    let p = clean_done(&t).await;
+    assert_eq!(p["photos"][0]["dark"], "master_dark_ISO2200_4.0s_T5.fits");
+    assert!((mean(f) - 335.5).abs() < 1.0);
+}
+
+#[tokio::test]
+async fn the_merge_and_the_night_exclude_each_other() {
+    let t = common::env();
+    raw_night(&t, 3);
+    let ask = json!({"filenames": ["aurora_20270320_213000_00000_AURORA.dng"]});
+    for bad in [json!({"filenames": []}), json!({"filenames": ["../secret.dng"]})] {
+        t.server.post("/api/gallery/clean").json(&bad).await.assert_status(StatusCode::BAD_REQUEST);
+    }
+    *t.state.phase.write().await = aurion::core::models::Phase::Run;
+    t.server.post("/api/gallery/clean").json(&ask).await.assert_status(StatusCode::CONFLICT);
+    *t.state.phase.write().await = aurion::core::models::Phase::Arm;
+    *t.state.clean.lock().unwrap() = Some(aurion::web::gallery::CleanProgress { running: true, ..Default::default() });
+    t.server.post("/api/gallery/clean").json(&ask).await.assert_status(StatusCode::CONFLICT);
+    t.server.post("/api/disconnect").await.assert_status(StatusCode::CONFLICT);
+}

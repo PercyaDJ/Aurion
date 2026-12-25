@@ -206,6 +206,7 @@ USB sur l'ordinateur. Chaque nuit a son dossier :
 sessions/<nuit>/
 ├── RAW/          photos RAW (DNG)
 ├── JPG/          photos JPEG
+├── PROPRE/       RAW au bruit réduit, si vous l'avez demandé
 └── aurores.csv   images avec aurore, de la plus forte à la plus faible
 ```
 

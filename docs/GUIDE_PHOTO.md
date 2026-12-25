@@ -113,7 +113,35 @@ de réempiler les DNG de `darks/`.
   que Siril convertit depuis les DNG. **À valider** sur une vraie nuit : après calibration, les pixels chauds doivent
   disparaître et non se dédoubler.
 
-### Levier 4 : empilement
+### Levier 4 : combiner plusieurs photos
+**Dans Aurion, en RAW** : *Photos*, ouvrir une image, puis **Réduire le bruit** ; ou *Meilleures aurores*, puis **Réduire
+le bruit des 10 premières**. Aurion prend jusqu'à 8 RAW voisins, à 90 secondes au plus et aux mêmes réglages (15 % près),
+et écrit un DNG en plus, `sessions/<nuit>/PROPRE/…_PROPRE9.dng` (le chiffre est le nombre de photos). Les RAW d'origine
+restent tels quels.
+
+C'est comme décalquer neuf fois le même dessin : là où les traits se superposent, la moyenne efface les tremblements. Là
+où le modèle a bougé, Aurion ne garde que la photo choisie. Endroit par endroit :
+- ciel calme, lueur lente et paysage sont moyennés : bruit divisé par √N au mieux, soit 3 avec 9 photos ;
+- un rayon rapide, une étoile qui a tourné ou un satellite viennent de la seule photo choisie : nets, avec leur bruit.
+
+Sur un ciel calculé, 9 photos, rayon de 20 pixels de large :
+
+| Déplacement entre deux photos | Bruit dans un rayon moyen | dans un rayon fort | dans le ciel autour |
+|---|---|---|---|
+| immobile | divisé par 3,0 | 3,0 | 3,0 |
+| 2 pixels | 2,8 | 1,6 | 3,0 |
+| 10 pixels | 1,9 | 1,3 | 3,0 |
+
+Ces chiffres comptent l'écart total avec l'image exacte, flou compris. **À valider** sur de vraies aurores. Si le grain
+est trop différent entre le rayon et le ciel, débruiter légèrement l'ensemble dans le logiciel de retouche.
+
+- Le master dark aux mêmes ISO et pose est retiré s'il existe à moins de 10 °C près. Sans lui, les pixels chauds restent :
+  ils sont au même endroit sur toutes les photos. Faites donc les darks avant.
+- `RAW/` ne change pas : le timelapse et `calibrer.ssf` ne voient pas ces fichiers. Un fichier déjà calibré ne doit pas
+  l'être une seconde fois dans Siril.
+- À lancer hors de la nuit. Une nuit ne démarre pas pendant le calcul.
+
+**Sur ordinateur** :
 Pour une image fixe très propre : empiler 4 à 8 RAW consécutifs dans Sequator ou Siril (le bruit baisse d'environ √N).
 Aurion peut aussi produire un JPEG empilé (`_STACKn.jpg`, réglage *Empilement JPEG*) pour un aperçu immédiat.
 Désactivé par défaut (calcul, mémoire et batterie).

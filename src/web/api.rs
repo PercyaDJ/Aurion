@@ -1312,6 +1312,9 @@ pub(crate) async fn night_blocker(state: &AppState) -> Option<&'static str> {
     if state.online_update_running.load(std::sync::atomic::Ordering::SeqCst) {
         return Some("mise à jour du logiciel en cours");
     }
+    if crate::web::gallery::clean_running(state) {
+        return Some("réduction du bruit en cours dans la galerie : attendez la fin");
+    }
     if state.camera_lock.try_lock().is_err() {
         return Some("caméra occupée (aperçu en cours), réessayez dans quelques secondes");
     }

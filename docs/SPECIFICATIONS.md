@@ -62,6 +62,7 @@ Version couverte : **1.13.0**. Ce document décrit **ce que fait** Aurion (le co
 | F36 | Allumage rapide | hors première installation : le Wi-Fi Aurion démarre avant la clé et les vérifications ; temps mesuré et affiché | `install_test.sh` (démarrage rapide), revue |
 | F37 | Préparer la clé | une clé illisible est signalée avec un bouton ; effacement et formatage exFAT après confirmation (modèle, taille) ; jamais la carte SD ni le disque système | `prepare_usb_key_is_guarded`, `only_usb_disks_are_listed`, `helper_test.sh` |
 | F29 | Autonomie en nuits | l'accueil affiche le nombre de nuits que la clé peut contenir (mode expédition) | `preflight_in_expedition_mode_*` |
+| F38 | Réduire le bruit d'un RAW | à la demande, combine une photo avec ses voisines dans un DNG en plus ; originaux intacts ; ce qui a bougé reste celui de la photo choisie ; jamais pendant une nuit | `noise_goes_down_and_moving_rays_stay_sharp`, `several_photos_make_a_less_noisy_raw_next_to_the_originals`, `the_merge_and_the_night_exclude_each_other` |
 
 ## 4. Règles de gestion
 
