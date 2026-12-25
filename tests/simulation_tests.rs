@@ -1436,3 +1436,81 @@ async fn regular_timelapse_keeps_its_beat_through_an_aurora() {
         assert!((gap - 12.0).abs() <= 1.01, "{} s between two photos", gap); // whole seconds in the log
     }
 }
+
+// ─── The key plugged into an iPad between two nights ───────
+
+/// What a tablet or a computer may leave on a key.
+fn leave_tablet_files(capture: &Path) {
+    for f in [".DS_Store", "._sessions", ".Trashes/501/aurora_20260115_210000_00000.jpg", "sessions/.DS_Store"] {
+        let p = capture.join(f);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, b"tablet").unwrap();
+    }
+}
+
+/// The next evening on the same key: a new night, complete.
+async fn next_evening(night: Night, config: AppConfig) {
+    let tomorrow = Arc::new(TokioClock::new(utc(jiff::civil::date(2026, 1, 16).at(21, 0, 0, 0))));
+    let state = AppState::with_paths(config, night.state.paths.as_ref().clone()).with_system_actions(false);
+    let night = Night { state, system: SystemMock::new(), ..night };
+    run_night(&night, CameraMock::with_pattern(SkyPattern::Dark), StorageMock::new(night.capture.clone()), tomorrow).await;
+    let new: Vec<_> = images(&night.capture).into_iter().filter(|f| f.starts_with("aurora_20260116")).collect();
+    assert!((170..=182).contains(&new.len()), "got {} frames", new.len());
+    assert!(night.capture.join("sessions/2026-01-16_21-00/JPG").is_dir());
+    assert_eq!(report(&night).save_failures, 0);
+    let sessions = aurion::web::gallery::compute_sessions(&night.capture);
+    assert_eq!(sessions[0].name, "2026-01-16_21-00");
+    assert_eq!(sessions[0].image_count, new.len(), "the files of the tablet are not photos");
+}
+
+async fn first_evening() -> (Night, AppConfig) {
+    let (night, config) = setup(|_| {});
+    run_night(&night, CameraMock::with_pattern(SkyPattern::Dark), StorageMock::new(night.capture.clone()), clock()).await;
+    assert!(night.capture.join("sessions/2026-01-15_21-00").is_dir());
+    (night, config)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_night_folder_deleted_on_the_tablet_does_not_stop_the_next_one() {
+    let (night, config) = first_evening().await;
+    std::fs::remove_dir_all(night.capture.join("sessions/2026-01-15_21-00")).unwrap();
+    leave_tablet_files(&night.capture);
+    next_evening(night, config).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_key_emptied_completely_does_not_stop_the_next_night() {
+    let (night, config) = first_evening().await;
+    for e in std::fs::read_dir(&night.capture).unwrap().flatten() {
+        if e.path().is_dir() { std::fs::remove_dir_all(e.path()).unwrap() } else { std::fs::remove_file(e.path()).unwrap() }
+    }
+    next_evening(night, config).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn photos_deleted_one_by_one_leave_a_usable_key() {
+    let (night, config) = first_evening().await;
+    for name in images(&night.capture) {
+        std::fs::remove_file(image_path(&night.capture, &name)).unwrap();
+    }
+    leave_tablet_files(&night.capture);
+    next_evening(night, config).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_interrupted_night_whose_folder_was_deleted_still_resumes() {
+    // Battery empty at 21:30; in the morning its folder is moved to the tablet;
+    // the camera is switched on again before the end of its night
+    let (night, _) = setup(|_| {});
+    let clock = clock();
+    let marker = interrupted_marker(&night, &clock, 0.5, 1.0);
+    let mut m = aurion::core::night::NightMarker::load(&marker).unwrap();
+    m.session = Some("2026-01-15_20-30".into());
+    m.save(&marker).unwrap();
+    leave_tablet_files(&night.capture);
+    let storage = StorageMock::new(night.capture.clone());
+    storage.mount().await.unwrap();
+    let orch = Orchestrator::new(night.state.clone(), CameraMock::with_pattern(SkyPattern::Dark), storage, night.system.clone()).with_clock(clock);
+    tokio::time::timeout(std::time::Duration::from_secs(3 * 3600), orch.run()).await.expect("ends").unwrap();
+    assert!(images(&night.capture).len() > 100, "got {}", images(&night.capture).len());
+}

@@ -43,6 +43,7 @@ reste ce qu'il simule : la caméra, le Wi-Fi, la clé USB, l'horloge et la conso
 |---|---|---|---|
 | 11 | Mesures d'énergie, séries 3 à 6 de [PROTOCOLE_ENERGIE.md](PROTOCOLE_ENERGIE.md) (8 h, un autre jour si besoin) | tableau rempli | E1 |
 | 12 | Une nuit complète dehors, sur batterie, avec les réglages habituels | bilan vert au réveil, Wh relevés | V1, E1 |
+| 12 bis | Le matin : clé sur l'iPad, copie de la nuit vers le SSD, suppression du dossier sur la clé, clé remise dans Aurion | l'accueil montre la place revenue, et une courte nuit s'enregistre | V1 |
 
 ## Si vous avez une caméra ZWO
 

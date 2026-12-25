@@ -47,6 +47,12 @@
 - Les DNG sont compressés sans perte : environ 12 Mo au lieu de 23,5 pour l'ASI294MC (ciels calculés). Chaque pixel revient
   à l'identique, contrôlé avec LibRaw. Les RAW de la HQ Camera, écrits par le Raspberry Pi, ne changent pas.
 
+**La clé se lit sur un iPad ou un ordinateur**
+- Photos effacées sur la tablette, dossier de la nuit supprimé, clé vidée ou fichiers cachés laissés dessus : la nuit
+  suivante démarre et s'enregistre normalement. Quatre cas simulés, à refaire avec un vrai iPad.
+- Les RAW de la ZWO portent la date de prise de vue avec son fuseau (`DateTimeOriginal`). Leur description passe avant
+  l'image : un site web peut lire la caméra et la date sans charger tout le fichier.
+
 **À faire sur le matériel** : vérifié sur un ciel calculé, jamais sur de vraies aurores. Essai 5 bis de la
 [fiche de janvier](docs/ESSAIS_JANVIER_2027.md).
 
