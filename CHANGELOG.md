@@ -19,6 +19,11 @@
 - La vérification d'Aurion prévient si la caméra est trop lente pour le rythme choisi.
 - La marge de 3 secondes par photo est une hypothèse, à régler après la mesure sur le Pi.
 
+**Darks à la pose des aurores**
+- Après une nuit avec aurores, l'accueil lance deux séries de darks à la suite, bouchon en place : une aux réglages du
+  ciel calme, une à ceux des aurores. Avant, une seule série à la moyenne des deux, qui ne correspondait à aucune photo.
+- Les darks reprennent les réglages les plus fréquents de la nuit au lieu de la moyenne.
+
 **À faire sur le matériel** : vérifié sur un ciel calculé, jamais sur de vraies aurores. Essai 5 bis de la
 [fiche de janvier](docs/ESSAIS_JANVIER_2027.md).
 

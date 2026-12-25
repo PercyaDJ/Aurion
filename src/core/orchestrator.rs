@@ -168,7 +168,7 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
             iterations: 0,
             // A resumed night continues the numbering (timelapse order kept)
             frame_number: files.path.as_deref().and_then(layout::max_frame_number).map(|n| n + 1).unwrap_or(0),
-            // Settings of the saved frames: the darks are taken at their average
+            // Settings of the saved frames: the darks are taken at the usual ones
             stats: NightStats::new(),
             last_aurora_at: None,
             failures: CameraFailures::default(),
@@ -1085,7 +1085,7 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
             if let Some(ref mut logger) = files.logger {
                 let _ = logger.log_event(&event);
             }
-            night.stats.add_frame(b.exposure.iso, b.exposure.shutter_us, b.frame.metadata.sensor_temp_c, self.system.temperature_c());
+            night.stats.add_frame(b.exposure.iso, b.exposure.shutter_us, b.detected, b.frame.metadata.sensor_temp_c, self.system.temperature_c());
             night.frame_number += 1;
             saved += 1;
         }
@@ -1119,7 +1119,7 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
         }
         // Sensor temperature from the camera metadata, processor as fallback
         let sensor = shot.raw.map(|r| &r.metadata).unwrap_or(&shot.frame.metadata).sensor_temp_c;
-        night.stats.add_frame(shot.exposure.iso, shot.exposure.shutter_us, sensor, self.system.temperature_c());
+        night.stats.add_frame(shot.exposure.iso, shot.exposure.shutter_us, shot.detected, sensor, self.system.temperature_c());
     }
 
     /// SHUTDOWN: close the logs, write the aurora index, forget or keep the
