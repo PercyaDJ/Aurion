@@ -1,4 +1,4 @@
-# Caméra USB ZWO (ASI585MC et caméras couleur de la même marque)
+# Caméra USB ZWO (ASI294MC, ASI585MC et caméras couleur de la même marque)
 
 > **Jamais essayée sur une vraie caméra.** Le code est testé avec une fausse bibliothèque ZWO. La vraie bibliothèque
 > arm64 se charge, mais aucune photo réelle n'a encore été prise. Essais prévus : [ESSAIS_JANVIER_2027.md](ESSAIS_JANVIER_2027.md).
@@ -24,11 +24,30 @@ même sens : ISO 100 = gain 0 de la caméra, ISO 800 = gain 181 (unités de 0,1 
 
 | Point | Explication |
 |---|---|
-| Couleurs du JPEG | développées par Aurion, avec des valeurs mesurées sur **un autre module** équipé du capteur de l'ASI585MC ([libcamera de will127534](https://github.com/will127534/libcamera)). Le RAW reste la référence |
+| Couleurs du JPEG | développées par Aurion, avec des valeurs mesurées sur **un autre module** équipé du capteur de l'ASI585MC ([libcamera de will127534](https://github.com/will127534/libcamera)). Pour les autres modèles, dont l'ASI294MC, ces mêmes valeurs sont **provisoires** et l'accueil le dit. Le RAW reste la référence : seule sa balance de départ est à reprendre |
 | Balance des blancs *Auto* | identique à *Lumière du jour* : un calcul automatique rendrait grise une aurore verte |
 | Réduction de bruit du processeur d'image | sans effet : il ne voit pas les caméras USB. Celle d'Aurion fonctionne |
 | Niveau de noir | mesuré par une pose très courte, au plus toutes les 20 minutes pour chaque gain |
-| Taille d'un RAW | environ 17 Mo (ASI585MC), 25 Mo (ASI676MC) |
+| Taille d'un RAW | environ 17 Mo (ASI585MC), 23 Mo (ASI294MC), 25 Mo (ASI676MC) |
+
+## ASI294MC (non refroidie)
+
+Chiffres du [manuel ZWO, version 2.2](https://i.zwoastro.com/zwo-website/manuals/ASI294_Manual_EN_V2.2.pdf), sauf mention contraire.
+
+| Point | Valeur | Conséquence dans Aurion |
+|---|---|---|
+| Capteur | 4144 x 2822 pixels de 4,63 µm, 19,2 x 13 mm | règle NPF calculée avec ces pixels |
+| Convertisseur | 14 bits | RAW enregistré avec ses 16 384 niveaux, sans perte |
+| Mode à faible bruit (HCG) | actif dès le gain 120 | commence à **ISO 400** dans Aurion. Mettre 400 en ISO minimal est à essayer : moins de bruit de lecture, mais une pose plus courte reçoit aussi moins de lumière |
+| Consommation | 1,85 W au plus, par l'USB | à mesurer avec le Pi |
+| Température | 40 °C au plus, stockage de -10 à 60 °C. Une [copie du manuel de la version Pro](https://www.manualslib.com/manual/1414452/Zwo-Asi294mc.html?page=6) annonce -5 à 45 °C en marche | le grand froid sort de ces limites : essai dehors nécessaire |
+
+**Place sur la clé** : 23,4 Mo par RAW. Avec une photo toutes les 12 secondes, compter 7 Go par heure, soit 63 Go pour
+9 heures. Une clé de 128 Go tient donc un peu moins de deux nuits de 9 heures (calcul, RAW seul).
+
+**Niveau de noir à contrôler avant de s'y fier.** Aurion le mesure avec une pose de 32 µs. Des
+[utilisateurs de ce capteur](https://www.iceinspace.com.au/forum/archive/index.php/t-210636.html) le disent irrégulier
+sous 3 secondes, surtout entre les gains 120 et 150. ZWO n'en parle pas dans son manuel. Essai 13 bis.
 
 ## Limites actuelles
 

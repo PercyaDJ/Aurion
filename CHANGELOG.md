@@ -37,6 +37,12 @@
   courte). Les photos sans aurore passent alors en JPEG. Avant, la nuit s'arrêtait et une aurore tardive était perdue.
 - Aucune photo n'est effacée ni remplacée. Le bilan du matin donne l'heure du changement.
 
+**Préparation de la ZWO ASI294MC** (capteur 4/3", 14 bits)
+- Toute la chaîne est testée avec une caméra simulée à ses dimensions : RAW 14 bits de 23 Mo, gain, mise au point, câble
+  débranché, coupure de courant puis reprise en RAW. **Aucun essai sur une vraie caméra.**
+- L'accueil prévient que les couleurs du JPEG sont provisoires pour les capteurs jamais mesurés.
+- Fiche, place sur la clé et points à contrôler : [CAMERA_ZWO.md](docs/CAMERA_ZWO.md).
+
 **À faire sur le matériel** : vérifié sur un ciel calculé, jamais sur de vraies aurores. Essai 5 bis de la
 [fiche de janvier](docs/ESSAIS_JANVIER_2027.md).
 
