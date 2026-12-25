@@ -38,7 +38,7 @@ pub const BUNDLE_ASSET: &str = "aurion-update.tar.gz";
 /// `aurion-helper version` this application expects. From version 5 the
 /// helper installs update packages, so it is updated from the phone too;
 /// an older one needs the SD image or the .deb once.
-pub const EXPECTED_HELPER_VERSION: &str = "6";
+pub const EXPECTED_HELPER_VERSION: &str = "7";
 /// First helper version able to install an update package.
 pub const BUNDLE_HELPER_VERSION: u32 = 5;
 /// First helper version owning the application folder: the service only

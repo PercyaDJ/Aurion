@@ -15,6 +15,8 @@
 #   aurion-helper shutdown
 #   aurion-helper mount-usb | umount-usb
 #   aurion-helper usb-add <kernel-name>         (called by the udev rule)
+#   aurion-helper backup-disk <sdX>             (this USB disk receives the copies, never formatted)
+#   aurion-helper backup-mount | backup-umount
 #   aurion-helper app-update <paquet> <sig>     (signed update: application + system files)
 #   aurion-helper app-install <binaire> <sig>   (signed update: application only)
 #   aurion-helper app-confirm                   (the version on trial works)
@@ -38,6 +40,7 @@ DRYRUN="${AURION_HELPER_DRYRUN:-0}"
 
 AURION_USER="aurion"
 MOUNT_POINT="/mnt/capture"
+BACKUP_POINT="/mnt/sauvegarde"
 WEB_PORT="8080"
 WLAN="wlan0"
 AP_IP="192.168.4.1"
@@ -52,7 +55,7 @@ CLIENT_CON=aurion-client
 NM_CON_DIR=/etc/NetworkManager/system-connections
 [[ "$DRYRUN" == "1" ]] && NM_CON_DIR="$RUN_DIR"
 # Bumped when commands change: the application checks it (Diagnostics).
-HELPER_VERSION=6
+HELPER_VERSION=7
 RTC_DIR=/sys/class/rtc/rtc0
 # Dry-run (tests): a fake RTC folder, never the real /sys
 [[ "$DRYRUN" == "1" ]] && RTC_DIR="${AURION_FAKE_RTC:-/nonexistent/aurion-rtc}"
@@ -450,21 +453,99 @@ cmd_usb_add() {
   [[ "$dev" =~ ^sd[a-z]+[0-9]*$ ]] || die "périphérique invalide"
   # Pi booting from a USB SSD: its partitions are never the photo key
   grep -qxF "$(disk_of "$dev")" <<<"$(system_disks)" && die "$dev porte le système : ce n'est pas une clé photo"
-  if [[ "$DRYRUN" != "1" ]] && mountpoint -q "$MOUNT_POINT"; then
-    echo "$MOUNT_POINT déjà monté"; return 0
+  # The backup disk is never the photo key, whichever is plugged in first
+  local point="$MOUNT_POINT"
+  if is_backup_disk "$(disk_of "$dev")"; then
+    [[ "$(fs_uuid "$dev")" == "$(cat "$BACKUP_ID_FILE")" ]] || die "$dev : autre partition du disque de sauvegarde"
+    point="$BACKUP_POINT"
   fi
-  if [[ "$DRYRUN" == "1" ]]; then
-    # Tests: never probe the disks of the machine running them
-    fstype="${AURION_FAKE_FSTYPE:-}"
-  else
-    fstype=$(blkid -o value -s TYPE "/dev/$dev" 2>/dev/null || true)
+  if [[ "$DRYRUN" != "1" ]] && mountpoint -q "$point"; then
+    echo "$point déjà monté"; return 0
   fi
+  fstype=$(fs_type "$dev")
   [[ "$fstype" == "ntfs" ]] && fstype=ntfs3
   opts=$(mount_opts "$fstype") || die "système de fichiers non géré: ${fstype:-inconnu} (formatez la clé en exFAT ou FAT32)"
-  run mkdir -p "$MOUNT_POINT" 2>/dev/null || true
+  run mkdir -p "$point" 2>/dev/null || true
   # --fsck=yes: after a power cut the FAT/exFAT is checked and repaired
   # before being mounted (needs dosfstools / exfatprogs).
-  run systemd-mount --no-block --collect --fsck=yes -t "$fstype" -o "$opts" "/dev/$dev" "$MOUNT_POINT"
+  run systemd-mount --no-block --collect --fsck=yes -t "$fstype" -o "$opts" "/dev/$dev" "$point"
+}
+
+# ─── Backup disk (SSD) ───────────────────────────────────────
+# Its file system identifier, written once the user has chosen the disk.
+
+# Tests: never probe the disks of the machine running them
+fs_type() {
+  if [[ "$DRYRUN" == "1" ]]; then echo "${AURION_FAKE_FSTYPE:-}"
+  else blkid -o value -s TYPE "/dev/$1" 2>/dev/null || true; fi
+}
+fs_uuid() {
+  if [[ "$DRYRUN" == "1" ]]; then cat "${AURION_FAKE_UUIDS:-/nonexistent}/$1" 2>/dev/null || true
+  else blkid -o value -s UUID "/dev/$1" 2>/dev/null || true; fi
+}
+
+# File systems of a whole disk: sda, sda1, sda2…
+volumes_of() {
+  local d
+  for d in "$SYS_BLOCK/$1" "$SYS_BLOCK/$1/$1"[0-9]*; do [[ -e "$d" ]] && echo "${d##*/}"; done
+  return 0
+}
+
+is_backup_disk() {
+  local id v
+  [[ -s "$BACKUP_ID_FILE" ]] || return 1
+  id=$(cat "$BACKUP_ID_FILE")
+  for v in $(volumes_of "$1"); do [[ "$(fs_uuid "$v")" == "$id" ]] && return 0; done
+  return 1
+}
+
+# Keep the largest volume Aurion can write (some disks start with a small
+# system partition). Nothing is written on the disk here.
+cmd_backup_disk() {
+  local dev="${1:-}" v size best="" best_size=0 id seen=""
+  [[ "$dev" =~ ^sd[a-z]$ ]] || die "périphérique invalide"
+  usb_disks | grep -qx "$dev" || die "$dev n'est pas un disque USB"
+  for v in $(volumes_of "$dev"); do
+    seen="$seen $(fs_type "$v")"
+    mount_opts "$(fs_type "$v" | sed 's/^ntfs$/ntfs3/')" >/dev/null || continue
+    size=$(cat "$SYS_BLOCK/$dev/$v/size" 2>/dev/null || cat "$SYS_BLOCK/$v/size" 2>/dev/null || echo 0)
+    (( size > best_size )) && { best="$v"; best_size="$size"; }
+  done
+  [[ -n "$best" ]] || die "Aurion ne sait pas écrire sur ce disque (format$(tr -s ' ' <<<"${seen:- inconnu}")) ; il écrit en exFAT, FAT32 et NTFS. Rien n'a été modifié"
+  id=$(fs_uuid "$best")
+  [[ -n "$id" ]] || die "ce disque n'a pas d'identifiant"
+  # It may have been taken for the photo key: release it first
+  if [[ "$DRYRUN" == "1" || "$(disk_of "$(findmnt -n -o SOURCE "$MOUNT_POINT" 2>/dev/null || true)")" == "$dev" ]]; then
+    cmd_umount_usb >/dev/null
+  fi
+  cmd_backup_umount >/dev/null
+  install -d -m 0755 "${BACKUP_ID_FILE%/*}"
+  printf '%s\n' "$id" >"$BACKUP_ID_FILE.tmp"
+  chmod 0644 "$BACKUP_ID_FILE.tmp"
+  mv "$BACKUP_ID_FILE.tmp" "$BACKUP_ID_FILE"
+  cmd_backup_mount
+  [[ "$DRYRUN" == "1" ]] || cmd_mount_usb >/dev/null 2>&1 || true
+}
+
+cmd_backup_mount() {
+  run udevadm trigger --action=add --subsystem-match=block
+  run udevadm settle --timeout=10 || true
+  [[ "$DRYRUN" == "1" ]] && return 0
+  for _ in $(seq 1 20); do
+    mountpoint -q "$BACKUP_POINT" && { echo "disque monté sur $BACKUP_POINT"; return 0; }
+    sleep 1
+  done
+  die "le disque de sauvegarde n'est pas monté"
+}
+
+cmd_backup_umount() {
+  if [[ "$DRYRUN" != "1" ]] && ! findmnt -n "$BACKUP_POINT" >/dev/null; then
+    echo "disque déjà retiré"; return 0
+  fi
+  run timeout 60 sync || true
+  if have systemd-umount && run systemd-umount "$BACKUP_POINT"; then return 0; fi
+  # Never "-l" here: the user is about to unplug it
+  run umount "$BACKUP_POINT"
 }
 
 cmd_mount_usb() {
@@ -530,6 +611,7 @@ cmd_usb_format() {
   local dev="${1:-}" count root_src
   [[ "$dev" =~ ^sd[a-z]$ ]] || die "périphérique invalide"
   usb_disks | grep -qx "$dev" || die "$dev n'est pas une clé USB"
+  is_backup_disk "$dev" && die "$dev est ton disque de sauvegarde : jamais effacé"
   count=$(usb_disks | wc -l)
   (( count == 1 )) || die "branchez une seule clé USB pendant la préparation"
   if [[ "$DRYRUN" == "1" ]]; then root_src="${AURION_FAKE_ROOTDEV:-/dev/mmcblk0p2}"; else root_src=$(findmnt -n -o SOURCE /); fi
@@ -565,6 +647,7 @@ OLD_STATE_DIR="$SYS_ROOT/var/lib/aurion"
 # Oldest version the helper accepts to install: before it, the service could
 # become root. A signed but older package must not bring that back.
 MIN_VERSION="1.21.0"
+BACKUP_ID_FILE="$STATE_DIR/disque-sauvegarde"
 KEYS_DIR="$SYS_ROOT/usr/local/share/aurion/keys"
 MAX_BUNDLE_BYTES=$((64 * 1024 * 1024))
 # System files an update may replace: saved before, put back by app-rollback
@@ -825,6 +908,9 @@ case "$cmd" in
   usb-add)       cmd_usb_add "$@" ;;
   mount-usb)     cmd_mount_usb ;;
   umount-usb)    cmd_umount_usb ;;
+  backup-disk)   cmd_backup_disk "$@" ;;
+  backup-mount)  cmd_backup_mount ;;
+  backup-umount) cmd_backup_umount ;;
   usb-format)    cmd_usb_format "$@" ;;
   app-update)    cmd_app_update "$@" ;;
   app-install)   cmd_app_install "$@" ;;

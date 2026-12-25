@@ -47,7 +47,7 @@ ko    "$HELPER" set-time 0
 ko    "$HELPER" set-time "1767225600; reboot"
 ko    "$HELPER" set-time 9999999999
 # version (checked by the application)
-has   "6" "$HELPER" version
+has   "7" "$HELPER" version
 
 # app-rollback: a trial version that keeps failing is replaced by the previous one
 APP=$(mktemp -d)
@@ -238,6 +238,32 @@ ko    "$HELPER" usb-add "mmcblk0p2"
 ko    env AURION_FAKE_FSTYPE=vfat AURION_FAKE_ROOTDEV=/dev/sda2 "$HELPER" usb-add sda1   # boot partition of a USB SSD
 has   "systemd-mount" env AURION_FAKE_FSTYPE=exfat AURION_FAKE_ROOTDEV=/dev/sda2 "$HELPER" usb-add sdb1
 ok    "$HELPER" mount-usb
+
+# Backup disk (SSD): recognised by its identifier, mounted apart, never erased
+SB=$(mktemp -d); mkdir -p "$SB/block" "$SB/uuid"
+for d in sda:1-1:host0 sdb:1-2:host1; do IFS=: read -r n u h <<<"$d"; mkdir -p "$SB/dev/usb1/$u/$h/block/$n"; ln -s "$SB/dev/usb1/$u/$h/block/$n" "$SB/block/$n"; done
+mkdir -p "$SB/block/sda/sda1" "$SB/block/sdb/sdb1" "$SB/block/sdb/sdb2"
+echo 250000000 >"$SB/block/sda/sda1/size"; echo 400000 >"$SB/block/sdb/sdb1/size"; echo 4000000000 >"$SB/block/sdb/sdb2/size"
+echo CLE1-0001 >"$SB/uuid/sda1"; echo EF10-0002 >"$SB/uuid/sdb1"; echo 55D0-0003 >"$SB/uuid/sdb2"
+sv() { env AURION_FAKE_ROOT="$SB/root" AURION_FAKE_SYSBLOCK="$SB/block" AURION_FAKE_UUIDS="$SB/uuid" AURION_FAKE_FSTYPE="${FS:-exfat}" "$HELPER" "$@"; }
+has   "/dev/sdb2 /mnt/capture" sv usb-add sdb2          # not chosen yet: a key like any other
+ko    sv backup-disk "sdb; reboot"
+ko    sv backup-disk mmcblk0
+export FS=apfs; ko sv backup-disk sdb; has "apfs" sv backup-disk sdb; unset FS
+ok    test ! -e "$SB/root/var/lib/aurion-systeme/disque-sauvegarde"
+hasnt "mkfs" sv backup-disk sdb
+hasnt "wipefs" sv backup-disk sdb
+ok    test "$(cat "$SB/root/var/lib/aurion-systeme/disque-sauvegarde")" = 55D0-0003   # the large volume
+has   "/dev/sdb2 /mnt/sauvegarde" sv usb-add sdb2
+hasnt "/mnt/capture" sv usb-add sdb2
+ko    sv usb-add sdb1                                    # its small system volume is not a key
+has   "/dev/sda1 /mnt/capture" sv usb-add sda1
+rm "$SB/block/sda"
+has   "jamais effacé" sv usb-format sdb
+hasnt "mkfs" sv usb-format sdb
+has   "systemd-umount /mnt/sauvegarde" sv backup-umount
+ok    sv backup-mount
+rm -rf "$SB"
 
 # misc
 has   "poweroff" "$HELPER" shutdown

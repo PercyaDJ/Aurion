@@ -26,6 +26,7 @@ pub mod siril_script;
 pub mod sky;
 pub mod labels;
 pub mod focus;
+pub mod backup;
 pub mod camera_info;
 pub mod lens;
 pub mod ljpeg;

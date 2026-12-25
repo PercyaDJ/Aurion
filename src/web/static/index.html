@@ -111,6 +111,9 @@
                 <div id="wifiQrPanel"></div>
             </section>
 
+            <!-- SSD branché au logement : copie des nuits -->
+            <section class="card" id="backupCard" hidden></section>
+
             <!-- Vérification complète du matériel (autotest) -->
             <section class="card" id="selftestCard">
                 <div class="card-header">
@@ -709,6 +712,9 @@
         loadDarkReminder();
         loadNightReport();
         aurionPoll(loadPreflight, 10000);
+        const showBackup = () => aurionBackupCard(document.getElementById('backupCard'), false);
+        showBackup();
+        aurionPoll(showBackup, 5000);
     </script>
     <script src="/js/toast.js"></script>
 </body>

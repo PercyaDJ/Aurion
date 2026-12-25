@@ -133,6 +133,93 @@ async function aurionPrepareUsbKey(onDone) {
     }
 }
 
+// ─── Copie des nuits sur le SSD ────────────────────────────
+// Carte commune à l'accueil et à la page Stockage. Choisi une fois, le SSD est
+// reconnu : le brancher suffit, la copie démarre seule.
+async function aurionBackupCard(card, always) {
+    let b;
+    try { b = await (await fetch('/api/backup')).json(); } catch (_) { return; }
+    const others = b.disks.filter(d => d.name !== b.key_disk);
+    const offer = !b.mounted && (b.disks.length > 1 || (always && others.length > 0));
+    card.hidden = !(always || b.mounted || b.running || offer);
+    if (card.hidden) return;
+    const go = n => (n / 1e9).toFixed(n < 1e10 ? 1 : 0) + ' Go';
+    const left = b.nights.reduce((n, x) => n + x.files - x.saved, 0);
+    const nights = b.nights.filter(n => n.name !== 'darks');
+    const ready = nights.filter(n => n.saved === n.files).length;
+    let badge = ['', ''], text, percent = null;
+    if (b.running) {
+        const p = b.progress;
+        badge = ['En cours', 'badge-warning'];
+        percent = p.bytes_total ? Math.floor(p.bytes_done * 100 / p.bytes_total) : 0;
+        text = `${p.files_done} fichiers sur ${p.files_total}, ${go(p.bytes_done)} sur ${go(p.bytes_total)}. `
+            + (p.auroras_left ? `Aurores d'abord : encore ${p.auroras_left}.` : 'Toutes les aurores sont déjà en sécurité.');
+    } else if (b.mounted && b.result === 'ok' && !left) {
+        badge = ['Vérifiée', 'badge-ok'];
+        text = nights.length
+            ? `${nights.length} nuit(s) copiée(s) et relue(s) sur le SSD. Vous pouvez vider la clé, puis retirer le SSD.`
+            : 'Tout est sur le SSD, la clé est vide.';
+    } else if (b.mounted && b.result === 'full') {
+        badge = ['SSD plein', 'badge-danger'];
+        text = 'Le SSD est plein : il reste ' + left + ' fichier(s) à copier. Rien n\'a été effacé.';
+    } else if (b.mounted && b.result === 'error') {
+        badge = ['À vérifier', 'badge-danger'];
+        text = `${left || b.errors.length} fichier(s) non copié(s), toujours sur la clé : ${b.errors.slice(0, 2).join(' ; ')}`;
+    } else if (b.mounted) {
+        text = b.result === 'stopped' ? 'Copie arrêtée : elle reprendra où elle en était.' : 'SSD branché : la copie va démarrer.';
+    } else if (offer) {
+        text = 'Quel disque reçoit la copie des nuits ? À choisir une seule fois. Rien n\'y est effacé.';
+    } else {
+        text = 'Au logement, sur secteur, branchez votre SSD : les nuits y sont copiées et relues toutes seules, les plus belles aurores d\'abord.';
+    }
+    card.replaceChildren();
+    const add = (parent, tag, cls, txt) => {
+        const e = document.createElement(tag);
+        if (cls) e.className = cls;
+        if (txt) e.textContent = txt;
+        parent.appendChild(e);
+        return e;
+    };
+    const head = add(card, 'div', 'card-header');
+    add(head, 'span', 'card-title', 'Copie sur le SSD');
+    if (badge[0]) add(head, 'span', 'badge ' + badge[1], badge[0]);
+    if (percent !== null) add(add(card, 'div', 'progress-bar'), 'div', 'progress-fill ok').style.width = percent + '%';
+    add(card, 'p', 'muted small', text);
+    if (b.mounted && /^ntfs/.test(b.filesystem || '')) {
+        add(card, 'p', 'muted small', 'Ce SSD est en NTFS : votre PC le lit, un iPad ne le liste pas.');
+    }
+    const actions = add(card, 'div', 'row-actions wrap');
+    const button = (label, cls, url, body, question, done) => {
+        const el = add(actions, 'button', 'btn ' + cls, label);
+        el.addEventListener('click', async () => {
+            if (question && !confirm(question)) return;
+            el.disabled = true;
+            try {
+                const res = await apiFetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+                const r = (res.headers.get('content-type') || '').includes('json') ? await res.json() : null;
+                showToast(done(r), r && r.kept && r.kept.length ? 'error' : 'success');
+            } catch (e) { showToast(e.message, 'error'); }
+            aurionBackupCard(card, always);
+        });
+    };
+    if (offer) {
+        for (const d of b.disks) {
+            const label = `${d.model || d.name} (${go(d.size_bytes)})`;
+            button(label + (d.name === b.key_disk ? ', sert de clé' : ''), 'btn-outline', '/api/backup/disk', { device: d.name },
+                `Copier les nuits sur ${label} ?\n\nRien n'y est effacé ni formaté. Aurion y crée un dossier « Aurion ».`,
+                () => 'SSD reconnu : la copie démarre');
+        }
+    } else if (b.mounted && !b.running) {
+        if (ready) {
+            button(`Vider la clé (${ready} nuit${ready > 1 ? 's' : ''})`, 'btn-primary', '/api/backup/clear', { confirm: 'VIDER' },
+                `Effacer de la clé ${ready} nuit(s) copiée(s) et vérifiée(s) sur le SSD ?\n\nLes photos restent sur le SSD.`,
+                r => r.kept.length ? `Gardé sur la clé : ${r.kept[0]}` : 'Clé vidée, prête pour ce soir');
+        }
+        if (left || b.result !== 'ok') button('Copier maintenant', 'btn-outline', '/api/backup/start', null, null, () => 'Copie lancée');
+    }
+    if (b.mounted) button('Retirer le SSD', 'btn-outline', '/api/backup/eject', null, null, () => 'Vous pouvez débrancher le SSD');
+}
+
 // ─── Résultat d'une mise à jour ────────────────────────────
 // Après une mise à jour, le téléphone se reconnecte au Wi-Fi Aurion : la
 // première page ouverte affiche le résultat (validée ou retour arrière), avec

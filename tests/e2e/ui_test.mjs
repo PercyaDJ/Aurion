@@ -690,6 +690,45 @@ try {
     assert((await page.textContent('#prepareKeyBtn')).includes('efface'), 'the button says it erases');
   });
 
+  await step('copie sur le SSD : choix du disque, avancement, clé vidée après vérification', async () => {
+    const base0 = {
+      running: false, result: null, errors: [], nights: [], mounted: false, free_gb: null, filesystem: null, key_disk: 'sda',
+      progress: { files_total: 0, files_done: 0, bytes_total: 0, bytes_done: 0, auroras_left: 0 },
+      disks: [{ name: 'sda', size_bytes: 128e9, model: 'SanDisk Ultra' }, { name: 'sdb', size_bytes: 2e12, model: 'Portable <SSD>' }],
+    };
+    let answer = base0;
+    const posts = [];
+    await page.route('**/api/backup**', async route => {
+      const req = route.request();
+      if (req.method() === 'GET') return route.fulfill({ json: answer });
+      posts.push(req.url().split('/api/')[1] + ' ' + req.postData());
+      if (req.url().endsWith('/clear')) return route.fulfill({ json: { nights: 1, kept: [] } });
+      return route.fulfill({ status: 200, body: '' });
+    });
+    await page.goto(base + '/index.html');
+    await page.waitForSelector('#backupCard button');
+    assert((await page.textContent('#backupCard')).includes('Portable <SSD> (2000 Go)'), 'disk name and size');
+    answer = { ...base0, mounted: true, filesystem: 'exfat', running: true,
+      progress: { files_total: 200, files_done: 50, bytes_total: 4e9, bytes_done: 1e9, auroras_left: 0 } };
+    await page.click('#backupCard button:has-text("Portable")');
+    await page.waitForFunction(() => document.getElementById('backupCard').textContent.includes('50 fichiers sur 200'));
+    assert(posts[0] === 'backup/disk {"device":"sdb"}', posts[0]);
+    assert(await page.locator('#backupCard button:has-text("Vider")').count() === 0, 'no emptying during the copy');
+    answer = { ...answer, running: false, result: 'ok',
+      nights: [{ name: '2027-03-20_21-00', files: 200, saved: 200, bytes: 4e9, auroras: 12 }] };
+    await page.waitForSelector('#backupCard button:has-text("Vider la clé (1 nuit)")', { timeout: 15000 });
+    if (process.env.AURION_SHOT) await page.locator('#backupCard').screenshot({ path: process.env.AURION_SHOT });
+    await page.click('#backupCard button:has-text("Vider la clé")');
+    await page.waitForSelector('.toast.success:has-text("Clé vidée")');
+    assert(posts[1] === 'backup/clear {"confirm":"VIDER"}', posts[1]);
+    // One file missing: nothing to empty
+    answer = { ...answer, result: 'error', errors: ['x : lecture'], nights: [{ ...answer.nights[0], saved: 199 }] };
+    await page.goto(base + '/storage.html');
+    await page.waitForFunction(() => document.getElementById('backupCard').textContent.includes('1 fichier(s) non copié(s)'));
+    assert(await page.locator('#backupCard button:has-text("Vider")').count() === 0, 'incomplete night stays');
+    await page.unroute('**/api/backup**');
+  });
+
   await step('diagnostics : version affichée et mise à jour depuis GitHub', async () => {
     await page.goto(base + '/diagnostics.html');
     await page.waitForFunction(() => /^\d+\.\d+\.\d+/.test(document.getElementById('sysVersion').textContent));

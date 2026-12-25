@@ -264,6 +264,9 @@ async fn main() -> anyhow::Result<()> {
                 std::time::Duration::from_secs(aurion::web::update::TRIAL_CONFIRM_SECS),
             ));
 
+            // A backup disk (SSD) plugged in: the nights are copied to it
+            tokio::spawn(aurion::web::backup::watch(state.clone()));
+
             // The night runs in its own task: its image processing and key
             // writes never hold up the web server nor the systemd watchdog
             // (all used to share one task).

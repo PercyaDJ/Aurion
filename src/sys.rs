@@ -118,6 +118,21 @@ fn is_writable(path: &Path) -> bool {
     unsafe { libc::access(c_path.as_ptr(), libc::W_OK) == 0 }
 }
 
+/// `(device, type)` of the file system mounted on `path`: `("/dev/sda1", "exfat")`.
+pub fn mounted_on(path: &Path) -> Option<(String, String)> {
+    mounted_in(&std::fs::read_to_string("/proc/mounts").ok()?, path)
+}
+
+fn mounted_in(mounts: &str, path: &Path) -> Option<(String, String)> {
+    let path = path.to_string_lossy();
+    // The last line wins: it hides the ones before
+    mounts.lines().rev().find_map(|l| {
+        let mut f = l.split(' ');
+        let (device, point, kind) = (f.next()?, f.next()?, f.next()?);
+        (point == path).then(|| (device.to_string(), kind.to_string()))
+    })
+}
+
 /// `(total_bytes, available_bytes)` of the filesystem holding `path`.
 pub fn disk_usage(path: &Path) -> Option<(u64, u64)> {
     use std::os::unix::ffi::OsStrExt;
@@ -158,6 +173,13 @@ mod tests {
     #[test]
     fn root_is_a_mountpoint() {
         assert!(storage_health(Path::new("/")).is_mountpoint);
+    }
+
+    #[test]
+    fn mount_table_is_read() {
+        let t = "/dev/sda1 /mnt/capture exfat rw 0 0\n/dev/sdb2 /mnt/sauvegarde ntfs3 rw 0 0\n";
+        assert_eq!(mounted_in(t, Path::new("/mnt/sauvegarde")), Some(("/dev/sdb2".into(), "ntfs3".into())));
+        assert_eq!(mounted_in(t, Path::new("/mnt")), None);
     }
 
     #[test]

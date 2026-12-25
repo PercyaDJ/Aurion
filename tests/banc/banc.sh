@@ -11,7 +11,7 @@
 set -euo pipefail
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 ICI="$REPO/tests/banc"
-SCENARIOS=(nuit coupure gel maj pleine wifi expedition asi asi_coupure)
+SCENARIOS=(nuit coupure gel maj pleine wifi expedition asi asi_coupure ssd)
 [[ $# -gt 0 ]] && SCENARIOS=("$@")
 W=$(mktemp -d)
 IMAGE=aurion-banc
@@ -210,6 +210,33 @@ scenario_coupure() {
   debrancher
   dans 'mv /banc/cle.img /banc/cle1.img; truncate -s 300M /banc/cle.img; mkfs.ext4 -q -E root_owner=$(id -u pi):$(id -g pi) /banc/cle.img; touch /banc/cle-branchee'
   attendre 90 "autre clé branchée : la nuit continue dessus" 'test $(find /mnt/capture/sessions -path "*/JPG/*.jpg" | wc -l) -ge 3'
+}
+
+# Au logement : SSD branché, copie vérifiée, coupure au milieu, puis clé vidée
+scenario_ssd() {
+  demarrer neuf
+  regler 0.02 RawAndJpg
+  lancer_nuit
+  eteint 200
+  docker start "$C" >/dev/null
+  attendre 90 "rallumé, interface joignable" "curl -fsS http://127.0.0.1:8080/api/status"
+  attendre 40 "clé remontée" "mountpoint -q /mnt/capture"
+  verifier "clé jamais vidée sans SSD" '! curl -fsS -X POST -H "Content-Type: application/json" -d "{\"confirm\":\"VIDER\"}" http://127.0.0.1:8080/api/backup/clear'
+  # Photos en plus, pour couper pendant la copie
+  dans 'd=$(ls -d /mnt/capture/sessions/*/RAW); for i in $(seq 90001 90040); do head -c 3000000 /dev/urandom >"$d/aurora_20270320_230000_${i}_AURORA.dng"; done; chown -R pi: /mnt/capture/sessions
+        cd /mnt/capture/sessions && find . -name "*.dng" -exec md5sum {} + | sed "s/ .*//" | sort >/banc/avant.md5
+        truncate -s 600M /banc/ssd.img && mkfs.ext4 -q -E root_owner=$(id -u pi):$(id -g pi) /banc/ssd.img'
+  local brancher='mkdir -p /mnt/sauvegarde; for i in $(seq 0 31); do [ -e /dev/loop$i ] || mknod /dev/loop$i b 7 $i; done; mount -o loop,noatime /banc/ssd.img /mnt/sauvegarde'
+  dans "$brancher" || rate "SSD branché"
+  attendre 30 "la copie démarre seule" 'test -s "$(ls /mnt/sauvegarde/Aurion/*/empreintes.sha256)"'
+  docker kill "$C" >/dev/null; docker start "$C" >/dev/null
+  attendre 90 "rallumé après la coupure" "curl -fsS http://127.0.0.1:8080/api/status"
+  attendre 40 "clé remontée après la coupure" "mountpoint -q /mnt/capture"
+  dans "$brancher" || rate "SSD rebranché"
+  attendre 120 "copie reprise et terminée" "curl -fsS http://127.0.0.1:8080/api/backup | jq -e '.result==\"ok\" and .running==false and all(.nights[]; .files==.saved)'"
+  verifier "empreintes relues sur le SSD" 'for d in /mnt/sauvegarde/Aurion/*/; do (cd "$d" && sha256sum -c --quiet empreintes.sha256) || exit 1; done'
+  verifier "clé vidée sur demande" 'curl -fsS -X POST -H "Content-Type: application/json" -d "{\"confirm\":\"VIDER\"}" http://127.0.0.1:8080/api/backup/clear | jq -e ".nights==1 and .kept==[]" && test -z "$(ls /mnt/capture/sessions)"'
+  verifier "tous les RAW sont sur le SSD, à l'identique" 'find /mnt/sauvegarde/Aurion -name "*.dng" -exec md5sum {} + | sed "s/ .*//" | sort | cmp - /banc/avant.md5'
 }
 
 # Programme figé : systemd le relance, la nuit continue

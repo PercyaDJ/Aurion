@@ -20,6 +20,8 @@
     <div class="main-content">
         <h1 style="margin-bottom: 1rem;">💿 Stockage</h1>
 
+        <section class="card fade-in" id="backupCard" hidden></section>
+
         <div class="card fade-in">
             <div class="card-header">
                 <span class="card-title">Préparer une clé neuve</span>
@@ -111,6 +113,9 @@
         updateStorage();
         loadThreshold();
         aurionPoll(updateStorage, 5000);
+        const showBackup = () => aurionBackupCard(document.getElementById('backupCard'), true);
+        showBackup();
+        aurionPoll(showBackup, 3000);
 
         async function loadThreshold() {
             try {

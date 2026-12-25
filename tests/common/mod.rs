@@ -79,6 +79,7 @@ pub fn env_custom(config_fn: impl FnOnce(&mut AppConfig), update_fn: impl FnOnce
     let mut paths = Paths::from_config_dir(&config_dir);
     paths.thumb_cache_dir = dir.path().join("thumb_cache");
     paths.tmp_dir = dir.path().join("tmp");
+    paths.backup_mount = dir.path().join("ssd"); // absent until a test creates it
     std::fs::create_dir_all(&paths.tmp_dir).unwrap();
 
     let state = AppState::with_paths(config, paths)

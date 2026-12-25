@@ -14,6 +14,7 @@ use crate::core::config::AppConfig;
 use crate::core::models::Phase;
 
 pub mod api;
+pub mod backup;
 pub mod captive;
 pub mod gallery;
 pub mod security;
@@ -52,6 +53,8 @@ pub struct Paths {
     pub selftest: PathBuf,
     /// Wake-up test in progress (Raspberry Pi 5), verdict at the next boot.
     pub wake_test: PathBuf,
+    /// Where the helper mounts the backup disk (SSD) chosen by the user.
+    pub backup_mount: PathBuf,
 }
 
 impl Paths {
@@ -67,6 +70,7 @@ impl Paths {
             night_report: config_dir.join("night_report.json"),
             selftest: config_dir.join("selftest.json"),
             wake_test: config_dir.join("wake_test.json"),
+            backup_mount: PathBuf::from("/mnt/sauvegarde"),
         }
     }
 }
@@ -132,6 +136,8 @@ pub struct AppState {
     pub darks: Arc<RwLock<Option<DarkProgress>>>,
     /// Merge of several photos into less noisy RAW files.
     pub clean: Arc<std::sync::Mutex<Option<gallery::CleanProgress>>>,
+    /// Copy of the nights to the backup disk (SSD).
+    pub backup: Arc<std::sync::Mutex<backup::BackupState>>,
     /// Last camera detection result (checking costs a process launch).
     pub camera_check: Arc<RwLock<Option<(std::time::Instant, bool)>>>,
     /// An interrupted night will resume at this instant unless cancelled.
@@ -227,6 +233,7 @@ impl AppState {
             last_preview: Arc::new(RwLock::new(None)),
             darks: Arc::new(RwLock::new(None)),
             clean: Arc::new(std::sync::Mutex::new(None)),
+            backup: Arc::default(),
             camera_check: Arc::new(RwLock::new(None)),
             resume_at: Arc::new(RwLock::new(None)),
             last_activity: Arc::new(std::sync::Mutex::new(tokio::time::Instant::now())),
@@ -357,6 +364,12 @@ pub fn build_router(state: AppState) -> Router<()> {
         .route("/api/gallery/stats", get(gallery::get_gallery_stats))
         .route("/api/gallery/best", get(gallery::get_best_auroras))
         .route("/api/gallery/clean", get(gallery::get_clean).post(gallery::start_clean))
+        // Copy to the backup disk (SSD)
+        .route("/api/backup", get(backup::get_backup))
+        .route("/api/backup/disk", post(backup::choose_disk))
+        .route("/api/backup/start", post(backup::start_backup))
+        .route("/api/backup/eject", post(backup::eject))
+        .route("/api/backup/clear", post(backup::clear_key))
         .route("/api/gallery/labels", get(gallery::get_labels).post(gallery::set_label))
         .route("/api/gallery/delete", post(gallery::delete_gallery_images))
         .route("/api/gallery/download-zip", post(gallery::download_gallery_zip))
