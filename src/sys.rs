@@ -89,6 +89,7 @@ pub struct StorageHealth {
 }
 
 /// Inspect the capture directory without writing anything.
+#[cfg(unix)]
 pub fn storage_health(path: &Path) -> StorageHealth {
     use std::os::unix::fs::MetadataExt;
 
@@ -109,6 +110,7 @@ pub fn storage_health(path: &Path) -> StorageHealth {
     StorageHealth { exists: true, is_mountpoint, writable: is_writable(path) }
 }
 
+#[cfg(unix)]
 fn is_writable(path: &Path) -> bool {
     use std::os::unix::ffi::OsStrExt;
     let Ok(c_path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
@@ -118,7 +120,20 @@ fn is_writable(path: &Path) -> bool {
     unsafe { libc::access(c_path.as_ptr(), libc::W_OK) == 0 }
 }
 
+// The camera runs on Linux. On Windows only the photo tool does
+// (`cli::denoise_photos`), and it needs neither of these two.
+#[cfg(not(unix))]
+pub fn storage_health(path: &Path) -> StorageHealth {
+    StorageHealth { exists: path.is_dir(), is_mountpoint: false, writable: false }
+}
+
+#[cfg(not(unix))]
+pub fn disk_usage(_path: &Path) -> Option<(u64, u64)> {
+    None
+}
+
 /// `(total_bytes, available_bytes)` of the filesystem holding `path`.
+#[cfg(unix)]
 pub fn disk_usage(path: &Path) -> Option<(u64, u64)> {
     use std::os::unix::ffi::OsStrExt;
     let c_path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;

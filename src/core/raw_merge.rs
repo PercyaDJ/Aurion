@@ -4,14 +4,18 @@
 //! A plain average smears whatever moves. Here the chosen photo is the
 //! reference, and every neighbour is accepted **place by place**, only where
 //! it shows the same thing within the noise:
-//! - the mean difference over a [`2 × RADIUS + 1`]² patch of each colour must
-//!   stay below a few times what noise alone gives. A ray that moved, a cloud
-//!   or a car light fails: that place keeps the reference, noise included;
+//! - the mean difference over squares of 3, 7 and 17 Bayer cells, the four
+//!   colours together, must stay below a few times what noise alone gives:
+//!   small ones see a thin bright ray, large ones a faint and wide one;
+//! - the whole series is looked at too: a ray too faint to show between two
+//!   photos shows over nine. Where something moves, a neighbour must agree
+//!   much better to be used;
 //! - a single pixel far from the reference (star that turned, satellite,
-//!   cosmic ray) is refused too.
+//!   cosmic ray) is refused.
 //!
 //! So nothing needs aligning: landscape, quiet sky and slow glow are averaged,
-//! stars and fast rays stay as they are in the reference.
+//! stars and fast rays stay as they are in the reference. Following the rays
+//! from one photo to the next was tried and left out: it softened them.
 //!
 //! Nothing here is tied to one sensor: the noise is measured on the photos
 //! themselves (difference of two of them, neighbouring pixels subtracted, so
@@ -20,14 +24,17 @@
 //!
 //! Output: a DNG, copy of the reference with new pixel values, so a RAW
 //! developer opens it with the same colours. The files are read by bands of
-//! rows: memory does not depend on the number of photos.
+//! rows: memory does not depend on the number of photos. A computer loads them
+//! whole instead, uses all its cores, and also removes the noise left where
+//! nothing could be merged ([`Options::computer`], `core::raw_denoise`).
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::core::dng::{DngInfo, DngReader};
 use crate::core::layout::{self, CLEAN_DIR, CLEAN_TAG, RAW_DIR};
 use crate::core::models::SessionEvent;
-use crate::core::siril_script::{choose_master, DarkChoice};
+use crate::core::raw_denoise::{self, box_mean, Noise, Planes};
 
 /// Neighbours merged at most, and how far in time (each side).
 pub const MAX_NEIGHBOURS: usize = 8;
@@ -36,18 +43,47 @@ pub const MAX_GAP_SECS: i64 = 90;
 /// noise and the same motion blur.
 const MAX_SETTINGS_RATIO: f64 = 1.15;
 
-/// Patch of the motion test: `2 × RADIUS + 1` pixels of one colour per side.
-const RADIUS: usize = 3;
-/// Mean difference of a patch, in standard deviations: full weight below,
-/// none above.
-const PATCH_FULL: f32 = 2.5;
-const PATCH_NONE: f32 = 5.0;
+/// Squares of the motion test: `2 × radius + 1` cells per side.
+const RADII: [usize; 3] = [1, 3, 8];
+/// Rows of cells the merge depends on, each side.
+const RADIUS: usize = RADII[2];
+/// Mean difference of a square (root of a chi-square over four colours):
+/// full weight below, none above.
+const PATCH_FULL: f32 = 3.0;
+const PATCH_NONE: f32 = 4.5;
+/// Same, where the series shows that something moves.
+const MOVING_FULL: f32 = 2.0;
+const MOVING_NONE: f32 = 2.6;
+/// Spread of the series, in standard deviations above noise alone: quiet
+/// below, moving above.
+const SERIES_QUIET: f32 = 3.0;
+const SERIES_MOVING: f32 = 7.0;
 /// Single pixel, in standard deviations.
 const PIXEL_NONE: f32 = 4.5;
 /// Brightness difference always tolerated (gain steps, lamp flicker).
 const LEVEL_TOLERANCE: f32 = 0.005;
-/// Bayer cells (2 × 2 pixels) processed at a time.
-const BAND_CELLS: usize = 32;
+
+/// How a merge runs.
+#[derive(Debug, Clone, Copy)]
+pub struct Options {
+    pub threads: usize,
+    /// Share of the remaining noise removed afterwards (0 to 1), none: merge only.
+    pub denoise: Option<f32>,
+    /// Bayer cells (2 × 2 pixels) processed at a time by each thread.
+    band_cells: usize,
+}
+
+impl Options {
+    /// On the camera: little memory, merge only.
+    pub fn camera() -> Self {
+        Self { threads: 1, denoise: None, band_cells: 32 }
+    }
+
+    /// On a computer, the day after.
+    pub fn computer(threads: usize, denoise: f32) -> Self {
+        Self { threads: threads.max(1), denoise: Some(denoise.clamp(0.0, 1.0)), band_cells: 128 }
+    }
+}
 
 /// One neighbour, with the factor that brings it to the exposure of the
 /// reference.
@@ -92,54 +128,124 @@ pub fn neighbours(shots: &[Shot], index: usize) -> Vec<Neighbour> {
 pub struct MergeStats {
     /// Photos read, the reference included.
     pub frames: usize,
-    /// Noise divided by this much, averaged over the image (√N at best).
+    /// Noise divided by this much by the merge, averaged over the image (√N
+    /// at best).
     pub gain: f64,
-    /// Share of the image left as in the reference (%): movement, stars.
+    /// Share of the image left as in the reference by the merge (%):
+    /// movement, stars.
     pub kept_percent: f64,
+    /// Factor applied to the thermal pattern of the master dark.
+    pub dark_factor: Option<f32>,
 }
 
-/// Variance of the difference of two photos: `base + slope × signal`.
-#[derive(Debug, Clone, Copy)]
-struct Noise {
-    base: f32,
-    slope: f32,
+/// Master dark of a photo: raw values, rows from the top.
+#[derive(Clone, Copy)]
+pub struct Dark<'a> {
+    pub values: &'a [u16],
+    /// Light of the photo / light of the dark (ISO × exposure), used when the
+    /// photo itself cannot tell.
+    pub expected: f32,
 }
 
-impl Noise {
-    fn variance(&self, signal: f32) -> f32 {
-        self.base + self.slope * signal.max(0.0)
+/// Dark ready to be subtracted: `black + factor × (value − black)`.
+#[derive(Clone, Copy)]
+struct ScaledDark<'a> {
+    values: &'a [u16],
+    factor: f32,
+}
+
+/// A photo in memory.
+pub struct Frame {
+    info: DngInfo,
+    pixels: Vec<u16>,
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
+}
+
+impl Frame {
+    fn load(path: &Path) -> Result<Self, String> {
+        let fail = |e| format!("{} : {}", file_name(path), e);
+        let mut r = DngReader::open(path).map_err(fail)?;
+        let info = r.info().clone();
+        let mut pixels = vec![0; info.width as usize * info.height as usize];
+        r.read_rows(0, info.height, &mut pixels).map_err(fail)?;
+        Ok(Self { info, pixels })
     }
 }
 
-/// Rows of cells of one photo, split in the four positions of the Bayer cell,
-/// black level removed.
-struct Cells {
-    planes: [Vec<f32>; 4],
+/// Photos kept from one merge to the next: two photos of the same minute
+/// share most of their neighbours, and a NAS is slow.
+#[derive(Default)]
+pub struct Cache {
+    frames: Vec<(PathBuf, Arc<Frame>)>,
+}
+
+impl Cache {
+    /// Only the photos of `paths` stay in memory.
+    fn load(&mut self, paths: &[&Path]) -> Result<Vec<Arc<Frame>>, String> {
+        self.frames.retain(|(p, _)| paths.contains(&p.as_path()));
+        let missing: Vec<&Path> = paths.iter().copied().filter(|p| !self.frames.iter().any(|(q, _)| q == p)).collect();
+        let loaded: Vec<Result<Frame, String>> = std::thread::scope(|s| {
+            let jobs: Vec<_> = missing.iter().map(|p| s.spawn(move || Frame::load(p))).collect();
+            jobs.into_iter().map(|j| j.join().unwrap_or_else(|_| Err("lecture interrompue".into()))).collect()
+        });
+        for (p, f) in missing.iter().zip(loaded) {
+            self.frames.push((p.to_path_buf(), Arc::new(f?)));
+        }
+        Ok(paths.iter().map(|p| self.frames.iter().find(|(q, _)| q == p).expect("just loaded").1.clone()).collect())
+    }
+}
+
+enum Pixels {
+    File(Box<DngReader<std::io::BufReader<std::fs::File>>>),
+    Memory(Arc<Frame>),
 }
 
 struct Source {
-    reader: DngReader<std::io::BufReader<std::fs::File>>,
+    pixels: Pixels,
+    info: DngInfo,
     black: [f32; 4],
     scale: f32,
     name: String,
 }
 
 impl Source {
-    fn open(path: &Path, scale: f32) -> Result<Self, String> {
-        let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        let reader = DngReader::open(path).map_err(|e| format!("{} : {}", name, e))?;
-        let black = black_levels(reader.info());
-        Ok(Self { reader, black, scale, name })
+    fn open(path: &Path, scale: f32, frame: Option<Arc<Frame>>) -> Result<Self, String> {
+        let name = file_name(path);
+        let pixels = match frame {
+            Some(f) => Pixels::Memory(f),
+            None => Pixels::File(Box::new(DngReader::open(path).map_err(|e| format!("{} : {}", name, e))?)),
+        };
+        let info = match &pixels {
+            Pixels::File(r) => r.info().clone(),
+            Pixels::Memory(f) => f.info.clone(),
+        };
+        let black = black_levels(&info);
+        Ok(Self { pixels, info, black, scale, name })
     }
 
-    /// Cell rows `from..to`. `dark` is the master dark (raw values).
-    fn cells(&mut self, from: usize, to: usize, dark: Option<&[u16]>) -> Result<Cells, String> {
-        let w = self.reader.info().width as usize;
-        let rows = (to - from) * 2;
-        let mut px = vec![0u16; rows * w];
-        self.reader.read_rows(from as u32 * 2, rows as u32, &mut px).map_err(|e| format!("{} : {}", self.name, e))?;
+    /// Pixel rows, as in the file.
+    fn rows(&mut self, y0: usize, rows: usize) -> Result<Vec<u16>, String> {
+        let w = self.info.width as usize;
+        match &mut self.pixels {
+            Pixels::File(r) => {
+                let mut px = vec![0u16; rows * w];
+                r.read_rows(y0 as u32, rows as u32, &mut px).map_err(|e| format!("{} : {}", self.name, e))?;
+                Ok(px)
+            }
+            Pixels::Memory(f) => Ok(f.pixels[y0 * w..(y0 + rows) * w].to_vec()),
+        }
+    }
+
+    /// Cell rows `from..to`, split in the four positions of the Bayer cell,
+    /// black level and dark removed.
+    fn cells(&mut self, from: usize, to: usize, dark: Option<ScaledDark>) -> Result<Planes, String> {
+        let w = self.info.width as usize;
+        let px = self.rows(from * 2, (to - from) * 2)?;
         let cw = w / 2;
-        let planes = std::array::from_fn(|p| {
+        Ok(std::array::from_fn(|p| {
             let (dy, dx) = (p / 2, p % 2);
             let mut out = Vec::with_capacity((to - from) * cw);
             for cy in 0..to - from {
@@ -147,13 +253,12 @@ impl Source {
                 for cx in 0..cw {
                     let i = row + cx * 2 + dx;
                     // A dark holds the black level too
-                    let zero = dark.map_or(self.black[p], |d| d[from * 2 * w + i] as f32);
-                    out.push((px[i] as f32 - zero) * self.scale);
+                    let thermal = dark.map_or(0.0, |d| d.factor * (d.values[from * 2 * w + i] as f32 - self.black[p]));
+                    out.push((px[i] as f32 - self.black[p] - thermal) * self.scale);
                 }
             }
             out
-        });
-        Ok(Cells { planes })
+        }))
     }
 }
 
@@ -166,49 +271,61 @@ fn black_levels(info: &DngInfo) -> [f32; 4] {
     })
 }
 
-/// Mean over a square of `2 × RADIUS + 1`, cut at the borders.
-fn box_mean(src: &[f32], w: usize, h: usize) -> Vec<f32> {
-    let mut sum = vec![0f64; (w + 1) * (h + 1)];
-    for y in 0..h {
-        let mut line = 0.0;
-        for x in 0..w {
-            line += src[y * w + x] as f64;
-            sum[(y + 1) * (w + 1) + x + 1] = sum[y * (w + 1) + x + 1] + line;
-        }
-    }
-    let mut out = Vec::with_capacity(w * h);
-    for y in 0..h {
-        let (y0, y1) = (y.saturating_sub(RADIUS), (y + RADIUS + 1).min(h));
-        for x in 0..w {
-            let (x0, x1) = (x.saturating_sub(RADIUS), (x + RADIUS + 1).min(w));
-            let s = sum[y1 * (w + 1) + x1] - sum[y0 * (w + 1) + x1] - sum[y1 * (w + 1) + x0] + sum[y0 * (w + 1) + x0];
-            out.push((s / ((y1 - y0) * (x1 - x0)) as f64) as f32);
-        }
-    }
-    out
-}
-
 fn median(v: &mut [f32]) -> f32 {
     let mid = v.len() / 2;
     *v.select_nth_unstable_by(mid, f32::total_cmp).1
 }
 
+/// Factor between the hot pixels of the photo and those of the dark. The
+/// thermal signal doubles every few degrees: a dark taken at another
+/// temperature has the right pattern but not the right strength, and the
+/// photo itself tells which one.
+fn dark_factor(photo: &mut Source, dark: Dark) -> Result<f32, String> {
+    const MIN_PIXELS: usize = 200;
+    let (w, h) = (photo.info.width as usize, photo.info.height as usize);
+    let white = photo.info.white_level.unwrap_or(u16::MAX as u32) as f32;
+    let (centre, mad, _) = crate::core::master_dark::hot_threshold(dark.values, 1.0);
+    let hot = centre as f32 + 20.0 * (mad as f32).max(1.0);
+    let mut ratios = Vec::new();
+    for y in 0..h {
+        let d = &dark.values[y * w..(y + 1) * w];
+        if !d.iter().any(|&v| v as f32 > hot) {
+            continue;
+        }
+        let px = photo.rows(y, 1)?;
+        for x in 2..w.saturating_sub(2) {
+            // Above the two neighbours of the same colour
+            let above = |v: &[u16]| v[x] as f32 - (v[x - 2] as f32 + v[x + 2] as f32) / 2.0;
+            if d[x] as f32 > hot && (d[x] as f32) < white * 0.9 && (px[x] as f32) < white * 0.9 && above(d) > (hot - centre as f32) / 2.0 {
+                ratios.push(above(&px) / above(d));
+            }
+        }
+    }
+    Ok(if ratios.len() < MIN_PIXELS { dark.expected } else { median(&mut ratios) }.clamp(0.0, 4.0))
+}
+
 /// Noise of the difference `other − reference`, from blocks spread over the
 /// image. Neighbouring pixels are subtracted first: what is left is noise,
-/// even where an aurora moved.
-fn measure_noise(reference: &mut Source, other: &mut Source, ch: usize, dark: Option<&[u16]>) -> Result<Noise, String> {
+/// even where an aurora moved. Without another photo, the reference alone
+/// gives it, a little overestimated on a detailed scene.
+fn measure_noise(reference: &mut Source, mut other: Option<&mut Source>, ch: usize, dark: Option<ScaledDark>) -> Result<Noise, String> {
     const BLOCK: usize = 16;
     const ROWS: usize = 96;
     const BINS: usize = 12;
     let mut blocks: Vec<(f32, f32)> = Vec::new(); // (signal, variance)
     let step = (ch / ROWS).max(1);
+    let photos = if other.is_some() { 1.0 } else { 2.0 };
     for cy in (0..ch).step_by(step) {
-        let (r, o) = (reference.cells(cy, cy + 1, dark)?, other.cells(cy, cy + 1, dark)?);
-        for (rp, op) in r.planes.iter().zip(&o.planes) {
+        let r = reference.cells(cy, cy + 1, dark)?;
+        let o = match &mut other {
+            Some(o) => o.cells(cy, cy + 1, dark)?,
+            None => std::array::from_fn(|p| vec![0.0; r[p].len()]),
+        };
+        for (rp, op) in r.iter().zip(&o) {
             for (rb, ob) in rp.as_chunks::<BLOCK>().0.iter().zip(op.as_chunks::<BLOCK>().0) {
                 let d: Vec<f32> = rb.iter().zip(ob).map(|(a, b)| b - a).collect();
                 let sq = d.windows(2).map(|p| (p[1] - p[0]).powi(2)).sum::<f32>() / (BLOCK - 1) as f32;
-                blocks.push((rb.iter().sum::<f32>() / BLOCK as f32, sq / 2.0));
+                blocks.push((rb.iter().sum::<f32>() / BLOCK as f32, sq / 2.0 * photos));
             }
         }
     }
@@ -232,105 +349,233 @@ fn measure_noise(reference: &mut Source, other: &mut Source, ch: usize, dark: Op
     Ok(Noise { base: (my - slope * mx.max(0.0)).max(0.2) as f32, slope: slope as f32 })
 }
 
+fn ramp(v: f32, full: f32, none: f32) -> f32 {
+    ((none - v) / (none - full)).clamp(0.0, 1.0)
+}
+
+/// Photos merged over a band.
+struct Merged {
+    planes: Planes,
+    /// Sum of the weights and of their squares.
+    weight: Vec<f32>,
+    squares: Vec<f32>,
+}
+
+/// `noise`: that of the difference of two photos.
+fn merge_band(base: Planes, others: &[Planes], w: usize, h: usize, noise: Noise) -> Merged {
+    let n = w * h;
+    let level: Planes = std::array::from_fn(|p| box_mean(&base[p], w, h, 3));
+    let variance: Planes = std::array::from_fn(|p| level[p].iter().map(|&l| noise.variance(l)).collect());
+    // Spread of the series, one sum per radius (the smallest is too noisy)
+    let mut spread = [vec![0f32; n], vec![0f32; n]];
+    let mut worst: Vec<Vec<f32>> = vec![vec![0f32; n]; others.len()];
+    for (o, other) in others.iter().enumerate() {
+        for p in 0..4 {
+            for i in 0..n {
+                let d = other[p][i] - base[p][i];
+                if d * d > PIXEL_NONE * PIXEL_NONE * variance[p][i] {
+                    worst[o][i] = f32::INFINITY;
+                }
+            }
+        }
+    }
+    for (r, &radius) in RADII.iter().enumerate() {
+        let patch = ((2 * radius + 1) * (2 * radius + 1)) as f32;
+        let mut chi = vec![vec![0f32; n]; others.len()];
+        for p in 0..4 {
+            let (mut sum, mut square) = (vec![0f32; n], vec![0f32; n]);
+            for (o, other) in others.iter().enumerate() {
+                let diff: Vec<f32> = other[p].iter().zip(&base[p]).map(|(a, b)| a - b).collect();
+                let mean = box_mean(&diff, w, h, radius);
+                for i in 0..n {
+                    let m = mean[i].signum() * (mean[i].abs() - LEVEL_TOLERANCE * level[p][i].max(0.0)).max(0.0);
+                    chi[o][i] += m * m * patch / variance[p][i];
+                    sum[i] += m;
+                    square[i] += m * m;
+                }
+            }
+            if r > 0 {
+                // The reference counts too, with a difference of zero
+                let k = others.len() as f32 + 1.0;
+                for i in 0..n {
+                    spread[r - 1][i] += (square[i] - sum[i] * sum[i] / k) * patch * 2.0 / variance[p][i];
+                }
+            }
+        }
+        for (w, c) in worst.iter_mut().zip(&chi) {
+            for (w, c) in w.iter_mut().zip(c) {
+                *w = w.max(c.sqrt());
+            }
+        }
+    }
+    let freedom = 4.0 * others.len() as f32;
+    let mut out = Merged { planes: base, weight: vec![1.0; n], squares: vec![1.0; n] };
+    for i in 0..n {
+        let moved = (spread[0][i].max(spread[1][i]) - freedom) / (2.0 * freedom).sqrt();
+        // One neighbour says nothing more than its own difference
+        let quiet = if others.len() > 1 { ramp(moved, SERIES_QUIET, SERIES_MOVING) } else { 1.0 };
+        for (o, other) in others.iter().enumerate() {
+            let d = worst[o][i];
+            let a = ramp(d, PATCH_FULL, PATCH_NONE).min(quiet.max(ramp(d, MOVING_FULL, MOVING_NONE)));
+            if a > 0.0 {
+                out.weight[i] += a;
+                out.squares[i] += a * a;
+                for (s, v) in out.planes.iter_mut().zip(other) {
+                    s[i] += a * v[i];
+                }
+            }
+        }
+        for s in &mut out.planes {
+            s[i] /= out.weight[i];
+        }
+    }
+    out
+}
+
+/// Pixels of a band ready to be written, with the sums of the statistics.
+struct Band {
+    pixels: Vec<u16>,
+    gain: f64,
+    kept: u64,
+}
+
+/// Everything the bands share.
+struct Job<'a> {
+    noise: Noise,
+    dark: Option<ScaledDark<'a>>,
+    denoise: Option<f32>,
+    white: f32,
+}
+
+fn band(sources: &mut [Source], top: usize, bottom: usize, job: &Job) -> Result<Band, String> {
+    let (w, ch) = (sources[0].info.width as usize, sources[0].info.height as usize / 2);
+    let cw = w / 2;
+    let margin = RADIUS + if job.denoise.is_some() { raw_denoise::MARGIN } else { 0 };
+    let (from, to) = (top.saturating_sub(margin), (bottom + margin).min(ch));
+    let rows = to - from;
+    let base = sources[0].cells(from, to, job.dark)?;
+    let others = sources[1..].iter_mut().map(|s| s.cells(from, to, job.dark)).collect::<Result<Vec<_>, _>>()?;
+    let mut m = merge_band(base, &others, cw, rows, job.noise);
+    drop(others);
+    if let Some(share) = job.denoise.filter(|s| *s > 0.0) {
+        let relative: Vec<f32> = m.weight.iter().zip(&m.squares).map(|(w, s)| s / (w * w)).collect();
+        // Half of the variance of a difference
+        let one = Noise { base: job.noise.base / 2.0, slope: job.noise.slope / 2.0 };
+        let clean = raw_denoise::denoise(&m.planes, cw, rows, &relative, one);
+        for (v, c) in m.planes.iter_mut().zip(&clean) {
+            for (v, c) in v.iter_mut().zip(c) {
+                *v += share * (c - *v);
+            }
+        }
+    }
+    // Untouched pixels (odd last column) come from the reference
+    let black = sources[0].black;
+    let mut out = Band { pixels: sources[0].rows(top * 2, (bottom - top) * 2)?, gain: 0.0, kept: 0 };
+    for cy in top..bottom {
+        for cx in 0..cw {
+            let i = (cy - from) * cw + cx;
+            out.gain += (m.weight[i] as f64) / (m.squares[i] as f64).sqrt();
+            out.kept += (m.weight[i] < 1.5) as u64;
+            for (p, s) in m.planes.iter().enumerate() {
+                let px = &mut out.pixels[((cy - top) * 2 + p / 2) * w + cx * 2 + p % 2];
+                // A saturated pixel stays saturated, dark or not
+                if (*px as f32) < job.white {
+                    *px = (s[i] + black[p]).round().clamp(0.0, job.white) as u16;
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// Merge `neighbours` into `reference` and write the result in `out`.
-/// `dark`: raw values of the master dark at the same settings, same size, rows
-/// from the top. Blocking (about a second per photo on a PC, more on a Pi).
-pub fn merge(reference: &Path, neighbours: &[Neighbour], dark: Option<&[u16]>, out: &Path, mut progress: impl FnMut(u32, u32)) -> Result<MergeStats, String> {
-    if neighbours.is_empty() {
+/// `cache`: keep the photos in memory (computer). Blocking (seconds per photo
+/// on a PC, more on a Pi).
+pub fn merge(
+    reference: &Path,
+    neighbours: &[Neighbour],
+    dark: Option<Dark>,
+    out: &Path,
+    options: Options,
+    cache: Option<&mut Cache>,
+    mut progress: impl FnMut(u32, u32),
+) -> Result<MergeStats, String> {
+    if neighbours.is_empty() && options.denoise.is_none() {
         return Err("aucune photo voisine aux mêmes réglages".into());
     }
-    let mut r = Source::open(reference, 1.0)?;
-    let info = r.reader.info().clone();
+    let paths: Vec<&Path> = std::iter::once(reference).chain(neighbours.iter().map(|n| n.path.as_path())).collect();
+    let frames = cache.map(|c| c.load(&paths)).transpose()?;
+    let open = || -> Result<Vec<Source>, String> {
+        (paths.iter().enumerate())
+            .map(|(i, p)| Source::open(p, if i == 0 { 1.0 } else { neighbours[i - 1].scale }, frames.as_ref().map(|f| f[i].clone())))
+            .collect()
+    };
+    let mut sources = open()?;
+    let info = sources[0].info.clone();
     if info.bayer_pattern().is_none() {
         return Err("capteur sans matrice de Bayer 2 × 2".into());
     }
     let (w, h) = (info.width as usize, info.height as usize);
-    if dark.is_some_and(|d| d.len() != w * h) {
+    if dark.is_some_and(|d| d.values.len() != w * h) {
         return Err("master dark d'une autre taille".into());
     }
     let (cw, ch) = (w / 2, h / 2);
-    let mut others = Vec::with_capacity(neighbours.len());
-    for n in neighbours {
-        let s = Source::open(&n.path, n.scale)?;
-        let i = s.reader.info();
-        if (i.width, i.height, &i.cfa_pattern) != (info.width, info.height, &info.cfa_pattern) {
+    for s in &sources[1..] {
+        if (s.info.width, s.info.height, &s.info.cfa_pattern) != (info.width, info.height, &info.cfa_pattern) {
             return Err(format!("{} : taille ou matrice de Bayer différente", s.name));
         }
-        others.push(s);
     }
-    let noise = measure_noise(&mut r, &mut others[0], ch, dark)?;
+    let dark = match dark {
+        Some(d) => Some(ScaledDark { values: d.values, factor: dark_factor(&mut sources[0], d)? }),
+        None => None,
+    };
+    let (first, rest) = sources.split_at_mut(1);
+    let noise = measure_noise(&mut first[0], rest.first_mut(), ch, dark)?;
+    let white = info.white_level.unwrap_or(u16::MAX as u32).min(u16::MAX as u32) as f32;
+    let job = Job { noise, dark, denoise: options.denoise, white };
+    let mut workers = vec![sources];
+    while workers.len() < options.threads {
+        workers.push(open()?);
+    }
 
     // Same temporary name as the other files of a night: a power cut leaves
     // nothing visible (`layout::remove_partial_files`)
-    let tmp = out.with_file_name(format!(".{}.part", out.file_name().unwrap_or_default().to_string_lossy()));
+    let tmp = out.with_file_name(format!(".{}.part", file_name(out)));
     let written = (|| {
         // Where the rows go: not the same place as in a compressed reference
         let target = crate::core::dng::copy_editable(reference, &tmp).map_err(|e| e.to_string())?;
         let mut file = std::fs::OpenOptions::new().write(true).open(&tmp).map_err(|e| e.to_string())?;
         let (mut gain, mut kept) = (0f64, 0u64);
-        let white = info.white_level.unwrap_or(u16::MAX as u32).min(u16::MAX as u32) as f32;
         let mut top = 0;
         while top < ch {
-            let bottom = (top + BAND_CELLS).min(ch);
-            let (from, to) = (top.saturating_sub(RADIUS), (bottom + RADIUS).min(ch));
-            let rows = to - from;
-            let base = r.cells(from, to, dark)?;
-            // Expected variance of a difference, per pixel
-            let level: [Vec<f32>; 4] = std::array::from_fn(|p| box_mean(&base.planes[p], cw, rows));
-            let mut sum = base.planes.clone();
-            let mut weight = vec![1f32; cw * rows];
-            let mut squares = vec![1f32; cw * rows];
-            let patch = ((2 * RADIUS + 1) * (2 * RADIUS + 1)) as f32;
-            for o in &mut others {
-                let other = o.cells(from, to, dark)?;
-                let mut accept = vec![1f32; cw * rows];
-                for p in 0..4 {
-                    let diff: Vec<f32> = other.planes[p].iter().zip(&base.planes[p]).map(|(a, b)| a - b).collect();
-                    let mean = box_mean(&diff, cw, rows);
-                    for i in 0..cw * rows {
-                        let sd = noise.variance(level[p][i]).sqrt();
-                        let drift = (mean[i].abs() - LEVEL_TOLERANCE * level[p][i].max(0.0)).max(0.0) / (sd / patch.sqrt());
-                        let ok = ((PATCH_NONE - drift) / (PATCH_NONE - PATCH_FULL)).clamp(0.0, 1.0);
-                        let ok = if diff[i].abs() > PIXEL_NONE * sd { 0.0 } else { ok };
-                        accept[i] = accept[i].min(ok);
-                    }
-                }
-                for i in 0..cw * rows {
-                    let a = accept[i];
-                    weight[i] += a;
-                    squares[i] += a * a;
-                }
-                for (s, v) in sum.iter_mut().zip(&other.planes) {
-                    for i in 0..cw * rows {
-                        s[i] += accept[i] * v[i];
-                    }
-                }
+            // One band per thread, written in order
+            let bands: Vec<Result<Band, String>> = std::thread::scope(|s| {
+                let running: Vec<_> = workers
+                    .iter_mut()
+                    .enumerate()
+                    .map(|(i, sources)| (top + i * options.band_cells, sources))
+                    .filter(|(t, _)| *t < ch)
+                    .map(|(t, sources)| {
+                        let (job, bottom) = (&job, (t + options.band_cells).min(ch));
+                        s.spawn(move || band(sources, t, bottom, job))
+                    })
+                    .collect();
+                running.into_iter().map(|b| b.join().unwrap_or_else(|_| Err("calcul interrompu".into()))).collect()
+            });
+            for b in bands {
+                let b = b?;
+                target.write_rows(&mut file, top as u32 * 2, &b.pixels).map_err(|e| e.to_string())?;
+                gain += b.gain;
+                kept += b.kept;
+                top += b.pixels.len() / w / 2;
             }
-            // Untouched pixels (odd last column) come from the reference
-            let mut px = vec![0u16; (bottom - top) * 2 * w];
-            r.reader.read_rows(top as u32 * 2, ((bottom - top) * 2) as u32, &mut px).map_err(|e| e.to_string())?;
-            for cy in top..bottom {
-                for cx in 0..cw {
-                    let i = (cy - from) * cw + cx;
-                    gain += (weight[i] as f64) / (squares[i] as f64).sqrt();
-                    kept += (weight[i] < 1.5) as u64;
-                    for (p, s) in sum.iter().enumerate() {
-                        let at = ((cy - top) * 2 + p / 2) * w + cx * 2 + p % 2;
-                        // A saturated pixel stays saturated, dark or not
-                        if (px[at] as f32) < white {
-                            px[at] = (s[i] / weight[i] + r.black[p]).round().clamp(0.0, white) as u16;
-                        }
-                    }
-                }
-            }
-            target.write_rows(&mut file, top as u32 * 2, &px).map_err(|e| e.to_string())?;
-            top = bottom;
             progress(top as u32, ch as u32);
         }
         file.sync_all().map_err(|e| e.to_string())?;
+        drop(file);
         std::fs::rename(&tmp, out).map_err(|e| e.to_string())?;
         let cells = (cw * ch) as f64;
-        Ok(MergeStats { frames: neighbours.len() + 1, gain: gain / cells, kept_percent: kept as f64 / cells * 100.0 })
+        Ok(MergeStats { frames: neighbours.len() + 1, gain: gain / cells, kept_percent: kept as f64 / cells * 100.0, dark_factor: dark.map(|d| d.factor) })
     })();
     if written.is_err() {
         let _ = std::fs::remove_file(&tmp);
@@ -338,9 +583,12 @@ pub fn merge(reference: &Path, neighbours: &[Neighbour], dark: Option<&[u16]>, o
     written
 }
 
-/// A dark taken further than this from the temperature of the photo would add
-/// a wrong pattern: none is used (°C).
+/// A dark taken further than this from the temperature of the photo is not
+/// used: its hot pixels are no longer the same ones (°C).
 const MAX_DARK_TEMP_GAP: f64 = 10.0;
+/// Same for the ISO and for the exposure (ratio): the factor measured on the
+/// photo makes up for the rest.
+const MAX_DARK_RATIO: f64 = 1.6;
 
 /// "Version propre" of one photo of a night.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
@@ -360,69 +608,156 @@ fn names_in(dir: &Path) -> Vec<String> {
     v
 }
 
-/// Master dark for these settings, when there is one near this temperature.
-fn matching_dark(master_dir: &Path, ev: &SessionEvent) -> Option<(String, Vec<u16>)> {
-    let temp = ev.sensor_temp_c?;
-    let name = match choose_master(&names_in(master_dir), ev.iso, ev.exposure_us, Some(temp)) {
-        DarkChoice::Exact(n) | DarkChoice::Closest(n) => n,
-        DarkChoice::Missing(_) => return None,
-    };
-    let dark_temp: f64 = name.strip_suffix(".fits")?.rsplit_once("_T")?.1.parse().ok()?;
-    if (dark_temp - temp).abs() > MAX_DARK_TEMP_GAP {
-        return None;
-    }
-    let file = std::io::BufReader::new(std::fs::File::open(master_dir.join(&name)).ok()?);
-    let (_, _, values) = crate::core::fits::read_u16_bottom_up(file).ok()?;
-    Some((name, values))
+/// ISO, exposure (s) and temperature of a master dark, from its name.
+fn dark_settings(name: &str) -> Option<(f64, f64, f64)> {
+    let mut parts = name.strip_prefix("master_dark_ISO")?.strip_suffix(".fits")?.split('_');
+    let iso = parts.next()?.parse().ok()?;
+    let secs = parts.next()?.strip_suffix('s')?.parse().ok()?;
+    let temp = parts.next()?.strip_prefix('T')?.parse().ok()?;
+    Some((iso, secs, temp))
 }
 
-/// Merge a photo of `night_dir` (JPG or DNG name) with its neighbours, into
-/// `PROPRE/`. Blocking.
-pub fn clean_photo(night_dir: &Path, name: &str, progress: impl FnMut(u32, u32)) -> Result<CleanPhoto, String> {
-    let number = layout::parse_frame_number(name).ok_or("nom de photo inconnu")?;
-    let done = names_in(&night_dir.join(CLEAN_DIR));
-    if let Some(f) = done.into_iter().find(|f| layout::parse_frame_number(f) == Some(number)) {
-        return Ok(CleanPhoto { filename: f, dark: None, stats: None });
+/// The master dark closest to a photo, with the light of the photo compared
+/// to it. None when every one is too different. A temperature unknown is not
+/// compared: the factor measured on the photo makes up for it.
+pub fn closest_dark(names: &[String], iso: u32, shutter_us: u64, temp: Option<f64>) -> Option<(String, f32)> {
+    let secs = shutter_us as f64 / 1e6;
+    let limit = MAX_DARK_RATIO.ln();
+    names
+        .iter()
+        .filter_map(|n| dark_settings(n).map(|s| (n, s)))
+        .filter(|(_, (i, s, _))| *i > 0.0 && *s > 0.0 && iso > 0 && secs > 0.0)
+        .map(|(n, (i, s, t))| (n, (iso as f64 / i).ln(), (secs / s).ln(), temp.map_or(0.0, |temp| t - temp)))
+        .filter(|(_, i, s, t)| i.abs() <= limit && s.abs() <= limit && t.abs() <= MAX_DARK_TEMP_GAP)
+        // 5 °C weigh as much as a quarter more exposure
+        .min_by(|a, b| {
+            let far = |x: &(&String, f64, f64, f64)| x.1.abs() + x.2.abs() + x.3.abs() * 0.045;
+            far(a).total_cmp(&far(b)).then(a.0.cmp(b.0))
+        })
+        .map(|(n, i, s, _)| (n.clone(), (i + s).exp() as f32))
+}
+
+/// Values of a master dark, kept for the next photo.
+#[derive(Default)]
+pub struct DarkShelf {
+    last: Option<(PathBuf, Vec<u16>)>,
+}
+
+impl DarkShelf {
+    fn values(&mut self, path: PathBuf) -> Option<&[u16]> {
+        if self.last.as_ref().is_none_or(|(p, _)| *p != path) {
+            let file = std::io::BufReader::new(std::fs::File::open(&path).ok()?);
+            let (_, _, values) = crate::core::fits::read_u16_bottom_up(file).ok()?;
+            self.last = Some((path, values));
+        }
+        self.last.as_ref().map(|(_, v)| v.as_slice())
     }
-    let log = std::fs::read_to_string(night_dir.join("event.jsonl")).map_err(|_| "journal de la nuit absent")?;
-    let events: std::collections::HashMap<u64, SessionEvent> = log
+}
+
+/// Settings that tell which master dark fits a photo.
+#[derive(Debug, Clone, Copy)]
+struct DarkKey {
+    iso: u32,
+    shutter_us: u64,
+    temp_c: Option<f64>,
+}
+
+/// Log of the night, next to the RAW files or one folder above.
+fn night_log(raw_dir: &Path) -> std::collections::HashMap<u64, SessionEvent> {
+    [raw_dir.join("event.jsonl"), raw_dir.join("../event.jsonl")]
+        .iter()
+        .find_map(|p| std::fs::read_to_string(p).ok())
+        .unwrap_or_default()
         .lines()
         .filter_map(|l| serde_json::from_str::<SessionEvent>(l).ok())
         .filter_map(|e| Some((e.frame_number?, e)))
-        .collect();
-    let raw_dir = night_dir.join(RAW_DIR);
-    let mut index = None;
-    let mut shots = Vec::new();
-    for file in names_in(&raw_dir) {
-        let (Some(n), Some(at)) = (layout::parse_frame_number(&file), layout::parse_image_timestamp(&file)) else { continue };
-        let Some(ev) = events.get(&n).filter(|_| layout::is_raw(&file)) else { continue };
-        if n == number {
-            index = Some(shots.len());
-        }
-        shots.push(Shot {
-            at: at.duration_since(crate::core::time::CivilDateTime::MIN).as_secs(),
+        .collect()
+}
+
+/// A photo, then those taken around it: in its folder, then in `also`, where
+/// the others stay once the sorting has moved the chosen ones.
+/// The settings come from the log of the night, or from the DNG itself when
+/// the photos were copied without it.
+fn around(photo: &Path, also: Option<&Path>) -> (Vec<Shot>, DarkKey) {
+    let raw_dir = photo.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let name = file_name(photo);
+    let dirs: Vec<&Path> = std::iter::once(raw_dir).chain(also).collect();
+    let log: std::collections::HashMap<_, _> = dirs.iter().flat_map(|d| night_log(d)).collect();
+    let settings = |dir: &Path, file: &str| -> Option<(u32, u64, DarkKey)> {
+        if let Some(ev) = layout::parse_frame_number(file).and_then(|n| log.get(&n)) {
             // Really applied, when the camera says it
-            iso: ev.analogue_gain.map_or(ev.iso, |g| (g * 100.0).round() as u32),
-            shutter_us: ev.exposure_applied_us.unwrap_or(ev.exposure_us),
-            path: raw_dir.join(file),
-        });
+            let iso = ev.analogue_gain.map_or(ev.iso, |g| (g * 100.0).round() as u32);
+            let key = DarkKey { iso: ev.iso, shutter_us: ev.exposure_us, temp_c: ev.sensor_temp_c };
+            return Some((iso, ev.exposure_applied_us.unwrap_or(ev.exposure_us), key));
+        }
+        let (iso, shutter_us) = crate::core::dng::exposure_settings(&dir.join(file))?;
+        Some((iso, shutter_us, DarkKey { iso, shutter_us, temp_c: None }))
+    };
+    let seconds = |file: &str| layout::parse_image_timestamp(file).map(|t| t.duration_since(crate::core::time::CivilDateTime::MIN).as_secs());
+    let (iso, shutter_us, dark) = settings(raw_dir, &name).unwrap_or((0, 0, DarkKey { iso: 0, shutter_us: 0, temp_c: None }));
+    let at = seconds(&name);
+    let mut shots = vec![Shot { path: photo.to_path_buf(), at: at.unwrap_or(0), iso, shutter_us }];
+    // Without a time in its name, a photo stands alone
+    let Some(at) = at else { return (shots, dark) };
+    // A photo present in both folders counts once
+    let mut seen = std::collections::HashSet::from([name]);
+    for dir in dirs {
+        for file in names_in(dir) {
+            let Some(t) = seconds(&file).filter(|t| layout::is_raw(&file) && (t - at).abs() <= MAX_GAP_SECS) else { continue };
+            if !seen.insert(file.clone()) {
+                continue;
+            }
+            if let Some((iso, shutter_us, _)) = settings(dir, &file) {
+                shots.push(Shot { path: dir.join(file), at: t, iso, shutter_us });
+            }
+        }
     }
-    let index = index.ok_or("pas de RAW pour cette photo")?;
-    let near = neighbours(&shots, index);
-    if near.is_empty() {
+    (shots, dark)
+}
+
+/// Where the other photos and the darks are, and where the result goes.
+pub struct Places<'a> {
+    /// Other folder that holds photos of the same night.
+    pub also: Option<&'a Path>,
+    pub master_dir: &'a Path,
+    pub out_dir: &'a Path,
+    /// In the name of the result, followed by the number of photos.
+    pub tag: &'a str,
+    /// Replace a result already there.
+    pub redo: bool,
+}
+
+/// Merge one RAW with those taken around it. Blocking.
+pub fn clean_raw(photo: &Path, places: &Places, options: Options, shelf: &mut DarkShelf, cache: Option<&mut Cache>, progress: impl FnMut(u32, u32)) -> Result<CleanPhoto, String> {
+    let start = format!("{}{}", photo.file_stem().unwrap_or_default().to_string_lossy(), places.tag);
+    if let Some(f) = names_in(places.out_dir).into_iter().find(|f| !places.redo && f.starts_with(&start) && layout::is_raw(f)) {
+        return Ok(CleanPhoto { filename: f, dark: None, stats: None });
+    }
+    let (shots, key) = around(photo, places.also);
+    let near = neighbours(&shots, 0);
+    if near.is_empty() && options.denoise.is_none() {
         return Err("aucun autre RAW aux mêmes réglages dans les 90 secondes autour".into());
     }
-    let reference = &shots[index].path;
-    let master_dir = night_dir.join("../../darks/master");
-    let size = DngReader::open(reference).map(|r| r.info().width as usize * r.info().height as usize).unwrap_or(0);
-    let dark = matching_dark(&master_dir, &events[&number]).filter(|(_, v)| v.len() == size);
+    let size = DngReader::open(photo).map(|r| r.info().width as usize * r.info().height as usize).unwrap_or(0);
+    let chosen = closest_dark(&names_in(places.master_dir), key.iso, key.shutter_us, key.temp_c);
+    let dark = chosen.as_ref().and_then(|(name, expected)| {
+        let values = shelf.values(places.master_dir.join(name)).filter(|v| v.len() == size)?;
+        Some(Dark { values, expected: *expected })
+    });
+    let filename = format!("{}{}.dng", start, near.len() + 1);
+    std::fs::create_dir_all(places.out_dir).map_err(|e| e.to_string())?;
+    let stats = merge(photo, &near, dark, &places.out_dir.join(&filename), options, cache, progress)?;
+    Ok(CleanPhoto { filename, dark: chosen.filter(|_| dark.is_some()).map(|d| d.0), stats: Some(stats) })
+}
 
-    let stem = reference.file_stem().unwrap_or_default().to_string_lossy();
-    let filename = format!("{}{}{}.dng", stem, CLEAN_TAG, near.len() + 1);
-    let dir = night_dir.join(CLEAN_DIR);
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let stats = merge(reference, &near, dark.as_ref().map(|d| d.1.as_slice()), &dir.join(&filename), progress)?;
-    Ok(CleanPhoto { filename, dark: dark.map(|d| d.0), stats: Some(stats) })
+/// Merge a photo of `night_dir` (JPG or DNG name) with its neighbours, into
+/// `PROPRE/`, on the camera. Blocking.
+pub fn clean_photo(night_dir: &Path, name: &str, progress: impl FnMut(u32, u32)) -> Result<CleanPhoto, String> {
+    let number = layout::parse_frame_number(name).ok_or("nom de photo inconnu")?;
+    let raw_dir = night_dir.join(RAW_DIR);
+    let raw = names_in(&raw_dir).into_iter().find(|f| layout::is_raw(f) && layout::parse_frame_number(f) == Some(number)).ok_or("pas de RAW pour cette photo")?;
+    let places = Places { also: None, master_dir: &night_dir.join("../../darks/master"), out_dir: &night_dir.join(CLEAN_DIR), tag: CLEAN_TAG, redo: false };
+    clean_raw(&raw_dir.join(raw), &places, Options::camera(), &mut DarkShelf::default(), None, progress)
 }
 
 #[cfg(test)]
@@ -501,7 +836,7 @@ mod tests {
         for (opt, read) in [(DngLayout::default(), 12.0), (other, 5.0)] {
             let n = night(9, &opt, read, 0.0);
             let out = n.dir.path().join("out.dng");
-            let stats = merge(&n.shots[0].path, &n.shots[1..], None, &out, |_, _| {}).unwrap();
+            let stats = merge(&n.shots[0].path, &n.shots[1..], None, &out, Options::camera(), None, |_, _| {}).unwrap();
             let (before, after) = (pixels(&n.shots[0].path), pixels(&out));
             let black = opt.black_level[0];
             let still = |x: u32, y: u32| y > 146 || (x > 190 && y < 134);
@@ -529,12 +864,12 @@ mod tests {
         let dark: Vec<u16> = (0..W * H).map(|i| (256.0 + fixed(i, 200.0)) as u16).collect();
         let out = n.dir.path().join("out.dng");
         let still = |x: u32, y: u32| x > 190 && y < 134;
-        merge(&n.shots[0].path, &n.shots[1..], None, &out, |_, _| {}).unwrap();
+        merge(&n.shots[0].path, &n.shots[1..], None, &out, Options::camera(), None, |_, _| {}).unwrap();
         let without = error(&pixels(&out), 256.0, still);
-        merge(&n.shots[0].path, &n.shots[1..], Some(&dark), &out, |_, _| {}).unwrap();
+        merge(&n.shots[0].path, &n.shots[1..], Some(Dark { values: &dark, expected: 1.0 }), &out, Options::camera(), None, |_, _| {}).unwrap();
         let with = error(&pixels(&out), 256.0, still);
         assert!(with < without / 2.0, "{:.2} -> {:.2}", without, with);
-        assert!(merge(&n.shots[0].path, &n.shots[1..], Some(&dark[1..]), &out, |_, _| {}).is_err(), "dark of another size");
+        assert!(merge(&n.shots[0].path, &n.shots[1..], Some(Dark { values: &dark[1..], expected: 1.0 }), &out, Options::camera(), None, |_, _| {}).is_err(), "dark of another size");
     }
 
     #[test]
@@ -543,7 +878,7 @@ mod tests {
         let before = std::fs::read(&n.shots[0].path).unwrap();
         let out = n.dir.path().join("out.dng");
         let mut last = (0, 0);
-        merge(&n.shots[0].path, &n.shots[1..], None, &out, |a, b| last = (a, b)).unwrap();
+        merge(&n.shots[0].path, &n.shots[1..], None, &out, Options::camera(), None, |a, b| last = (a, b)).unwrap();
         assert_eq!(last, (H / 2, H / 2));
         assert_eq!(std::fs::read(&n.shots[0].path).unwrap(), before);
         let info = |p: &Path| DngReader::open(p).unwrap().info().clone();
@@ -551,10 +886,56 @@ mod tests {
         assert_eq!(std::fs::metadata(&out).unwrap().len(), before.len() as u64);
         // Nothing to merge, or a broken neighbour: an error and no file
         std::fs::remove_file(&out).unwrap();
-        assert!(merge(&n.shots[0].path, &[], None, &out, |_, _| {}).is_err());
+        assert!(merge(&n.shots[0].path, &[], None, &out, Options::camera(), None, |_, _| {}).is_err());
         std::fs::write(&n.shots[2].path, b"II*\0broken").unwrap();
-        assert!(merge(&n.shots[0].path, &n.shots[1..], None, &out, |_, _| {}).is_err());
+        assert!(merge(&n.shots[0].path, &n.shots[1..], None, &out, Options::camera(), None, |_, _| {}).is_err());
         assert!(!out.exists() && !n.dir.path().join(".out.dng.part").exists());
+    }
+
+    #[test]
+    fn a_dark_of_another_strength_is_adjusted_to_the_photo() {
+        // Taken 10 % longer and warmer: hot pixels twice as strong
+        let opt = DngLayout::default();
+        let n = night(5, &opt, 6.0, 200.0);
+        let dark: Vec<u16> = (0..W * H).map(|i| (256.0 + fixed(i, 400.0)) as u16).collect();
+        let out = n.dir.path().join("out.dng");
+        let stats = merge(&n.shots[0].path, &n.shots[1..], Some(Dark { values: &dark, expected: 0.9 }), &out, Options::camera(), None, |_, _| {}).unwrap();
+        assert!((stats.dark_factor.unwrap() - 0.5).abs() < 0.02, "{:?}", stats);
+        // Too few hot pixels to tell: the settings decide
+        let plain = vec![256u16; (W * H) as usize];
+        let stats = merge(&n.shots[0].path, &n.shots[1..], Some(Dark { values: &plain, expected: 0.9 }), &out, Options::camera(), None, |_, _| {}).unwrap();
+        assert_eq!(stats.dark_factor, Some(0.9));
+    }
+
+    #[test]
+    fn the_closest_dark_is_chosen() {
+        let names: Vec<String> = ["ISO800_4.0s_T5", "ISO800_5.0s_T5", "ISO800_4.0s_T-5", "ISO1600_4.0s_T5"].iter().map(|n| format!("master_dark_{n}.fits")).collect();
+        let pick = |iso, secs: f64, t| closest_dark(&names, iso, (secs * 1e6) as u64, t).map(|(n, f)| (n["master_dark_".len()..].trim_end_matches(".fits").to_string(), f));
+        assert_eq!(pick(800, 4.0, Some(4.0)), Some(("ISO800_4.0s_T5".into(), 1.0)));
+        assert_eq!(pick(800, 4.0, Some(-6.0)), Some(("ISO800_4.0s_T-5".into(), 1.0)));
+        let (n, f) = pick(800, 5.5, Some(5.0)).unwrap();
+        assert!(n == "ISO800_5.0s_T5" && (f - 1.1).abs() < 1e-3);
+        assert_eq!(pick(800, 12.0, Some(5.0)), None);
+        assert_eq!(pick(800, 4.0, Some(30.0)), None);
+        assert_eq!(pick(1600, 4.0, None).unwrap().0, "ISO1600_4.0s_T5");
+    }
+
+    #[test]
+    fn a_computer_gives_the_same_image_with_any_number_of_threads_and_removes_more_noise() {
+        let n = night(5, &DngLayout::default(), 12.0, 0.0);
+        let run = |threads, neighbours: &[Neighbour], denoise| {
+            let out = n.dir.path().join("pc.dng");
+            merge(&n.shots[0].path, neighbours, None, &out, Options { band_cells: 32, ..Options::computer(threads, denoise) }, Some(&mut Cache::default()), |_, _| {}).unwrap();
+            pixels(&out)
+        };
+        let all = &n.shots[1..];
+        let (one, four) = (run(1, all, 1.0), run(4, all, 1.0));
+        assert!(one.iter().zip(&four).all(|(a, b)| a.abs_diff(*b) <= 1));
+        let ray = |x: u32, y: u32| (100..156).contains(&x) && y < 134;
+        let before = error(&pixels(&n.shots[0].path), 256.0, ray);
+        assert!(error(&run(2, all, 0.0), 256.0, ray) > before / 1.5, "merge alone: the ray moved");
+        assert!(error(&one, 256.0, ray) < before / 1.8, "{:.2} -> {:.2}", before, error(&one, 256.0, ray));
+        assert!(error(&run(2, &[], 1.0), 256.0, ray) < before / 1.8, "a photo alone");
     }
 
     #[test]
