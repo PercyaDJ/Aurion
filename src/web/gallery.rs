@@ -114,8 +114,15 @@ fn scan_images(dir: &FsPath, session: Option<&str>) -> Vec<ImageFile> {
     images
 }
 
-/// Images stored in a night folder (`JPG/` and `RAW/`).
+/// Images stored in a night folder (`JPG/`, `RAW/` and `PROPRE/`).
 fn night_folder_images(mount: &FsPath, session: &str) -> Vec<ImageFile> {
+    let mut v = camera_images(mount, session);
+    v.extend(scan_images(&layout::night_dir(mount, session).join(layout::CLEAN_DIR), Some(session)));
+    v
+}
+
+/// Images written during the night: what the capacity estimates count.
+fn camera_images(mount: &FsPath, session: &str) -> Vec<ImageFile> {
     let dir = layout::night_dir(mount, session);
     let mut v = scan_images(&dir.join(layout::JPG_DIR), Some(session));
     v.extend(scan_images(&dir.join(layout::RAW_DIR), Some(session)));
@@ -149,7 +156,7 @@ pub fn recent_image_sizes(mount: &FsPath, max: usize) -> Vec<(String, u64)> {
     if let Some(last) = session_names(mount).into_iter().rev().find(|s| layout::night_dir(mount, s).join(layout::JPG_DIR).is_dir()
         || layout::night_dir(mount, s).join(layout::RAW_DIR).is_dir())
     {
-        return sample(night_folder_images(mount, &last));
+        return sample(camera_images(mount, &last));
     }
     sample(scan_images(mount, None))
 }
@@ -192,7 +199,7 @@ pub fn clear_capacity_cache() {
 /// it includes the real exposure times, pauses and file sizes.
 pub fn recent_night_rate(mount: &FsPath) -> Option<f64> {
     for s in session_names(mount).into_iter().rev() {
-        let files = night_folder_images(mount, &s);
+        let files = camera_images(mount, &s);
         let stamps: Vec<CivilDateTime> = files.iter().filter_map(|f| parse_image_timestamp(&f.info.filename)).collect();
         let (Some(a), Some(b)) = (stamps.iter().min(), stamps.iter().max()) else { continue };
         let hours = b.duration_since(*a).as_secs() as f64 / 3600.0;
@@ -209,7 +216,7 @@ pub fn resolve_image(mount: &FsPath, name: &str) -> Option<ImageFile> {
     if !validate::is_safe_image_name(name) {
         return None;
     }
-    let sub = if layout::is_raw(name) { layout::RAW_DIR } else { layout::JPG_DIR };
+    let sub = layout::image_dir(name);
     let candidates = std::iter::once((mount.join(name), None))
         .chain(session_names(mount).into_iter().rev().map(|s| (layout::night_dir(mount, &s).join(sub).join(name), Some(s))));
     for (path, session) in candidates {
@@ -421,7 +428,7 @@ fn compute_sessions(mount: &FsPath) -> Vec<SessionInfo> {
             let mut aurora_bases: Vec<&str> = files
                 .iter()
                 .map(|f| f.info.filename.as_str())
-                .filter(|f| f.contains("_AURORA"))
+                .filter(|f| f.contains("_AURORA") && !f.contains(layout::CLEAN_TAG))
                 .map(|f| f.rsplit_once('.').map(|(b, _)| b).unwrap_or(f))
                 .collect();
             aurora_bases.sort();
@@ -493,6 +500,8 @@ pub struct BestAurora {
     pub jpg: Option<String>,
     /// DNG to edit.
     pub dng: Option<String>,
+    /// Less noisy DNG merged from several photos, once asked for.
+    pub clean: Option<String>,
     pub score: f64,
     pub color: String,
     pub timestamp: String,
@@ -521,24 +530,28 @@ pub fn best_auroras(mount: &FsPath, limit: usize) -> Vec<BestAurora> {
                 scores.insert(n, (ev.aurora_score, ev.aurora_color, ev.timestamp));
             }
         }
-        // Group the JPG and DNG of the same frame (stacked images excluded)
-        let mut frames: BTreeMap<u64, (Option<String>, Option<String>)> = BTreeMap::new();
+        // Group the JPG, DNG and less noisy DNG of the same frame (stacked
+        // images excluded)
+        let mut frames: BTreeMap<u64, [Option<String>; 3]> = BTreeMap::new();
         for f in files.iter().map(|f| &f.info.filename).filter(|f| !f.contains("_STACK")) {
             let Some(n) = parse_frame_number(f) else { continue };
             let entry = frames.entry(n).or_default();
-            if layout::is_raw(f) {
-                entry.1 = Some(f.clone());
+            if f.contains(layout::CLEAN_TAG) {
+                entry[2] = Some(f.clone());
+            } else if layout::is_raw(f) {
+                entry[1] = Some(f.clone());
             } else {
-                entry.0 = Some(f.clone());
+                entry[0] = Some(f.clone());
             }
         }
-        for (n, (jpg, dng)) in frames {
+        for (n, [jpg, dng, clean]) in frames {
             if let Some((score, color, timestamp)) = scores.get(&n) {
                 if *score > 0.0 {
                     out.push(BestAurora {
                         session: session.clone(),
                         jpg,
                         dng,
+                        clean,
                         score: *score,
                         color: color.clone(),
                         timestamp: timestamp.clone(),
@@ -556,6 +569,109 @@ pub async fn get_best_auroras(State(state): State<AppState>, Query(q): Query<Bes
     let mount = mount_point(&state).await;
     let limit = q.limit.unwrap_or(30).clamp(1, 500);
     Json(tokio::task::spawn_blocking(move || best_auroras(&mount, limit)).await.unwrap_or_default())
+}
+
+// ─── Less noisy RAW (several photos merged) ────────────────
+
+/// Photos merged in one request at most.
+const MAX_CLEAN_PHOTOS: usize = 50;
+
+#[derive(Deserialize)]
+pub struct CleanRequest {
+    pub filenames: Vec<String>,
+}
+
+/// Progress of the merges asked for (see [`crate::core::raw_merge`]).
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct CleanProgress {
+    pub running: bool,
+    pub total: usize,
+    /// Photos finished, failed ones included.
+    pub done: usize,
+    /// Progress of the photo being merged.
+    pub percent: u32,
+    pub photos: Vec<crate::core::raw_merge::CleanPhoto>,
+    pub errors: Vec<String>,
+}
+
+fn clean_progress(state: &AppState) -> std::sync::MutexGuard<'_, Option<CleanProgress>> {
+    state.clean.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub(crate) fn clean_running(state: &AppState) -> bool {
+    clean_progress(state).as_ref().is_some_and(|p| p.running)
+}
+
+pub async fn get_clean(State(state): State<AppState>) -> Json<Option<CleanProgress>> {
+    Json(clean_progress(&state).clone())
+}
+
+/// Merge each photo with its neighbours, in the background, before a night
+/// only: the capture needs the processor and the key.
+pub async fn start_clean(State(state): State<AppState>, Json(req): Json<CleanRequest>) -> Response {
+    if req.filenames.is_empty() || req.filenames.len() > MAX_CLEAN_PHOTOS {
+        return bad_request("Choisissez de 1 à 50 photos");
+    }
+    if !req.filenames.iter().all(|n| validate::is_safe_image_name(n)) {
+        return bad_request("Nom de fichier invalide");
+    }
+    let conflict = |m: &'static str| (StatusCode::CONFLICT, m).into_response();
+    // Held until the job is recorded: a night cannot start in between
+    let phase = state.phase.read().await;
+    if *phase != crate::core::models::Phase::Arm {
+        return conflict("À faire hors de la nuit (phase ARM)");
+    }
+    if state.online_update_running.load(std::sync::atomic::Ordering::SeqCst) {
+        return conflict("Mise à jour du logiciel en cours");
+    }
+    let started = CleanProgress { running: true, total: req.filenames.len(), ..Default::default() };
+    {
+        let mut p = clean_progress(&state);
+        if p.as_ref().is_some_and(|p| p.running) {
+            return conflict("Réduction du bruit déjà en cours");
+        }
+        *p = Some(started.clone());
+    }
+    drop(phase);
+    let mount = mount_point(&state).await;
+    let st = state.clone();
+    tokio::spawn(async move {
+        for name in req.filenames {
+            // A night resumed after a power cut goes first
+            let result = if st.current_phase().await != crate::core::models::Phase::Arm {
+                Err("arrêté : la nuit a commencé".to_string())
+            } else {
+                let (s, m, n) = (st.clone(), mount.clone(), name.clone());
+                tokio::task::spawn_blocking(move || {
+                    let image = resolve_image(&m, &n).ok_or("photo introuvable")?;
+                    let session = image.info.session.ok_or("photo hors d'un dossier de nuit")?;
+                    crate::core::raw_merge::clean_photo(&layout::night_dir(&m, &session), &n, |done, total| {
+                        s.touch(); // no automatic power off in the middle
+                        if let Some(p) = clean_progress(&s).as_mut() {
+                            p.percent = done * 100 / total.max(1);
+                        }
+                    })
+                })
+                .await
+                .unwrap_or_else(|_| Err("calcul interrompu".to_string()))
+            };
+            if let Some(p) = clean_progress(&st).as_mut() {
+                p.done += 1;
+                p.percent = 0;
+                match result {
+                    Ok(photo) => p.photos.push(photo),
+                    Err(e) => p.errors.push(format!("{} : {}", name, e)),
+                }
+            }
+        }
+        clear_capacity_cache();
+        let summary = clean_progress(&st).as_mut().map(|p| {
+            p.running = false;
+            format!("Réduction du bruit : {} photo(s) prête(s), {} impossible(s)", p.photos.len(), p.errors.len())
+        });
+        st.add_log(summary.unwrap_or_default()).await;
+    });
+    (StatusCode::ACCEPTED, Json(started)).into_response()
 }
 
 // ─── Labels (data set) ─────────────────────────────────────
@@ -964,11 +1080,11 @@ pub async fn download_gallery_session_zip(
         })
         .collect();
 
-    // Same tree as on the key: <night>/JPG, <night>/RAW, logs and index.
+    // Same tree as on the key: <night>/JPG, RAW, PROPRE, logs and index.
     let mut entries: Vec<(String, PathBuf)> = files
         .into_iter()
         .map(|f| {
-            let sub = if layout::is_raw(&f.info.filename) { layout::RAW_DIR } else { layout::JPG_DIR };
+            let sub = layout::image_dir(&f.info.filename);
             (format!("{}/{}/{}", session, sub, f.info.filename), f.path)
         })
         .collect();

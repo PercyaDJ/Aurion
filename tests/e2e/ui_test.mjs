@@ -623,6 +623,41 @@ try {
     assert(first.includes('score 4.20'), 'strongest first: ' + first);
   });
 
+  await step('galerie : réduire le bruit combine les RAW et garde les originaux', async () => {
+    // Minimal uncompressed 16-bit DNG: grey sky with noise
+    const dng = (w, h, seed) => {
+      const tags = [[256, 4, w], [257, 4, h], [258, 3, 16], [259, 3, 1], [262, 3, 32803], [273, 4, 256], [277, 3, 1],
+        [278, 4, h], [279, 4, w * h * 2], [33421, 3, 2 | (2 << 16), 2], [33422, 1, 0x02010100, 4], [50714, 3, 256], [50717, 3, 4095]];
+      const b = Buffer.alloc(256 + w * h * 2);
+      b.write('II*\0', 0, 'latin1'); b.writeUInt32LE(8, 4); b.writeUInt16LE(tags.length, 8);
+      tags.forEach(([tag, type, value, count = 1], i) => {
+        const at = 10 + i * 12;
+        b.writeUInt16LE(tag, at); b.writeUInt16LE(type, at + 2); b.writeUInt32LE(count, at + 4); b.writeUInt32LE(value, at + 8);
+      });
+      let r = seed;
+      for (let i = 0; i < w * h; i++) { r = (r * 1103515245 + 12345) % 2147483648; b.writeUInt16LE(330 + (r >> 16) % 40, 256 + i * 2); }
+      return b;
+    };
+    const night = path.join(capture, 'sessions/2027-03-20_21-00');
+    fs.mkdirSync(path.join(night, 'RAW'), { recursive: true });
+    let log = '';
+    for (let i = 0; i < 3; i++) {
+      fs.writeFileSync(path.join(night, 'RAW', `aurora_20270320_2130${i}0_0000${i}_AURORA.dng`), dng(64, 48, i + 1));
+      log += JSON.stringify({ ...JSON.parse(ev(i, 9 - i)), timestamp: `2027-03-20T21:30:${i}0` }) + '\n';
+    }
+    fs.writeFileSync(path.join(night, 'event.jsonl'), log);
+    await page.goto(base + '/gallery.html#best');
+    await page.waitForSelector('#bestContent .gallery-item[data-best]');
+    await page.locator('#bestContent .gallery-item[data-best]').first().click();
+    await page.click('#lightboxClean');
+    await page.waitForFunction(() => document.getElementById('cleanStatus').textContent.startsWith('Bruit réduit : 1 photo(s) sur 1, bruit divisé par 1,'));
+    await page.waitForFunction(() => document.querySelector('#bestContent .item-info').textContent.includes('propre'));
+    if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+    assert(fs.existsSync(path.join(night, 'PROPRE/aurora_20270320_213000_00000_AURORA_PROPRE3.dng')), 'merged file');
+    assert(fs.readdirSync(path.join(night, 'RAW')).length === 3, 'originals kept');
+    fs.rmSync(night, { recursive: true });
+  });
+
   await step('galerie : téléchargement RAW / JPG par nuit', async () => {
     await page.goto(base + '/gallery.html#sessions');
     await page.waitForSelector('#paneSessions a[data-dl=raw]');

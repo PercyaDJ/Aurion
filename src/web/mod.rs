@@ -130,6 +130,8 @@ pub struct AppState {
     pub last_preview: Arc<RwLock<Option<crate::core::models::ExposureSettings>>>,
     /// Progress of a dark frame series: (done, total, last error).
     pub darks: Arc<RwLock<Option<DarkProgress>>>,
+    /// Merge of several photos into less noisy RAW files.
+    pub clean: Arc<std::sync::Mutex<Option<gallery::CleanProgress>>>,
     /// Last camera detection result (checking costs a process launch).
     pub camera_check: Arc<RwLock<Option<(std::time::Instant, bool)>>>,
     /// An interrupted night will resume at this instant unless cancelled.
@@ -224,6 +226,7 @@ impl AppState {
             system_actions: cfg!(feature = "rpi"),
             last_preview: Arc::new(RwLock::new(None)),
             darks: Arc::new(RwLock::new(None)),
+            clean: Arc::new(std::sync::Mutex::new(None)),
             camera_check: Arc::new(RwLock::new(None)),
             resume_at: Arc::new(RwLock::new(None)),
             last_activity: Arc::new(std::sync::Mutex::new(tokio::time::Instant::now())),
@@ -353,6 +356,7 @@ pub fn build_router(state: AppState) -> Router<()> {
         .route("/api/gallery/sessions", get(gallery::get_gallery_sessions))
         .route("/api/gallery/stats", get(gallery::get_gallery_stats))
         .route("/api/gallery/best", get(gallery::get_best_auroras))
+        .route("/api/gallery/clean", get(gallery::get_clean).post(gallery::start_clean))
         .route("/api/gallery/labels", get(gallery::get_labels).post(gallery::set_label))
         .route("/api/gallery/delete", post(gallery::delete_gallery_images))
         .route("/api/gallery/download-zip", post(gallery::download_gallery_zip))
