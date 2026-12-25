@@ -21,9 +21,10 @@ fisheye monté, filtre infrarouge dans son hublot, capteur carré. Un ciel entie
 l'ASI585MC, c'est une assiette posée sur une planche à pain, elle dépasse en haut et en bas. L'ASI585MC se vend sans
 objectif, sans bague et sans filtre infrarouge.
 
-Côté lumière, les pixels de l'ASI676MC sont deux fois plus petits en surface (2,0 µm contre 2,9 µm). Son objectif est
-annoncé à f/1.2 par la [table d'indi-allsky](https://github.com/aaronwmorris/indi-allsky/blob/main/docs/wiki/Lens-Information.md),
-contre f/2.2 pour celui du kit C. Chaque pixel reçoit donc environ 1,6 fois **plus** de lumière (calcul, pas une mesure).
+Côté lumière, les pixels de l'ASI676MC sont deux fois plus petits en surface (2,0 µm contre 2,9 µm). L'ouverture de son
+objectif **n'est pas confirmée** : f/1.2 est la valeur d'un fisheye ZWO de 2,5 mm dans la [table d'indi-allsky](https://github.com/aaronwmorris/indi-allsky/blob/main/docs/wiki/Lens-Information.md),
+qui ne dit pas que c'est celui de l'ASI676MC. Si c'est bien lui, chaque pixel reçoit environ 1,6 fois **plus** de lumière
+qu'avec le f/2.2 du kit C (calcul, pas une mesure). À vérifier auprès du vendeur avant tout achat.
 
 ## 2. La liste de courses
 

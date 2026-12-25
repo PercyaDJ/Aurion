@@ -173,6 +173,7 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
             last_aurora_at: None,
             failures: CameraFailures::default(),
             window: NightWindow::new(config.time_range.duration_hours, range, self.now()),
+            beat: Beat::default(),
             wait_iters: 0,
             gate_reason: None,
             pretrigger: PretriggerBuffer::new(config.detection.pretrigger_frames),
@@ -443,6 +444,12 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
         files.text(&format!("Mode: {}", mode));
         files.text(&format!("Format: {:?}", config.capture.output_format));
         files.text(&format!("Intervalle: {}s", config.capture.capture_interval_secs));
+        if let Some(n) = config.capture.regular_secs {
+            files.text(&format!(
+                "Timelapse régulier: une photo toutes les {} s, pose de {} s au plus",
+                n, secs_fr(config.longest_shutter_us())
+            ));
+        }
         files.text(&format!("Plage: {} -> {}", config.time_range.start, config.time_range.end));
         files.text(&format!("Minuteur: {:?}h", config.time_range.duration_hours));
         files.text(&format!("detection_capture_enabled: {}", config.detection.detection_capture_enabled));
@@ -505,7 +512,7 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
             format!(
                 "Priorité aurore : active, pose longue jusqu'à {} s (pose maximale {} s, règle NPF {} s), pendant une aurore {} à {} s avec un gain jusqu'à ISO {}",
                 secs_fr(exposure.long_ceiling_us()),
-                secs_fr(config.exposure.shutter_max_us),
+                secs_fr(config.longest_shutter_us()),
                 npf_us(config).map(secs_fr).unwrap_or_else(|| "sans limite".into()),
                 secs_fr(crate::core::exposure::AURORA_CEILING_WEAK_US),
                 secs_fr(crate::core::exposure::AURORA_CEILING_STRONG_US),
@@ -623,7 +630,7 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
     /// and [`STEP_BUDGET`].
     fn expect_step(&self, config: &AppConfig, pause: Duration) {
         // The capture itself gives up after 3 exposures and 20 s
-        let exposure = Duration::from_micros(config.exposure.shutter_max_us) * 4;
+        let exposure = Duration::from_micros(config.longest_shutter_us()) * 4;
         self.state.expect_progress_within(STEP_BUDGET + exposure + pause);
     }
 
@@ -774,8 +781,11 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
             let (live_capture_interval, live_watch_interval) = self.live_intervals(&mut night.detector).await;
 
             let wants_raw = captures_raw_now(current_phase, config.capture.output_format);
-            self.camera.set_pace(night_pace(current_phase, live_capture_interval, &config.capture)).await;
+            self.camera.set_pace(night_pace(current_phase, config.capture.regular_secs.unwrap_or(live_capture_interval), &config.capture)).await;
             let capture_started = tokio::time::Instant::now();
+            if current_phase == Phase::Run {
+                night.beat.start(capture_started);
+            }
             let Some((analysis_frame, raw_frame)) = self.capture(current_phase, wants_raw, &exposure, &mut night.failures, files).await else {
                 continue;
             };
@@ -843,8 +853,13 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
                     if watches_again(config, night.last_aurora_at.clone(), self.now()) {
                         self.watch_again(config, files, night).await;
                     }
-                    // Wait for configured capture interval (hot-reloadable timelapse pacing)
-                    if let Some(pause) = run_pause(live_capture_interval, capture_started.elapsed()) {
+                    if let Some(n) = config.capture.regular_secs {
+                        let missed = night.beat.wait(n).await;
+                        if missed > 0 {
+                            files.text(&format!("Timelapse régulier: photo trop longue, {} image(s) manquante(s)", missed));
+                        }
+                    } else if let Some(pause) = run_pause(live_capture_interval, capture_started.elapsed()) {
+                        // Configured pause (hot-reloadable)
                         sleep(pause).await;
                     }
                 }
@@ -1643,6 +1658,7 @@ struct NightLoop {
     last_aurora_at: Option<ZonedDateTime>,
     failures: CameraFailures,
     window: NightWindow,
+    beat: Beat,
     wait_iters: u64,
     /// Reason of the Sun/Moon gate in force (`None`: no gate).
     gate_reason: Option<String>,
@@ -1654,6 +1670,33 @@ struct NightLoop {
     key: KeyWatch,
     report: NightReport,
     report_saved_at: tokio::time::Instant,
+}
+
+/// Beat of the regular timelapse: the photos start on a fixed grid, so a
+/// slow one never shifts the following ones.
+#[derive(Debug, Default)]
+struct Beat {
+    /// Grid point of the photo being taken.
+    at: Option<tokio::time::Instant>,
+}
+
+impl Beat {
+    /// First photo of the capture: the grid starts with it.
+    fn start(&mut self, now: tokio::time::Instant) {
+        self.at.get_or_insert(now);
+    }
+
+    /// Wait for the next grid point; returns how many were missed.
+    async fn wait(&mut self, period_secs: u32) -> u64 {
+        let now = tokio::time::Instant::now();
+        let at = self.at.unwrap_or(now);
+        let period = Duration::from_secs(period_secs.max(1) as u64);
+        let beats = now.duration_since(at).as_millis().div_ceil(period.as_millis()).max(1) as u64;
+        let next = at + Duration::from_secs(beats * period_secs.max(1) as u64);
+        self.at = Some(next);
+        tokio::time::sleep_until(next).await;
+        beats - 1
+    }
 }
 
 /// State of the USB key during the night.
@@ -1742,7 +1785,7 @@ struct ProgramEvent {
 /// Exposure controller of a night: the aurora priority is on unless turned
 /// off, or the exposure lock is chosen (the user wants a fixed exposure).
 pub fn exposure_controller(config: &AppConfig) -> ExposureController {
-    let c = ExposureController::from_config(&config.exposure);
+    let c = ExposureController::from_config(&config.night_exposure());
     if config.exposure.aurora_priority && !config.exposure.lock_in_run {
         c.with_aurora_priority(npf_us(config))
     } else {
@@ -2424,6 +2467,7 @@ mod tests {
             last_aurora_at: None,
             failures: CameraFailures::default(),
             window: NightWindow::new(Some(1.0), night_range(), at(21, 0)),
+            beat: Beat::default(),
             wait_iters: 0,
             gate_reason: None,
             pretrigger: PretriggerBuffer::new(3),

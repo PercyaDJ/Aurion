@@ -12,6 +12,13 @@
 - La détection tient compte de cet assombrissement. Sans cela, elle perdait l'aurore au gain maximal juste après avoir
   raccourci la pose. Les photos enregistrées ne changent pas.
 
+**Timelapse régulier** (*Réglages photo*, désactivé par défaut)
+- Une photo toutes les 10 à 30 secondes, **de début à début**, toute la nuit. Une photo lente ne décale pas les suivantes.
+- La pose est raccourcie pour tenir dans le rythme : 9 s au plus pour une photo toutes les 12 s. Les photos et la vidéo
+  viennent des mêmes RAW, et la pose courte pendant les aurores reste active.
+- La vérification d'Aurion prévient si la caméra est trop lente pour le rythme choisi.
+- La marge de 3 secondes par photo est une hypothèse, à régler après la mesure sur le Pi.
+
 **À faire sur le matériel** : vérifié sur un ciel calculé, jamais sur de vraies aurores. Essai 5 bis de la
 [fiche de janvier](docs/ESSAIS_JANVIER_2027.md).
 

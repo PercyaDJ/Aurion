@@ -213,6 +213,25 @@
             </div>
         </div>
 
+        <!-- Regular timelapse -->
+        <div class="card fade-in" id="timelapse">
+            <div class="card-header">
+                <span class="card-title">Timelapse régulier</span>
+            </div>
+            <div class="form-group">
+                <label class="form-label" for="regularSecs">Rythme</label>
+                <select class="form-select" id="regularSecs" onchange="showRegular()">
+                    <option value="">Non : la pose décide du rythme</option>
+                    <option value="10">Une photo toutes les 10 s</option>
+                    <option value="12">Une photo toutes les 12 s (conseillé)</option>
+                    <option value="15">Une photo toutes les 15 s</option>
+                    <option value="20">Une photo toutes les 20 s</option>
+                    <option value="30">Une photo toutes les 30 s</option>
+                </select>
+                <span class="form-hint" id="regularHint"></span>
+            </div>
+        </div>
+
         <!-- Capture Interval (Run) -->
         <div class="card fade-in">
             <div class="card-header">
@@ -224,7 +243,7 @@
                             onclick="event.stopPropagation(); showTooltip(this, '0 = photos à la suite : chaque pose dure le temps choisi par l’exposition automatique, puis la suivante démarre. Une pause espace les photos et économise la clé.')">❓</span></span>
                     <span class="range-value" id="captureIntervalVal">à la suite</span>
                 </div>
-                <input type="range" id="captureInterval" min="0" max="120" step="5" value="0"
+                <input type="range" aria-label="Pause entre deux photos" id="captureInterval" min="0" max="120" step="5" value="0"
                     oninput="updateVal('captureIntervalVal', this.value == 0 ? 'à la suite' : this.value + ' s')">
                 <span class="form-hint">Temps d'attente après chaque photo pendant la capture</span>
             </div>
@@ -410,6 +429,15 @@
             updateNpf();
         }
 
+        // Regular timelapse: says the exposure it leaves, and turns the pause off
+        function showRegular() {
+            const n = parseInt(document.getElementById('regularSecs').value) || 0;
+            document.getElementById('captureInterval').disabled = n > 0;
+            document.getElementById('regularHint').textContent = n
+                ? `Pose de ${n - 3} s au plus, environ ${Math.round(3600 / n)} photos par heure. La pause ci-dessous ne sert plus.`
+                : 'Pour une vidéo fluide, choisissez un rythme fixe. Les poses sont alors plus courtes : un peu plus de bruit quand le ciel est noir.';
+        }
+
         function updateVal(id, val) {
             document.getElementById(id).textContent = val;
         }
@@ -478,6 +506,12 @@
                 selectMinutes('idleOff', cfg.power ? cfg.power.idle_off_minutes : 60);
                 document.getElementById('intervalVal').textContent = cfg.capture.watch_interval_secs + 's';
 
+                const regular = document.getElementById('regularSecs');
+                const rv = cfg.capture.regular_secs ? String(cfg.capture.regular_secs) : '';
+                if (![...regular.options].some(o => o.value === rv)) regular.add(new Option(`Une photo toutes les ${rv} s`, rv));
+                regular.value = rv;
+                showRegular();
+
                 // Capture interval (timelapse)
                 if (cfg.capture.capture_interval_secs != null) {
                     const p = cfg.capture.capture_interval_secs;
@@ -538,6 +572,8 @@
                 cfg.power = { idle_off_minutes: parseInt(document.getElementById('idleOff').value) };
                 cfg.capture.watch_interval_secs = parseInt(document.getElementById('watchInterval').value);
                 cfg.capture.capture_interval_secs = parseInt(document.getElementById('captureInterval').value);
+                const rs = document.getElementById('regularSecs').value;
+                cfg.capture.regular_secs = rs ? parseInt(rs) : null;
                 cfg.time_range.start = document.getElementById('timeStart').value + ':00';
                 cfg.time_range.end = document.getElementById('timeEnd').value + ':00';
                 cfg.time_range.auto_twilight = document.getElementById('autoTwilight').checked;
