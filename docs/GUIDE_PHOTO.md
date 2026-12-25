@@ -29,9 +29,11 @@ active filée sur 30 s perd ses rayons ; une pose courte toute la nuit perd le c
 - sans aurore, la pose longue (pose maximale réglée, bornée par la règle NPF de l'objectif) ;
 - tant qu'une aurore est détectée, la pose descend vers 8 s, jusqu'à 4 s pour une aurore forte, et le gain monte
   pour garder la même luminosité, jusqu'au gain analogique maximal (ISO 2200) ;
-- la pose change d'au plus 1/3 IL par image, et l'image ne s'assombrit jamais plus vite que la limite habituelle
-  (5 % par image par défaut, quand le gain est déjà au maximum) : pas de saut dans le timelapse ;
-- l'aurore finie, la pose remonte de 1/3 IL par image et le gain redescend.
+- la pose courte arrive dès la photo qui suit la détection. Si le gain est déjà au maximum, la photo est plus sombre d'un
+  coup : éclaircissez le RAW, la netteté est là. Dans un timelapse, ce saut se lisse au traitement ;
+- ensuite, la pose change d'au plus 1/3 IL par image et l'image ne s'assombrit pas plus vite que la limite habituelle
+  (5 % par image par défaut) ;
+- après 60 secondes de pose sans aurore, la pose remonte de 1/3 IL par image et le gain redescend.
 
 L'accueil l'indique pendant la nuit (« Priorité aurore : pose raccourcie à … »), `session.log` en donne les raisons
 et `event.jsonl` le plafond de pose de chaque image (`shutter_ceiling_us`). Le seuil est celui de la détection

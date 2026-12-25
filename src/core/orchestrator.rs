@@ -541,7 +541,7 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
         if priority != night.program.priority {
             lines.push(match priority {
                 PriorityPhase::Shortening => format!(
-                    "Priorité aurore : aurore détectée (score {:.2}), pose ramenée vers {} s, gain jusqu'à ISO {}, au plus 1/3 IL par image",
+                    "Priorité aurore : aurore détectée (score {:.2}), pose ramenée à {} s dès la photo suivante, gain jusqu'à ISO {}",
                     det.aurora_score, secs_fr(target), night.exposure.iso_max()
                 ),
                 PriorityPhase::Returning => format!(
@@ -1851,6 +1851,8 @@ impl NightLoop {
     fn analyze(&mut self, frame: &CaptureFrame, config: &AppConfig, phase: Phase, twilight_ramp: bool) -> DetectionResult {
         let roi_data = crop_roi(&frame.data, frame.width, frame.height, config.detection.roi_top_percent);
         let hist = compute_histogram(roi_data);
+        // Metered at the exposure of this frame, before the update below
+        let gain = self.exposure.detection_gain(&hist);
         // Timelapse: optionally freeze the exposure once capturing
         // (zero flicker; ramping can be done in post-processing). Only once
         // the exposure has reached the target: before 1.15.0 the lock froze
@@ -1862,6 +1864,10 @@ impl NightLoop {
         // The detector extracts the ROI itself: give it the full frame
         // (passing the already-cropped ROI used to shrink the analysed
         // area to roi² — e.g. 65 % × 65 % = 42 % of the sky).
+        if gain > 1.0 {
+            let bright = crate::core::exposure::brighten(&frame.data, gain);
+            return self.detector.analyze(&bright, frame.width, frame.height);
+        }
         self.detector.analyze(&frame.data, frame.width, frame.height)
     }
 }
