@@ -231,8 +231,8 @@ pub struct DetectionResult {
     pub luminosity: f64,
     pub confidence: f64,
     pub moon_masked: bool,
-    /// Sky background removed from the colour of each cell (dominant
-    /// colour, same unit as its threshold), see `core::detection`.
+    /// Tint of the sky of the photo (0 neutral, positive green), see
+    /// `core::detection`.
     pub background: f64,
     /// Sun/Moon gate applied to this frame (see `core::sky`): the score is
     /// divided by `gate_factor` (1 = no gate) before the decision.

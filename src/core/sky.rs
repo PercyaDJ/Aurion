@@ -43,9 +43,6 @@ pub const NAUTICAL_START_DEG: f64 = SUN_SUSPEND_DEG;
 /// Thresholds multiplied by this factor in nautical twilight (to validate
 /// on real nights).
 pub const TWILIGHT_FACTOR: f64 = 2.0;
-/// Moon above the horizon: thresholds multiplied by 1 + this × illuminated
-/// fraction (×1.5 at full Moon; to validate on real nights).
-pub const MOON_GAIN: f64 = 0.5;
 
 /// Place of the camera (degrees, north and east positive).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -194,9 +191,10 @@ impl Gate {
     }
 }
 
-/// Twilight and Moon rules: suspended above [`SUN_SUSPEND_DEG`], thresholds
-/// ×[`TWILIGHT_FACTOR`] above [`TWILIGHT_GATE_DEG`], ×(1 + [`MOON_GAIN`] ×
-/// illuminated fraction) while the Moon is up. Factors multiply.
+/// Twilight rules: suspended above [`SUN_SUSPEND_DEG`], thresholds
+/// ×[`TWILIGHT_FACTOR`] above [`TWILIGHT_GATE_DEG`]. The Moon raises nothing:
+/// its light is white, and it already washes the aurora out (before, a
+/// threshold ×1.5 at full Moon hid it a second time).
 pub fn gate(s: &SkyState) -> Gate {
     let fmt = |x: f64| format!("{:.0}", x).replace("-0", "0");
     if s.sun_alt_deg >= SUN_SUSPEND_DEG {
@@ -206,27 +204,13 @@ pub fn gate(s: &SkyState) -> Gate {
             reason: Some(format!("Soleil à {}° : ciel trop clair, détection suspendue", fmt(s.sun_alt_deg))),
         };
     }
-    let mut factor = 1.0;
-    let mut why = Vec::new();
-    if s.sun_alt_deg >= TWILIGHT_GATE_DEG {
-        factor *= TWILIGHT_FACTOR;
-        why.push(format!("crépuscule (Soleil à {}°)", fmt(s.sun_alt_deg)));
-    }
-    if s.moon_alt_deg > 0.0 {
-        factor *= 1.0 + MOON_GAIN * s.moon_illumination;
-        why.push(format!(
-            "Lune levée ({}°, éclairée à {} %)",
-            fmt(s.moon_alt_deg),
-            fmt(s.moon_illumination * 100.0)
-        ));
-    }
-    if why.is_empty() {
+    if s.sun_alt_deg < TWILIGHT_GATE_DEG {
         return Gate::none();
     }
     Gate {
-        factor,
+        factor: TWILIGHT_FACTOR,
         suspended: false,
-        reason: Some(format!("Seuils relevés ×{:.1} : {}", factor, why.join(", ")).replace('.', ",")),
+        reason: Some(format!("Seuils relevés ×{:.1} : crépuscule (Soleil à {}°)", TWILIGHT_FACTOR, fmt(s.sun_alt_deg)).replace('.', ",")),
     }
 }
 
@@ -363,7 +347,7 @@ mod tests {
     }
 
     #[test]
-    fn gates_follow_the_sun_then_the_moon() {
+    fn the_gate_follows_the_sun_and_ignores_the_moon() {
         let s = |sun, moon, k| SkyState { sun_alt_deg: sun, moon_alt_deg: moon, moon_illumination: k };
         let day = gate(&s(-3.0, -20.0, 0.0));
         assert!(day.suspended && day.reason.as_deref().unwrap().contains("-3°"), "{:?}", day);
@@ -371,10 +355,8 @@ mod tests {
         assert!(!nautical.suspended && nautical.factor == TWILIGHT_FACTOR);
         assert!(nautical.reason.unwrap().contains("crépuscule"));
         assert_eq!(gate(&s(-20.0, -20.0, 1.0)), Gate::none(), "night, Moon down");
-        let full = gate(&s(-20.0, 30.0, 1.0));
-        assert!((full.factor - 1.5).abs() < 1e-9 && full.reason.unwrap().contains("Lune levée (30°, éclairée à 100 %)"));
-        let both = gate(&s(-10.0, 5.0, 0.5));
-        assert!((both.factor - 2.0 * 1.25).abs() < 1e-9, "{:?}", both);
+        assert_eq!(gate(&s(-20.0, 30.0, 1.0)), Gate::none(), "full Moon: same thresholds");
+        assert_eq!(gate(&s(-10.0, 5.0, 0.5)).factor, TWILIGHT_FACTOR);
     }
 
     #[test]

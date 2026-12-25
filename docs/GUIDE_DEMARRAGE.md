@@ -59,8 +59,7 @@ Le Pi s'installe tout seul au premier démarrage, il peut redémarrer une fois. 
    changement de mot de passe).
 4. Une seule fois : **Réglages**, carte **Lieu**, choisissez le site le plus proche, ou **Autre lieu** pour saisir la
    latitude et la longitude (une carte en ligne les donne, avant de partir). Le téléphone ne peut pas donner sa
-   position sur le Wi-Fi Aurion. Avec le lieu, Aurion ne prend pas le ciel du crépuscule pour une aurore, demande une
-   aurore plus forte quand la Lune est levée, et peut faire la nuit **du crépuscule à l'aube** (case à cocher sous la
+   position sur le Wi-Fi Aurion. Avec le lieu, Aurion ne prend pas le ciel du crépuscule pour une aurore et peut faire la nuit **du crépuscule à l'aube** (case à cocher sous la
    plage horaire). L'accueil affiche alors les heures de ciel noir et la Lune du soir.
 
 5. Seulement si votre objectif n'est pas le 2,7 mm de la configuration testée : **Réglages photo**, carte

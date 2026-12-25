@@ -1,19 +1,28 @@
 use crate::core::models::{AuroraColor, DetectionResult};
 
-/// Aurora detection engine — pure logic, operates on image pixel data.
+/// Aurora detection engine: pure logic, operates on image pixel data.
 ///
-/// Multi-color detection (green, red, violet) with:
-/// 1. Per-color channel dominance, averaged over a 16×12 grid of cells
-/// 2. Sky background (quarter of the cells with the least colour) removed
-///    from every cell: the score is the strength of the cells in excess,
-///    the area is the share of cells in excess (before 1.18.0 the colour
-///    was averaged over the whole ROI, dark sky included, so a faint band
-///    low on the horizon stayed below the threshold: D-8 of the audit)
-/// 3. Moon mask (bright cells, and saturated white blobs)
-/// 4. Hystérésis (on/off thresholds to avoid flickering)
-/// 5. Spatial spread check on the cells in excess (anti false-positive)
-/// 6. Sun/Moon gate (`core::sky`): thresholds raised, or detection
-///    suspended during twilight
+/// What tells an aurora from everything else in a night sky is one colour
+/// axis, green against magenta. Clouds lit by a town (orange), moonlight
+/// (white), twilight (blue): all these lights are close to the glow of a hot
+/// body and move along the orange-blue axis only. An aurora leaves it: the
+/// oxygen green line adds green alone, the red and violet ones add red and
+/// blue without green. Steps:
+/// 1. mean linear light of a 16×12 grid of cells, brightest pixels (stars)
+///    left out, Moon and lamps masked;
+/// 2. tint of each cell, `ln G - (ln R + ln B) / 2` ([`tint`]): a ratio, so
+///    neither the exposure nor the white balance of the camera moves the
+///    contrast between two cells;
+/// 3. contrast of the greenest cells against the sky of the same photo, over
+///    a threshold that follows the grain of that sky ([`grain`]): a smooth
+///    moonlit sky lets a fainter aurora through than a noisy one. Same for
+///    the magenta side (red and violet), and a fixed threshold for a sky
+///    green all over;
+/// 4. at least [`MIN_BLOCKS`] blocks of the sky touched (not one lamp);
+/// 5. hysteresis, and the twilight gate (`core::sky`).
+///
+/// The constants were chosen on real photos (Svalbard, 8 nights, one other
+/// camera): see `docs/DETECTION.md` for the figures and the limits.
 pub struct AuroraDetector {
     /// ROI: top N% of the image (50–99)
     roi_top_percent: u32,
@@ -47,42 +56,80 @@ impl Default for DetectionGate {
     }
 }
 
-/// Grid of the surface score (cells over the ROI). On the 320×240
-/// thumbnail a cell is 20×13 pixels with the default 65 % ROI.
+/// Grid of the cells over the ROI. On the 320×240 thumbnail a cell is 20×13
+/// pixels with the default 65 % ROI.
 const GRID_W: u32 = 16;
 const GRID_H: u32 = 12;
-/// Share of the cells (least coloured first) that gives the sky background.
+/// Share of the cells (least green first) that gives the sky of the photo.
 const BACKGROUND_QUANTILE: f64 = 0.25;
-/// Spread: blocks of 4×3 cells (4×4 blocks over the ROI) with at least a
-/// quarter of their cells in excess; at least 3 such blocks.
-const SPREAD_MIN_BLOCKS: usize = 3;
+/// The sky of the photo is never taken more magenta than this under neutral
+/// (or under the middle of the photo, for a camera with a cast): a dark rock
+/// or a red aurora over a quarter of the image must not make the rest green.
+const MAGENTA_FLOOR: f64 = 0.05;
+/// Cells (greenest, or most magenta) whose mean gives the contrast: 3 % of
+/// the grid, an aurora low on the horizon or in a corner.
+const TOP_CELLS: usize = 6;
+/// Green contrast needed, in grains of the sky, and its limits. The upper one
+/// applies to a noisy or very structured sky, the lower one to a perfectly
+/// smooth sky.
+const GREEN_GRAINS: f64 = 8.0;
+const GREEN_LIMITS: (f64, f64) = (0.10, 0.25);
+/// Same on the magenta side, stricter: lamps and noise spill more there.
+const RED_GRAINS: f64 = 10.0;
+const RED_LIMITS: (f64, f64) = (0.15, 0.30);
+/// Tint of the sky itself above which the whole sky is green.
+const WHOLE_SKY_TINT: f64 = 0.55;
+/// Contrast at which the aurora counts as strong (confidence 1).
+const STRONG_CONTRAST: f64 = 0.90;
+/// Default thresholds of the configuration: the settings page scales the
+/// thresholds above relatively to them (lower = more sensitive).
+const DEFAULT_GREEN: f64 = 15.0;
+const DEFAULT_RED: f64 = 10.0;
+const DEFAULT_VIOLET: f64 = 8.0;
+/// Blocks of 4×3 cells (4×4 blocks over the ROI) an aurora must touch, with
+/// a cell that has at least this share of the contrast (not the rim of the
+/// halo of a lamp).
+const MIN_BLOCKS: usize = 2;
+const BLOCK_SHARE: f64 = 0.25;
+/// Share of the brightest pixels of a cell left out (stars, hot pixels).
+const STAR_SHARE: f64 = 0.10;
+/// A cell darker than this share of the light of `luminosity_threshold` has
+/// no colour, only noise: mountains, black corners, lens cap. Left out.
+const DARK_SHARE: f64 = 0.30;
+/// Light added to every channel before the ratios (share of that limit).
+const DARK_MARGIN: f64 = 0.12;
+/// Fewer lit cells than this: nothing to compare.
+const MIN_LIT_CELLS: usize = 2 * TOP_CELLS;
 /// Saturated white pixels (all channels at least this value): the Moon,
 /// street lamps. Never an aurora, which saturates one colour only.
 const SATURATED: u8 = 250;
 
 /// Colour dominance of a pixel: (green, red, blue) minus the mean of the
-/// two other channels.
+/// two other channels. Logged only, the decision uses [`tint`].
 fn dominance(r: f64, g: f64, b: f64) -> (f64, f64, f64) {
     (g - (r + b) / 2.0, r - (g + b) / 2.0, b - (r + g) / 2.0)
 }
 
-/// Sky background from the low quantile `q` of the cell values, for a
-/// colour whose hold threshold is `hold`. Below half the hold threshold the
-/// quantile is the background (light pollution, airglow, colour cast);
-/// at the hold threshold and above, even the least coloured quarter of the
-/// sky shows the colour: an aurora over the whole sky cannot be told from a
-/// cast on one image, the background is neutral (0), as before 1.18.0.
-/// Linear in between, so the score never jumps.
-pub fn sky_background(q: f64, hold: f64) -> f64 {
-    let q = q.max(0.0);
-    let (a, b) = (0.5 * hold, hold);
-    if q <= a {
-        q
-    } else if q >= b || b <= a {
-        0.0
-    } else {
-        q * (b - q) / (b - a)
+/// Mean linear light (R, G, B) of a cell; `None`: masked.
+pub type Cell = Option<[f64; 3]>;
+
+/// Green (positive) or magenta (negative) tint of a linear light.
+fn tint(c: &[f64; 3], dark: f64) -> f64 {
+    (c[1] + dark).ln() - 0.5 * ((c[0] + dark).ln() + (c[2] + dark).ln())
+}
+
+/// Grain of a sky: usual tint difference between two neighbouring cells
+/// (median, scaled to read as the standard deviation of one cell).
+fn grain(tints: &[Option<f64>], gw: usize) -> f64 {
+    let mut d = Vec::with_capacity(tints.len() * 2);
+    for (i, t) in tints.iter().enumerate() {
+        let Some(t) = t else { continue };
+        let right = if (i + 1) % gw != 0 { tints.get(i + 1) } else { None };
+        for n in [right, tints.get(i + gw)].into_iter().flatten().flatten() {
+            d.push((t - n).abs());
+        }
     }
+    quantile(&mut d, 0.5) / 0.954
 }
 
 /// Value of rank `q` (0..1) of a list (sorted in place).
@@ -90,57 +137,119 @@ fn quantile(values: &mut [f64], q: f64) -> f64 {
     if values.is_empty() {
         return 0.0;
     }
-    values.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    values.sort_by(f64::total_cmp);
     values[((values.len() - 1) as f64 * q).floor() as usize]
 }
 
-/// Surface measure of one colour on the cell grid.
-#[derive(Debug, Clone, Copy, Default)]
-struct Surface {
-    /// Mean excess of the cells above the hold threshold, over the trigger
-    /// threshold (>= 1 for a clear aurora).
-    score: f64,
-    /// Cells in excess above the trigger / hold thresholds (% of the cells).
-    area: f64,
-    area_hold: f64,
-    background: f64,
-    spread: bool,
+/// What the grid of one photo shows.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SkyScore {
+    /// Contrast over its threshold (>= 1 for an aurora).
+    pub score: f64,
+    pub color: AuroraColor,
+    /// Contrast itself (ratio of light, natural logarithm).
+    pub contrast: f64,
+    /// Cells above the threshold (% of the cells).
+    pub area: f64,
+    /// Tint of the sky of this photo.
+    pub background: f64,
+    /// Blocks of the sky with a cell above the hold threshold.
+    pub blocks: usize,
 }
 
-/// Score a colour from its cell values (`None`: cell fully masked).
-fn surface(cells: &[Option<f64>], gw: u32, gh: u32, threshold: f64, hold: f64, eps: f64) -> Surface {
-    let mut values: Vec<f64> = cells.iter().flatten().copied().collect();
-    let n = values.len();
-    if n == 0 || threshold <= 0.0 && hold <= 0.0 {
-        return Surface::default();
+impl SkyScore {
+    const NONE: Self = Self { score: 0.0, color: AuroraColor::None, contrast: 0.0, area: 0.0, background: 0.0, blocks: 0 };
+}
+
+/// Contrast of the `TOP_CELLS` largest values of `excess`, over `threshold`.
+fn contrast_score(excess: &[Option<f64>], gw: usize, threshold: f64, hold: f64) -> SkyScore {
+    let mut v: Vec<f64> = excess.iter().flatten().copied().collect();
+    if v.is_empty() || threshold <= 0.0 {
+        return SkyScore::NONE;
     }
-    let background = sky_background(quantile(&mut values, BACKGROUND_QUANTILE), threshold * hold);
-    let (mut sum, mut n_hold, mut n_trig) = (0.0, 0usize, 0usize);
-    // Spread blocks: 4×4 over the grid
-    let mut blocks = [(0u32, 0u32); 16];
-    for (i, c) in cells.iter().enumerate() {
-        let Some(v) = c else { continue };
-        let excess = v - background;
-        let (cx, cy) = (i as u32 % gw, i as u32 / gw);
-        let blk = ((cy * 4 / gh.max(1)) * 4 + cx * 4 / gw.max(1)) as usize;
-        blocks[blk].1 += 1;
-        if excess > threshold * hold {
-            sum += excess;
-            n_hold += 1;
-            blocks[blk].0 += 1;
-        }
-        if excess > threshold {
-            n_trig += 1;
+    v.sort_by(|a, b| b.total_cmp(a));
+    let top = v.len().min(TOP_CELLS);
+    let contrast = (v[..top].iter().sum::<f64>() / top as f64).max(0.0);
+    let gh = excess.len().div_ceil(gw).max(1);
+    let mut blocks = [false; 16];
+    for (i, e) in excess.iter().enumerate() {
+        if e.is_some_and(|e| e > (threshold * hold).max(contrast * BLOCK_SHARE)) {
+            blocks[(i / gw * 4 / gh) * 4 + (i % gw) * 4 / gw] = true;
         }
     }
-    let spread = blocks.iter().filter(|(hit, total)| *total > 0 && *hit * 4 >= *total && *hit > 0).count() >= SPREAD_MIN_BLOCKS;
-    Surface {
-        score: if n_hold > 0 { sum / n_hold as f64 / (threshold + eps) } else { 0.0 },
-        area: n_trig as f64 / n as f64 * 100.0,
-        area_hold: n_hold as f64 / n as f64 * 100.0,
-        background,
-        spread,
+    SkyScore {
+        score: contrast / threshold,
+        contrast,
+        area: v.iter().filter(|e| **e > threshold).count() as f64 / v.len() as f64 * 100.0,
+        blocks: blocks.iter().filter(|b| **b).count(),
+        ..SkyScore::NONE
     }
+}
+
+/// Settings of [`score_cells`].
+#[derive(Debug, Clone, Copy)]
+pub struct Sensitivity {
+    /// Thresholds of each colour, relative to the default ones (1).
+    pub green: f64,
+    pub red: f64,
+    pub violet: f64,
+    /// Share of the threshold that keeps an aurora already seen.
+    pub hold: f64,
+    /// Linear light under which a cell has no colour.
+    pub dark: f64,
+}
+
+/// Score a grid of cells, `gw` cells wide.
+pub fn score_cells(cells: &[Cell], gw: usize, set: Sensitivity) -> SkyScore {
+    let Sensitivity { green, red, violet, hold, dark } = set;
+    let lit = |c: &&[f64; 3]| c.iter().sum::<f64>() / 3.0 >= dark;
+    let tints: Vec<Option<f64>> = cells.iter().map(|c| c.as_ref().filter(lit).map(|c| tint(c, dark * DARK_MARGIN))).collect();
+    let mut sorted: Vec<f64> = tints.iter().flatten().copied().collect();
+    if sorted.len() < MIN_LIT_CELLS || gw == 0 {
+        return SkyScore::NONE;
+    }
+    let middle = quantile(&mut sorted, 0.5);
+    let sky = quantile(&mut sorted, BACKGROUND_QUANTILE).max(middle.min(0.0) - MAGENTA_FLOOR);
+    let grain = grain(&tints, gw);
+    let limit = |grains: f64, (lo, hi): (f64, f64)| (grains * grain).clamp(lo, hi);
+
+    // Green against the sky of the photo
+    let excess: Vec<Option<f64>> = tints.iter().map(|t| t.map(|t| t - sky)).collect();
+    let mut best = contrast_score(&excess, gw, limit(GREEN_GRAINS, GREEN_LIMITS) * green, hold);
+    best.color = AuroraColor::Green;
+
+    // Green all over: nothing to compare with, the tint itself
+    let whole = if green > 0.0 { sky / (WHOLE_SKY_TINT * green) } else { 0.0 };
+    if whole > best.score {
+        best = SkyScore { score: whole, contrast: sky, area: 100.0, blocks: 16, ..best };
+    }
+
+    // Magenta side. An aurora adds light: a cell darker than the sky (rock,
+    // tree, black corner of the image) does not count.
+    let light = |c: &[f64; 3]| c[0] + c[2];
+    let mut lights: Vec<f64> = cells.iter().flatten().map(light).collect();
+    let usual = quantile(&mut lights, 0.5);
+    let excess: Vec<Option<f64>> = cells
+        .iter()
+        .zip(&tints)
+        .map(|(c, t)| Some(if light(c.as_ref()?) > usual { middle - (*t)? } else { 0.0 }))
+        .collect();
+    // Red or violet: the stronger light of the most magenta cells
+    let peak = excess.iter().flatten().copied().fold(0.0, f64::max);
+    let balance: f64 = cells
+        .iter()
+        .zip(&excess)
+        .filter_map(|(c, e)| Some((c.as_ref()?, (*e)?)))
+        .filter(|(_, e)| *e > peak * 0.5)
+        .map(|(c, _)| c[0] - c[2])
+        .sum();
+    let (color, scale) = if balance >= 0.0 { (AuroraColor::Red, red) } else { (AuroraColor::Violet, violet) };
+    let magenta = contrast_score(&excess, gw, limit(RED_GRAINS, RED_LIMITS) * scale, hold);
+    if magenta.score > best.score {
+        best = SkyScore { color, ..magenta };
+    }
+    best.background = sky;
+    best
 }
 
 impl AuroraDetector {
@@ -235,16 +344,12 @@ impl AuroraDetector {
         };
         let moon_masked = moon_mask.iter().any(|&m| m);
 
-        // 3. Per-colour dominance: global means (logged, as before) and
-        // means per cell of the grid (surface score).
-        let eps = 1e-3_f64;
+        // 3. Per-colour dominance (global means, logged only) and pixels of
+        // each cell of the grid.
         let hold = if self.hysteresis_on > 0.0 { (self.hysteresis_off / self.hysteresis_on).clamp(0.0, 1.0) } else { 1.0 };
         let gw = GRID_W.min(width).max(1);
         let gh = GRID_H.min(roi_height).max(1);
-        let n_cells = (gw * gh) as usize;
-        // per cell: [green, red, violet] sums and pixel count
-        let mut cell_sum = vec![[0.0_f64; 3]; n_cells];
-        let mut cell_n = vec![0u32; n_cells];
+        let mut cell_px: Vec<Vec<[u8; 3]>> = vec![Vec::with_capacity(total_roi_pixels / (gw * gh) as usize + 1); (gw * gh) as usize];
         let mut green_total = 0.0_f64;
         let mut red_total = 0.0_f64;
         let mut blue_total = 0.0_f64;
@@ -256,31 +361,20 @@ impl AuroraDetector {
                 continue;
             }
             let (x, y) = (i as u32 % width, i as u32 / width);
-            let cell = ((y * gh / roi_height) * gw + x * gw / width) as usize;
-            cell_n[cell] += 1;
+            let px = [roi_pixels[i * 3], roi_pixels[i * 3 + 1], roi_pixels[i * 3 + 2]];
+            cell_px[((y * gh / roi_height) * gw + x * gw / width) as usize].push(px);
             pixel_count += 1;
 
-            let r = roi_pixels[i * 3] as f64;
-            let g = roi_pixels[i * 3 + 1] as f64;
-            let b = roi_pixels[i * 3 + 2] as f64;
+            let [r, g, b] = px.map(f64::from);
             let lum = (r + g + b) / 3.0;
-
-            // Very dark pixels (noise) count for the area, with no colour
             if lum < self.luminosity_threshold {
                 continue;
             }
-
             let (gs, rs, bs) = dominance(r, g, b);
             green_total += gs.max(0.0);
             red_total += rs.max(0.0);
             blue_total += bs.max(0.0);
             lum_total += lum;
-            let c = &mut cell_sum[cell];
-            c[0] += gs.max(0.0);
-            c[1] += rs.max(0.0);
-            // Violet: red AND blue above the green (purple, not the blue
-            // of a twilight or moonlit sky)
-            c[2] += rs.min(bs).max(0.0);
         }
 
         if pixel_count == 0 {
@@ -293,30 +387,26 @@ impl AuroraDetector {
         let violet_score = blue_total / pf; // blue serves as violet proxy
         let luminosity = lum_total / pf;
 
-        // 4. Surface score per colour, dominant colour. A colour only
-        // counts if enough cells show it at the hold threshold.
-        let cells = |k: usize| -> Vec<Option<f64>> {
-            (0..n_cells).map(|c| (cell_n[c] > 0).then(|| cell_sum[c][k] / cell_n[c] as f64)).collect()
-        };
-        let candidates = [
-            (surface(&cells(0), gw, gh, self.green_threshold, hold, eps), AuroraColor::Green),
-            (surface(&cells(1), gw, gh, self.red_threshold, hold, eps), AuroraColor::Red),
-            (surface(&cells(2), gw, gh, self.blue_threshold * 0.5, hold, eps), AuroraColor::Violet),
-        ];
-        let mut best = (Surface::default(), AuroraColor::None);
-        for c in candidates {
-            if c.0.area_hold > self.area_min_percent && c.0.score > best.0.score {
-                best = c;
-            }
-        }
-        let (s, mut aurora_color) = best;
-        // Background logged: of the dominant colour, else of the green
-        let background = if aurora_color == AuroraColor::None { candidates[0].0.background } else { s.background };
+        // 4. Score of the grid
+        let lut = crate::core::denoise::to_linear_lut();
+        // A cell mostly hidden by the mask is left out
+        let full = total_roi_pixels / cell_px.len();
+        let cells: Vec<Cell> = cell_px.iter_mut().map(|p| if p.len() * 4 < full { None } else { cell_light(p, lut) }).collect();
+        let dark = DARK_SHARE * lut[self.luminosity_threshold.clamp(0.0, 255.0) as usize] as f64 + 1e-6;
+        let s = score_cells(&cells, gw as usize, Sensitivity {
+            green: self.green_threshold / DEFAULT_GREEN,
+            red: self.red_threshold / DEFAULT_RED,
+            violet: self.blue_threshold / DEFAULT_VIOLET,
+            hold,
+            dark,
+        });
+        let mut aurora_color = s.color;
+        let background = s.background;
         let aurora_score = s.score;
         let area_percent = s.area;
 
-        // 5. Spatial spread, on the cells in excess of the dominant colour
-        let is_spread = aurora_color != AuroraColor::None && s.spread;
+        // 5. Not a single lamp
+        let is_spread = s.blocks >= MIN_BLOCKS;
 
         // 6. Sun/Moon gate, then hystérésis decision on the gated score
         let gated = aurora_score / self.gate.factor.max(1.0);
@@ -335,11 +425,11 @@ impl AuroraDetector {
             aurora_color = AuroraColor::None;
         }
 
-        // Confidence: 0 at the hold threshold, 1 at twice the trigger
-        // threshold (before 1.15.0 it was always 1.0 when detected).
+        // Confidence: strength of the aurora against the sky, it sets how
+        // short the exposure gets.
         let confidence = if detected {
-            let span = (2.0 * self.hysteresis_on - self.hysteresis_off).max(1e-6);
-            ((gated - self.hysteresis_off) / span).clamp(0.0, 1.0)
+            let floor = GREEN_LIMITS.0 * hold;
+            ((s.contrast - floor) / (STRONG_CONTRAST - floor)).clamp(0.01, 1.0)
         } else {
             0.0
         };
@@ -454,6 +544,25 @@ impl AuroraDetector {
     }
 }
 
+
+/// Mean linear light of the pixels of a cell without the brightest ones.
+fn cell_light(px: &mut [[u8; 3]], lut: &[f32; 256]) -> Cell {
+    if px.is_empty() {
+        return None;
+    }
+    let keep = ((px.len() as f64 * (1.0 - STAR_SHARE)).round() as usize).max(1);
+    let sum = |p: &[u8; 3]| p.iter().map(|&v| v as u32).sum::<u32>();
+    if keep < px.len() {
+        px.select_nth_unstable_by_key(keep, sum);
+    }
+    let mut light = [0.0; 3];
+    for p in &px[..keep] {
+        for (l, &v) in light.iter_mut().zip(p) {
+            *l += lut[v as usize] as f64;
+        }
+    }
+    Some(light.map(|l| l / keep as f64))
+}
 
 /// Mask the connected blobs of saturated white pixels and a margin around
 /// them (3 times their radius plus 2 pixels): the Moon and its halo, street
@@ -646,7 +755,7 @@ mod tests {
         let r1 = det.analyze(&img, 100, 100);
         assert!(r1.detected && r1.aurora_score >= 1.0, "{:?}", r1);
 
-        // Fading aurora: dominance 12 (score 0.8, between 0.7 and 1.0)
+        // Fading aurora, over the whole sky (between 0.7 and 1.0)
         let weak = make_uniform_image(100, 100, 50, 62, 50);
         let held = det.analyze(&weak, 100, 100);
         assert!(held.detected, "held by the hysteresis: {:?}", held);
@@ -657,7 +766,7 @@ mod tests {
         let mut fresh = default_detector();
         assert!(!fresh.analyze(&weak, 100, 100).detected, "below the trigger threshold");
 
-        // Gone: dominance 5 (score 0.33) releases the detection
+        // Gone: releases the detection
         let gone = det.analyze(&make_uniform_image(100, 100, 50, 55, 50), 100, 100);
         assert!(!gone.detected);
         assert_eq!(gone.aurora_color, AuroraColor::None);
@@ -667,20 +776,138 @@ mod tests {
     fn confidence_grows_with_the_aurora_strength() {
         let mut a = default_detector();
         let mut b = default_detector();
-        let medium = a.analyze(&make_uniform_image(100, 100, 40, 60, 40), 100, 100); // score 1.33
-        let strong = b.analyze(&make_uniform_image(100, 100, 30, 80, 30), 100, 100); // score 3.33
+        let medium = a.analyze(&make_uniform_image(100, 100, 40, 60, 40), 100, 100);
+        let strong = b.analyze(&make_uniform_image(100, 100, 30, 80, 30), 100, 100);
         assert!(medium.detected && strong.detected);
         assert!(medium.confidence < strong.confidence, "{} < {}", medium.confidence, strong.confidence);
         assert_eq!(strong.confidence, 1.0);
     }
 
     #[test]
-    fn red_aurora_is_not_blocked_by_the_green_spread_check() {
-        let mut det = default_detector();
-        // Red dominance 25 (threshold 10), green far below 60
-        let r = det.analyze(&make_uniform_image(100, 100, 70, 45, 45), 100, 100);
+    fn a_red_aurora_is_seen_and_a_sky_all_red_is_not() {
+        // Red glow on a third of a grey sky
+        let img = sky_with_band(320, 240, (40, 40, 40), (75, 42, 45), 0.05, 0.25);
+        let r = default_detector().analyze(&img, 320, 240);
         assert!(r.detected, "{:?}", r);
         assert_eq!(r.aurora_color, AuroraColor::Red);
+        // The whole sky reddish: a town under the clouds, not an aurora
+        let r = default_detector().analyze(&make_uniform_image(320, 240, 70, 45, 45), 320, 240);
+        assert!(!r.detected, "{:?}", r);
+    }
+
+    #[test]
+    fn clouds_lit_by_a_town_are_not_a_red_aurora() {
+        // Before: score 3 to 4, "red" (colours of the photo of 25/02/2014
+        // 23:34, Longyearbyen), here with a glow getting stronger downwards
+        let (w, h) = (320, 240);
+        let mut img = make_uniform_image(w, h, 0, 0, 0);
+        for y in 0..h {
+            for x in 0..w {
+                let i = ((y * w + x) * 3) as usize;
+                let k = 0.6 + y as f64 / h as f64;
+                for (c, v) in [96.0, 60.0, 34.0].into_iter().enumerate() {
+                    img[i + c] = (v * k) as u8;
+                }
+            }
+        }
+        let r = default_detector().analyze(&img, w, h);
+        assert!(!r.detected && r.aurora_score < 0.7, "{:?}", r);
+    }
+
+    #[test]
+    fn a_black_photo_or_black_corners_are_not_an_aurora() {
+        // Lens cap, purple noise and a few grey letters: seen as an aurora
+        // on a real photo of the camera of Longyearbyen (01/01/2014)
+        let mut img = make_uniform_image(320, 240, 10, 1, 10);
+        for i in 0..320 * 12 {
+            img[i * 3 + 1] = if i % 3 == 0 { 40 } else { 1 };
+        }
+        let r = default_detector().analyze(&img, 320, 240);
+        assert!(!r.detected && r.aurora_score == 0.0, "{:?}", r);
+        // Round image of a fisheye: grey sky, black purple corners
+        for (i, p) in img.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+            let (dx, dy) = ((i % 320) as f64 - 160.0, (i / 320) as f64 - 120.0);
+            *p = if dx.hypot(dy) < 110.0 { [55, 58, 52] } else { [10, 3, 10] };
+        }
+        let r = default_detector().analyze(&img, 320, 240);
+        assert!(!r.detected, "{:?}", r);
+    }
+
+    #[test]
+    fn a_dark_purple_rock_is_not_a_red_aurora() {
+        let img = sky_with_band(320, 240, (40, 40, 40), (14, 8, 14), 0.50, 0.65);
+        let r = default_detector().analyze(&img, 320, 240);
+        assert!(!r.detected, "{:?}", r);
+    }
+
+    /// Grids of real photos (`testdata/aurores_svalbard`): label and cells.
+    fn real_grids() -> Vec<(String, &'static str, Vec<Cell>)> {
+        let labels = include_str!("../../testdata/aurores_svalbard/etiquettes.csv");
+        let data = include_bytes!("../../testdata/aurores_svalbard/grilles.bin");
+        let size = (GRID_W * GRID_H) as usize * 6;
+        let grids: Vec<_> = labels
+            .lines()
+            .skip(1)
+            .zip(data.chunks_exact(size))
+            .map(|(line, g)| {
+                let (name, label) = line.rsplit_once(',').unwrap();
+                let v = |b: &[u8]| u16::from_le_bytes([b[0], b[1]]) as f64 / 65535.0;
+                (name.to_string(), label, g.as_chunks::<6>().0.iter().map(|c| Some([v(c), v(&c[2..]), v(&c[4..])])).collect())
+            })
+            .collect();
+        assert_eq!((grids.len(), data.len()), (59, 59 * size));
+        grids
+    }
+
+    const DEFAULT_SET: Sensitivity = Sensitivity { green: 1.0, red: 1.0, violet: 1.0, hold: 0.7, dark: 0.0039 };
+
+    fn seen(cells: &[Cell]) -> bool {
+        let s = score_cells(cells, GRID_W as usize, DEFAULT_SET);
+        s.score >= 1.0 && s.area > 1.0 && s.blocks >= MIN_BLOCKS
+    }
+
+    #[test]
+    fn real_photos_with_and_without_aurora() {
+        let (mut missed, mut false_alarms) = (Vec::new(), Vec::new());
+        for (name, label, cells) in real_grids() {
+            match (label, seen(&cells)) {
+                ("nette" | "faible", false) => missed.push(name),
+                ("aucune", true) => false_alarms.push(name),
+                _ => {}
+            }
+        }
+        // 29 with an aurora, 30 without (before: 18 seen, 19 false alarms)
+        assert!(missed.len() <= 1, "{:?}", missed);
+        assert!(false_alarms.len() <= 1, "{:?}", false_alarms);
+    }
+
+    #[test]
+    fn the_exposure_does_not_change_the_score_of_a_real_sky() {
+        let set = Sensitivity { dark: 1e-9, ..DEFAULT_SET };
+        for (name, _, cells) in real_grids() {
+            let half: Vec<Cell> = cells.iter().map(|c| c.map(|c| c.map(|v| v * 0.5))).collect();
+            let (a, b) = (score_cells(&cells, GRID_W as usize, set), score_cells(&half, GRID_W as usize, set));
+            assert!((a.score - b.score).abs() < 1e-3 && a.color == b.color, "{}: {:?} {:?}", name, a, b);
+        }
+    }
+
+    #[test]
+    fn a_real_aurora_is_seen_under_the_moon() {
+        // Real light of an aurora (23/02/2014 03:06) added to a real sky
+        // with the Moon up (18/02/2014 23:54), four times brighter than
+        // the sky the aurora was photographed in.
+        let grids = real_grids();
+        let get = |n: &str| &grids.iter().find(|g| g.0 == n).unwrap().2;
+        let light = |c: &[Cell]| c.iter().flatten().map(|c| c.iter().sum::<f64>()).sum::<f64>();
+        let (aurora, moon) = (get("20140223030640,centre"), get("20140218235440,centre"));
+        assert!(!seen(moon), "the moonlit clouds alone");
+        let k = 4.0 * light(aurora) / light(moon);
+        let sum: Vec<Cell> = aurora
+            .iter()
+            .zip(moon)
+            .map(|(a, m)| Some(std::array::from_fn(|i| (a.unwrap()[i] + k * m.unwrap()[i]) * 0.2)))
+            .collect();
+        assert!(seen(&sum), "{:?}", score_cells(&sum, GRID_W as usize, DEFAULT_SET));
     }
 
     #[test]
@@ -727,18 +954,14 @@ mod tests {
 
     #[test]
     fn faint_aurora_low_on_the_horizon_is_detected() {
-        // D-8: green dominance 20 (threshold 15) on the lowest 20 % of the
-        // 65 % ROI (rows 52 % to 65 %), on a grey sky of luminance 40.
+        // D-8: faint band on the lowest 20 % of the 65 % ROI (rows 52 % to
+        // 65 %), on a grey sky of luminance 40.
         let (w, h) = (320, 240);
         let img = sky_with_band(w, h, (40, 40, 40), (30, 50, 30), 0.52, 0.65);
         let r = default_detector().analyze(&img, w, h);
-        // Mean over the whole ROI: 20 × 20 % = 4, far below 15 (before
-        // 1.18.0 the score was this mean over the threshold: 0.27)
-        assert!(r.green_score < 5.0, "{:?}", r);
         assert!(r.detected, "{:?}", r);
         assert_eq!(r.aurora_color, AuroraColor::Green);
-        assert!((r.aurora_score - 20.0 / 15.0).abs() < 0.05, "{}", r.aurora_score);
-        assert!(r.area_percent > 15.0 && r.area_percent < 25.0, "{}", r.area_percent);
+        assert!(r.area_percent > 15.0 && r.area_percent < 30.0, "{}", r.area_percent);
         // The same sky without the band: nothing
         let none = default_detector().analyze(&sky_with_band(w, h, (40, 40, 40), (40, 40, 40), 0.0, 0.0), w, h);
         assert!(!none.detected && none.aurora_score == 0.0, "{:?}", none);
@@ -750,26 +973,12 @@ mod tests {
         // Whole sky slightly green (dominance 5: light pollution, airglow)
         let cast = sky_with_band(w, h, (40, 45, 40), (40, 45, 40), 0.0, 0.0);
         let r = default_detector().analyze(&cast, w, h);
-        assert!(!r.detected && r.aurora_score == 0.0, "{:?}", r);
-        assert!((r.background - 5.0).abs() < 0.01, "background {}", r.background);
-        // The same cast with a band 20 above it: the band is measured
-        // relative to the background (excess 20, score 1.33)
+        assert!(!r.detected && r.aurora_score < 0.7, "{:?}", r);
+        assert!((r.background - 0.21).abs() < 0.02, "background {}", r.background);
+        // The same cast with a greener band
         let band = sky_with_band(w, h, (40, 45, 40), (33, 58, 33), 0.30, 0.45);
         let r = default_detector().analyze(&band, w, h);
         assert!(r.detected, "{:?}", r);
-        assert!((r.aurora_score - 20.0 / 15.0).abs() < 0.05, "{}", r.aurora_score);
-    }
-
-    #[test]
-    fn background_is_neutral_when_the_whole_sky_is_coloured() {
-        // Below half the hold threshold: the quantile; above the hold
-        // threshold: neutral; continuous in between.
-        assert_eq!(sky_background(3.0, 10.5), 3.0);
-        assert_eq!(sky_background(-4.0, 10.5), 0.0);
-        assert_eq!(sky_background(12.0, 10.5), 0.0);
-        let mid = sky_background(7.875, 10.5);
-        assert!(mid > 0.0 && mid < 7.875);
-        assert!((sky_background(5.25, 10.5) - sky_background(5.2501, 10.5)).abs() < 1e-3);
     }
 
     #[test]
@@ -814,15 +1023,15 @@ mod tests {
 
     #[test]
     fn the_gate_raises_the_thresholds_or_suspends_the_detection() {
-        // Score 1.33: triggers without gate
+        // Triggers without gate
         let img = make_uniform_image(100, 100, 40, 60, 40);
         let mut det = default_detector();
         det.set_gate(DetectionGate { factor: 1.5, suspended: false });
         let r = det.analyze(&img, 100, 100);
-        assert!(!r.detected, "1.33 / 1.5 < 1: {:?}", r);
-        assert!((r.aurora_score - 1.333).abs() < 0.01, "raw score kept for the log");
+        assert!(!r.detected, "{:?}", r);
+        assert!(r.aurora_score > 1.0, "raw score kept for the log");
         assert_eq!(r.gate_factor, 1.5);
-        // A strong aurora still triggers under the Moon
+        // A strong aurora still triggers
         let strong = det.analyze(&make_uniform_image(100, 100, 30, 80, 30), 100, 100);
         assert!(strong.detected);
         // Twilight: nothing, whatever the score
