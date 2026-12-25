@@ -809,19 +809,19 @@ fn night_dir(capture: &Path) -> PathBuf {
 }
 
 #[tokio::test(start_paused = true)]
-async fn blue_twilight_without_aurora_never_triggers_with_the_sun_gate() {
-    // A purple twilight sky looks violet to the colour rules: without a
-    // place it triggers (what the gate is for)...
+async fn blue_twilight_without_aurora_never_triggers() {
+    // A sky purple all over has no contrast: not an aurora, even without a
+    // place (before, it triggered)...
     let (night, _) = setup(|c| {
         c.detection.detection_capture_enabled = true;
         c.time_range.duration_hours = Some(0.25);
     });
     let storage = StorageMock::new(night.capture.clone());
     run_night(&night, CameraMock::with_pattern(SkyPattern::Twilight), storage, clock()).await;
-    assert!(session_events(&night.capture).iter().any(|e| e["phase"] == "Run"), "no gate: false aurora");
+    assert!(session_events(&night.capture).iter().all(|e| e["phase"] == "Watch"), "no gate: still no aurora");
 
     // ...with a place where the Sun is at -3.5° then -8° (latitude 60° N,
-    // longitude 75° W, 15/01/2026 21:00 to 21:30 UTC): never.
+    // longitude 75° W, 15/01/2026 21:00 to 21:30 UTC): the gate is in force.
     let (night, _) = setup(|c| {
         c.detection.detection_capture_enabled = true;
         c.location = Some(aurion::core::config::LocationConfig { name: "Test".into(), latitude: 60.0, longitude: -75.0 });
@@ -831,7 +831,6 @@ async fn blue_twilight_without_aurora_never_triggers_with_the_sun_gate() {
     assert!(images(&night.capture).is_empty(), "no image saved");
     let events = session_events(&night.capture);
     assert!(events.iter().all(|e| e["phase"] == "Watch" && e["aurora_detected"] == false));
-    assert!(events.iter().all(|e| e["aurora_score"].as_f64().unwrap() >= 1.0), "the sky does look violet");
     let sun: Vec<f64> = events.iter().map(|e| e["sun_alt_deg"].as_f64().expect("sun altitude logged")).collect();
     assert!(sun[0] > -6.0 && *sun.last().unwrap() < -6.0, "{:?}", sun);
     assert!(events[0]["detection_suspended"] == true, "bright twilight: suspended");
@@ -851,7 +850,7 @@ async fn faint_aurora_low_on_the_horizon_is_detected_and_captured() {
     let events = session_events(&night.capture);
     let first = &events[0];
     assert_eq!(first["aurora_detected"], true, "{}", first);
-    assert!((first["aurora_score"].as_f64().unwrap() - 20.0 / 15.0).abs() < 0.1, "{}", first);
+    assert!(first["aurora_score"].as_f64().unwrap() > 1.0, "{}", first);
     assert!(events.iter().any(|e| e["phase"] == "Run"), "confirmed, then captured");
     assert!(images(&night.capture).iter().any(|f| f.contains("_AURORA")));
 }

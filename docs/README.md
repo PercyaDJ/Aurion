@@ -9,6 +9,7 @@
 | [SPECIFICATIONS.md](SPECIFICATIONS.md) | tous | ce que fait Aurion : exigences, règles de gestion, critères d'acceptation |
 | [UX.md](UX.md) | conception | principes d'interface, frictions supprimées, écrans, mode simple / expert |
 | [DAT.md](DAT.md) | développeurs | Dossier d'Architecture Technique : composants, déroulé de la nuit, données, réseau, sécurité, livraison, API |
+| [DETECTION.md](DETECTION.md) | tous | comment Aurion reconnaît une aurore, mesures sur de vraies photos, limites, rejouer ses propres photos |
 | [CONCEPTION_AB.md](CONCEPTION_AB.md) | développeurs | mise à jour complète du système A/B (tryboot) : étude reportée |
 | [DEX.md](DEX.md) | exploitation | Dossier d'Exploitation : installation, nuit type, supervision, mises à jour, sauvegarde, incidents |
 | [AUDIT_CODE.md](AUDIT_CODE.md) | développeurs | architecture, qualité, couverture, bugs corrigés, dette restante |
