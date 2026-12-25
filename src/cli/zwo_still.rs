@@ -259,6 +259,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
             make: "ZWO".into(),
             model: cam.name.clone(),
             date_time: now,
+            utc_offset: taken.strftime("%:z").to_string(),
             exposure_us: r.exposure_us,
             iso,
             color_matrix,

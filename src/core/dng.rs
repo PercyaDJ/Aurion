@@ -55,6 +55,11 @@ const TAG_ORIENTATION: u16 = 274;
 const TAG_SOFTWARE: u16 = 305;
 const TAG_DATE_TIME: u16 = 306;
 const TAG_EXPOSURE_TIME: u16 = 33434;
+const TAG_EXIF_IFD: u16 = 34665;
+const TAG_EXIF_VERSION: u16 = 36864;
+const TAG_DATE_TIME_ORIGINAL: u16 = 36867;
+const TAG_OFFSET_TIME: u16 = 36880;
+const TAG_OFFSET_TIME_ORIGINAL: u16 = 36881;
 const TAG_ISO: u16 = 34855;
 const TAG_DNG_VERSION: u16 = 50706;
 const TAG_DNG_BACKWARD_VERSION: u16 = 50707;
@@ -493,6 +498,8 @@ pub struct DngCamera {
     pub model: String,
     /// `YYYY:MM:DD HH:MM:SS`, local time.
     pub date_time: String,
+    /// Offset of that time from UTC, `+01:00`.
+    pub utc_offset: String,
     pub exposure_us: u64,
     pub iso: u32,
     /// XYZ (D65) to camera colours.
@@ -548,19 +555,25 @@ pub fn write_dng<W: Write>(
     let rps = if tiles.is_some() { TILE_ROWS } else { opt.rows_per_strip.clamp(1, height) };
     let strips = height.div_ceil(rps);
 
-    // File: header | thumbnail pixels | raw pixels | IFD0 | raw IFD | extra values
-    let thumb_off = 8u32;
+    // File: header | IFD0 | raw IFD | Exif IFD | extra values | thumbnail
+    // pixels | raw pixels. Everything that describes the photo comes first:
+    // a web page can read it without the whole file.
     let thumb_len = tw * th * 3;
-    let raw_off = thumb_off + thumb_len;
     let raw_len = tiles.as_ref().map_or(width * height * 2, |t| t.iter().map(|t| t.len() as u32).sum());
-    let ifd0_entries = if camera.is_some() { 24u32 } else { 11 };
-    let ifd0_off = raw_off + raw_len;
-    let ifd0_len = 2 + ifd0_entries * 12 + 4;
+    let ifd_len = |entries: u32| 2 + entries * 12 + 4;
+    let ifd0_entries = if camera.is_some() { 25u32 } else { 11 };
     let raw_entries = if tiles.is_some() { 16u32 } else { 15 };
-    let raw_ifd_off = ifd0_off + ifd0_len;
-    let raw_ifd_len = 2 + raw_entries * 12 + 4;
+    let exif_entries = if camera.is_some() { 6u32 } else { 0 };
+    let ifd0_off = 8u32;
+    let raw_ifd_off = ifd0_off + ifd_len(ifd0_entries);
+    let exif_off = raw_ifd_off + ifd_len(raw_entries);
+    let extra_base = exif_off + if camera.is_some() { ifd_len(exif_entries) } else { 0 };
+    // Room for the values: two tables of 4 bytes per strip, and the rest
+    // (texts, colours, levels) far under 1 KB
+    let text_len = camera.map_or(0, |c| c.make.len() + 2 * c.model.len()) as u32;
+    let thumb_off = extra_base + strips * 8 + 1024 + text_len.next_multiple_of(2);
+    let raw_off = thumb_off + thumb_len;
     let mut extra: Vec<u8> = Vec::new();
-    let extra_base = raw_ifd_off + raw_ifd_len;
 
     // (tag, type, count, inline bytes or bytes stored after the IFDs)
     type Field = (u16, u16, u32, Vec<u8>);
@@ -608,6 +621,7 @@ pub fn write_dng<W: Write>(
         let (n, d) = ((v * 1000.0).round() as u32, 1000u32);
         [p32(n), p32(d)].concat()
     };
+    let mut exif: Vec<Field> = Vec::new();
     if let Some(c) = camera {
         let ascii = |t: &str| {
             let mut v: Vec<u8> = t.bytes().filter(|b| (32..127).contains(b)).collect();
@@ -615,6 +629,16 @@ pub fn write_dng<W: Write>(
             v
         };
         let text = |tag: u16, t: &str| -> Field { let v = ascii(t); (tag, 2, v.len() as u32, v) };
+        let exposure: Field = (TAG_EXPOSURE_TIME, 5, 1, [p32(c.exposure_us.min(u32::MAX as u64) as u32), p32(1_000_000)].concat());
+        let iso: Field = (TAG_ISO, 3, 1, short(c.iso.min(65_535) as u16));
+        exif.extend([
+            exposure.clone(),
+            iso.clone(),
+            (TAG_EXIF_VERSION, 7, 4, b"0231".to_vec()),
+            text(TAG_DATE_TIME_ORIGINAL, &c.date_time),
+            text(TAG_OFFSET_TIME, &c.utc_offset),
+            text(TAG_OFFSET_TIME_ORIGINAL, &c.utc_offset),
+        ]);
         let signed = |v: f64| [p32((v * 10_000.0).round() as i32 as u32), p32(10_000)].concat();
         ifd0.extend([
             text(TAG_MAKE, &c.make),
@@ -622,8 +646,9 @@ pub fn write_dng<W: Write>(
             (TAG_ORIENTATION, 3, 1, short(1)),
             text(TAG_SOFTWARE, &format!("Aurion {}", crate::VERSION)),
             text(TAG_DATE_TIME, &c.date_time),
-            (TAG_EXPOSURE_TIME, 5, 1, [p32(c.exposure_us.min(u32::MAX as u64) as u32), p32(1_000_000)].concat()),
-            (TAG_ISO, 3, 1, short(c.iso.min(65_535) as u16)),
+            exposure,
+            iso,
+            (TAG_EXIF_IFD, 4, 1, long(exif_off)),
             (TAG_DNG_VERSION, 1, 4, vec![1, 4, 0, 0]),
             (TAG_DNG_BACKWARD_VERSION, 1, 4, vec![1, 1, 0, 0]),
             text(TAG_UNIQUE_CAMERA_MODEL, &c.model),
@@ -663,19 +688,30 @@ pub fn write_dng<W: Write>(
     }
     debug_assert_eq!(ifd0.len() as u32, ifd0_entries);
     debug_assert_eq!(raw.len() as u32, raw_entries);
+    debug_assert_eq!(exif.len() as u32, exif_entries);
 
     let mut ifd_bytes = Vec::new();
-    for (fields, next) in [(ifd0, 0u32), (raw, 0u32)] {
+    for fields in [ifd0, raw, exif] {
+        if fields.is_empty() {
+            continue;
+        }
         ifd_bytes.extend_from_slice(&p16(fields.len() as u16));
         for f in fields {
             let e = place(&mut extra, f);
             ifd_bytes.extend_from_slice(&e);
         }
-        ifd_bytes.extend_from_slice(&p32(next));
+        ifd_bytes.extend_from_slice(&p32(0)); // no next directory
     }
 
     out.write_all(if be { b"MM\0*" } else { b"II*\0" })?;
     out.write_all(&p32(ifd0_off))?;
+    out.write_all(&ifd_bytes)?;
+    let room = (thumb_off - extra_base) as usize;
+    if extra.len() > room {
+        return Err(std::io::Error::other("DNG : description trop longue"));
+    }
+    extra.resize(room, 0);
+    out.write_all(&extra)?;
     // Greyscale thumbnail, like rpicam-apps
     let mut thumb = Vec::with_capacity(thumb_len as usize);
     for y in 0..th {
@@ -697,8 +733,6 @@ pub fn write_dng<W: Write>(
         }
         out.write_all(&raw_bytes)?;
     }
-    out.write_all(&ifd_bytes)?;
-    out.write_all(&extra)?;
     Ok(())
 }
 
@@ -735,52 +769,42 @@ pub fn copy_editable(from: &Path, to: &Path) -> Result<DngInfo, DngError> {
         return Ok(r.info);
     }
     let (w, h, rows) = (r.info.width as usize, r.info.height, r.info.rows_per_strip);
-    // The raw data sit between the thumbnail and the directories: the tiles
-    // are replaced and everything after them moves by the same distance
-    let bytes = std::fs::read(from)?;
-    let start = r.info.strip_offsets[0] as usize;
-    let end = start + r.info.strip_byte_counts.iter().sum::<u64>() as usize;
+    // The raw data end the file: only their description changes before them
+    let start = r.info.strip_offsets[0];
     let tiles = r.info.strip_offsets.len() as u32;
     let tile_bytes = r.info.row_bytes() as u32 * rows;
-    let shift = (start as u32 + tiles * tile_bytes) as i64 - end as i64;
-    let mut tail = bytes.get(end..).ok_or_else(|| invalid("fichier coupé"))?.to_vec();
-    let place = |tail_at: usize, tail: &mut [u8], v: u32| -> Result<(), DngError> {
-        tail.get_mut(tail_at..tail_at + 4).ok_or_else(|| invalid("répertoire"))?.copy_from_slice(&v.to_le_bytes());
-        Ok(())
-    };
-    let get = |tail: &[u8], at: usize, n: usize| -> Result<u32, DngError> {
-        let b = tail.get(at..at + n).ok_or_else(|| invalid("répertoire"))?;
+    let mut head = Vec::new();
+    File::open(from)?.take(start).read_to_end(&mut head)?;
+    let get = |head: &[u8], at: usize, n: usize| -> Result<u32, DngError> {
+        let b = head.get(at..at + n).ok_or_else(|| invalid("répertoire après l'image"))?;
         Ok(b.iter().rev().fold(0, |v, &b| (v << 8) | b as u32))
     };
-    let first = u32::from_le_bytes(bytes[4..8].try_into().expect("4 bytes"));
-    let mut queue = vec![first];
-    while let Some(ifd) = queue.pop() {
-        let ifd = (ifd as usize).checked_sub(end).ok_or_else(|| invalid("répertoire avant l'image"))?;
-        for i in 0..get(&tail, ifd, 2)? as usize {
+    let place = |head: &mut [u8], at: usize, v: u32| -> Result<(), DngError> {
+        head.get_mut(at..at + 4).ok_or_else(|| invalid("valeurs après l'image"))?.copy_from_slice(&v.to_le_bytes());
+        Ok(())
+    };
+    let ifd0 = get(&head, 4, 4)? as usize;
+    let entry = |head: &[u8], ifd: usize, tag: u16| -> Result<usize, DngError> {
+        for i in 0..get(head, ifd, 2)? as usize {
             let e = ifd + 2 + i * 12;
-            let (tag, typ) = (get(&tail, e, 2)? as u16, get(&tail, e + 2, 2)?);
-            let (count, value) = (get(&tail, e + 4, 4)?, get(&tail, e + 8, 4)?);
-            let size = match typ { 3 | 8 => 2, 4 | 9 => 4, 5 | 10 => 8, _ => 1 };
-            let outside = count as u64 * size > 4;
-            let values = if outside { (value as usize).checked_sub(end).ok_or_else(|| invalid("valeurs"))? } else { e + 8 };
-            for k in 0..if [TAG_TILE_OFFSETS, TAG_TILE_BYTE_COUNTS].contains(&tag) { count } else { 0 } {
-                let v = if tag == TAG_TILE_OFFSETS { start as u32 + k * tile_bytes } else { tile_bytes };
-                place(values + k as usize * 4, &mut tail, v)?;
-            }
-            if tag == TAG_COMPRESSION {
-                place(e + 8, &mut tail, 1)?;
-            }
-            if tag == TAG_SUB_IFDS && !outside {
-                queue.push(value);
-            }
-            if outside || tag == TAG_SUB_IFDS {
-                place(e + 8, &mut tail, (value as i64 + shift) as u32)?;
+            if get(head, e, 2)? as u16 == tag {
+                return Ok(e);
             }
         }
+        Err(invalid(format!("balise {tag} absente")))
+    };
+    let raw = entry(&head, ifd0, TAG_SUB_IFDS)?;
+    let raw = get(&head, raw + 8, 4)? as usize;
+    let e = entry(&head, raw, TAG_COMPRESSION)?;
+    place(&mut head, e + 8, 1)?;
+    for tag in [TAG_TILE_OFFSETS, TAG_TILE_BYTE_COUNTS] {
+        let e = entry(&head, raw, tag)?;
+        let values = if tiles == 1 { e + 8 } else { get(&head, e + 8, 4)? as usize };
+        for k in 0..tiles {
+            let v = if tag == TAG_TILE_OFFSETS { start as u32 + k * tile_bytes } else { tile_bytes };
+            place(&mut head, values + k as usize * 4, v)?;
+        }
     }
-    let mut head = bytes[..start].to_vec();
-    drop(bytes);
-    head[4..8].copy_from_slice(&((first as i64 + shift) as u32).to_le_bytes());
     let mut out = std::io::BufWriter::with_capacity(1 << 20, File::create(to)?);
     out.write_all(&head)?;
     let mut row = vec![0u16; w];
@@ -790,7 +814,6 @@ pub fn copy_editable(from: &Path, to: &Path) -> Result<DngInfo, DngError> {
         }
         row.iter().try_for_each(|v| out.write_all(&v.to_le_bytes()))?;
     }
-    out.write_all(&tail)?;
     out.flush()?;
     drop(out);
     Ok(DngReader::open(to)?.info)
@@ -853,7 +876,7 @@ mod tests {
         for (w, h) in [(64, 48), (64, 256), (4144, 600)] {
             let px: Vec<u16> = (0..w * h).map(|i| 800 + (i % 9973 * 7919 % 97) as u16 + (i / w) as u16).collect();
             let camera = DngCamera {
-                make: "ZWO".into(), model: "ZWO ASI294MC".into(), date_time: "2027:03:20 23:00:00".into(),
+                make: "ZWO".into(), model: "ZWO ASI294MC".into(), date_time: "2027:03:20 23:00:00".into(), utc_offset: "+01:00".into(),
                 exposure_us: 8_000_000, iso: 800, color_matrix: [0.5; 9], neutral: [0.6, 1.0, 0.5],
             };
             let opt = DngLayout { white_level: 16_383, black_level: [800.0; 4], compressed: true, ..Default::default() };
@@ -863,6 +886,12 @@ mod tests {
             let mut got = vec![0; px.len()];
             r.read_rows(0, h, &mut got).unwrap();
             assert!(got == px, "{}x{}", w, h);
+            // The description is before the pixels: 192 KB are enough to
+            // know the camera and the date of a photo
+            let text = |t: &[u8]| small.windows(t.len()).position(|w| w == t);
+            for t in [&b"ZWO ASI294MC\0"[..], b"2027:03:20 23:00:00\0", b"+01:00\0"] {
+                assert!(text(t).unwrap() < 8_192, "{:?}", t);
+            }
             // Any row, in any order
             let mut row = vec![0; w as usize];
             for y in [h - 1, 0, h / 2] {

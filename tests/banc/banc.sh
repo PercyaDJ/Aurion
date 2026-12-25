@@ -185,8 +185,13 @@ scenario_asi_coupure() {
   docker kill "$C" >/dev/null; docker start "$C" >/dev/null
   attendre 90 "rallumé après la coupure" "curl -fsS http://127.0.0.1:8080/api/status"
   attendre 40 "clé remontée" "mountpoint -q /mnt/capture"
-  # Fin de fichier d'un RAW entier : le répertoire annoncé au début, et ses valeurs, tiennent dans le fichier
-  verifier "aucun RAW tronqué" 'n=0; for f in $(find /mnt/capture/sessions -name "*.dng"); do n=$((n + 1)); d=$(od -An -tu4 -j4 -N4 "$f"); test $(stat -c %s "$f") -gt $((d + 700)) || exit 1; done; test $n -ge 4'
+  # RAW entier : le fichier finit avec son dernier morceau d'image (position et taille lues dans le répertoire du
+  # RAW, juste après celui de la vignette et ses 25 balises ; balises 324 et 325, les 10e et 11e)
+  verifier "aucun RAW tronqué" 'u() { od -An -tu4 -j"$1" -N4 "$f" | tr -d " "; }
+    n=0; for f in $(find /mnt/capture/sessions -name "*.dng"); do
+      n=$((n + 1)); e=$((314 + 2 + 9 * 12)); k=$((4 * ($(u $((e + 4))) - 1)))
+      test $(stat -c %s "$f") -eq $(($(u $(($(u $((e + 8))) + k))) + $(u $(($(u $((e + 20))) + k))))) || exit 1
+    done; test $n -ge 4'
   local avant; avant=$(photos)
   attendre 420 "la nuit reprend seule avec la caméra USB (5 min)" "test \$(find /mnt/capture/sessions -path '*/JPG/*.jpg' | wc -l) -gt $((avant + 3))"
   [[ "$(nuits)" == 1 ]] && ok "même dossier de nuit" || rate "même dossier de nuit"
