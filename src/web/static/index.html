@@ -289,13 +289,15 @@
             document.getElementById('intervalLabel').textContent = cfg.capture.regular_secs ? `Une photo toutes les ${cfg.capture.regular_secs} s` : pause > 0 ? `Une photo, puis ${pause} s de pause` : 'Photos à la suite';
             const sel = document.getElementById('nightLength');
             const start = cfg.time_range.start.substring(0, 5), end = cfg.time_range.end.substring(0, 5);
-            sel.innerHTML = `<option value="range">De ${start} à ${end}</option>` +
+            // Le lieu est connu : la nuit peut suivre le Soleil
+            sel.innerHTML = (cfg.location ? '<option value="dusk">Du crépuscule à l\'aube</option>' : '') +
+                `<option value="range">De ${start} à ${end}</option>` +
                 [2, 3, 4, 6, 8, 10, 12].map(h => `<option value="${h}">${h} heures à partir de maintenant</option>`).join('');
             const d = cfg.time_range.duration_hours;
             if (d && ![...sel.options].some(o => o.value === String(d))) {
                 sel.insertAdjacentHTML('beforeend', `<option value="${d}">${fmtHours(d)} à partir de maintenant</option>`);
             }
-            sel.value = d ? String(d) : 'range';
+            sel.value = d ? String(d) : cfg.location && cfg.time_range.auto_twilight ? 'dusk' : 'range';
             const fmtSel = document.getElementById('nightFormat');
             if (![...fmtSel.options].some(o => o.value === cfg.capture.output_format)) {
                 fmtSel.insertAdjacentHTML('beforeend', `<option value="${cfg.capture.output_format}">JPG + RAW des aurores</option>`);
@@ -562,7 +564,8 @@
             const filter = document.getElementById('modeFilter').checked;
             const len = document.getElementById('nightLength').value;
             const fmt = document.getElementById('nightFormat').value;
-            const when = len === 'range' ? document.getElementById('nightLength').selectedOptions[0].textContent.toLowerCase()
+            const fixed = len === 'range' || len === 'dusk';
+            const when = fixed ? document.getElementById('nightLength').selectedOptions[0].textContent.toLowerCase()
                 : `pendant ${len} heures`;
             if (!confirm(`Lancer la nuit ${when} ?\n\nLe Wi-Fi Aurion va se couper. La caméra travaille seule puis s'éteint. Vous pourrez alors retirer la clé sans risque.`)) return;
             const btn = document.getElementById('startNightBtn');
@@ -572,7 +575,8 @@
             try {
                 const cfg = await (await apiFetch('/api/config')).json();
                 cfg.detection.detection_capture_enabled = filter;
-                cfg.time_range.duration_hours = len === 'range' ? null : parseFloat(len);
+                cfg.time_range.duration_hours = fixed ? null : parseFloat(len);
+                if (fixed) cfg.time_range.auto_twilight = len === 'dusk';
                 cfg.capture.output_format = fmt;
                 await apiFetch('/api/config', {
                     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cfg),

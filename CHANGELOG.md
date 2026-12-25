@@ -53,6 +53,9 @@
 - Les RAW de la ZWO portent la date de prise de vue avec son fuseau (`DateTimeOriginal`). Leur description passe avant
   l'image : un site web peut lire la caméra et la date sans charger tout le fichier.
 
+**L'accueil propose « Du crépuscule à l'aube »** dès que le lieu est choisi. Avant, il affichait les heures fixes même
+quand la nuit suivait le Soleil, et il fallait passer par *Réglages* pour changer.
+
 **À faire sur le matériel** : vérifié sur un ciel calculé, jamais sur de vraies aurores. Essai 5 bis de la
 [fiche de janvier](docs/ESSAIS_JANVIER_2027.md).
 

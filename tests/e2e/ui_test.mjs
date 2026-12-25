@@ -328,6 +328,19 @@ try {
     await page.waitForSelector('#checks [data-check=sky].ok');
     const sky = await page.textContent('#checks [data-check=sky]');
     assert(sky.includes('Ce soir') && sky.includes('Tromsø') && sky.includes('crépuscule à l\'aube'), sky);
+    // The home screen names the night it will launch, and can change it
+    assert(await page.inputValue('#nightLength') === 'dusk', 'dusk to dawn proposed first');
+    await page.route('**/api/disconnect', route => route.fulfill({ status: 409, body: 'test' }));
+    for (const [choice, twilight] of [['range', false], ['dusk', true]]) {
+      await page.waitForFunction(() => !document.getElementById('startNightBtn').disabled);
+      await page.selectOption('#nightLength', choice);
+      const refused = page.waitForResponse('**/api/disconnect');
+      await page.click('#startNightBtn');
+      await refused;
+      const range = JSON.parse(fs.readFileSync(path.join(configDir, 'aurion.json'), 'utf8')).time_range;
+      assert(!!range.auto_twilight === twilight && range.duration_hours == null, choice + ' ' + JSON.stringify(range));
+    }
+    await page.unroute('**/api/disconnect');
   });
 
   await step('réglages avancés : sauvegarde sans retaper le mot de passe (non-régression)', async () => {
