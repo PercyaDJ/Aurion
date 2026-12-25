@@ -28,7 +28,7 @@ même sens : ISO 100 = gain 0 de la caméra, ISO 800 = gain 181 (unités de 0,1 
 | Balance des blancs *Auto* | identique à *Lumière du jour* : un calcul automatique rendrait grise une aurore verte |
 | Réduction de bruit du processeur d'image | sans effet : il ne voit pas les caméras USB. Celle d'Aurion fonctionne |
 | Niveau de noir | mesuré par une pose très courte, au plus toutes les 20 minutes pour chaque gain |
-| Taille d'un RAW | environ 17 Mo (ASI585MC), 23 Mo (ASI294MC), 25 Mo (ASI676MC) |
+| Taille d'un RAW | compressé sans perte : environ 12 Mo au lieu de 23 pour l'ASI294MC (calcul, voir plus bas) |
 
 ## ASI294MC (non refroidie)
 
@@ -42,8 +42,12 @@ Chiffres du [manuel ZWO, version 2.2](https://i.zwoastro.com/zwo-website/manuals
 | Consommation | 1,85 W au plus, par l'USB | à mesurer avec le Pi |
 | Température | 40 °C au plus, stockage de -10 à 60 °C. Une [copie du manuel de la version Pro](https://www.manualslib.com/manual/1414452/Zwo-Asi294mc.html?page=6) annonce -5 à 45 °C en marche | le grand froid sort de ces limites : essai dehors nécessaire |
 
-**Place sur la clé** : 23,4 Mo par RAW. Avec une photo toutes les 12 secondes, compter 7 Go par heure, soit 63 Go pour
-9 heures. Une clé de 128 Go tient donc un peu moins de deux nuits de 9 heures (calcul, RAW seul).
+**Place sur la clé** : environ 12 Mo par RAW au lieu de 23,5. Avec une photo toutes les 12 secondes, compter 3,6 Go par
+heure, soit 33 Go pour 9 heures : trois nuits sur une clé de 128 Go (RAW seul). Calculé sur quatre ciels simulés avec le
+bruit annoncé par ZWO ; la vraie taille dépend du bruit réel. Avant la première photo, l'accueil compte sans compression.
+
+La compression est celle du format DNG (JPEG sans perte) : chaque pixel revient à l'identique. Relu pixel par pixel avec
+LibRaw, le décodeur de nombreux logiciels de photo. À ouvrir une fois dans votre logiciel de retouche (essai 14).
 
 **Niveau de noir à contrôler avant de s'y fier.** Aurion le mesure avec une pose de 32 µs. Des
 [utilisateurs de ce capteur](https://www.iceinspace.com.au/forum/archive/index.php/t-210636.html) le disent irrégulier

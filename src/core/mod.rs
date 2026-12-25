@@ -28,4 +28,5 @@ pub mod labels;
 pub mod focus;
 pub mod camera_info;
 pub mod lens;
+pub mod ljpeg;
 pub mod wifi_qr;
