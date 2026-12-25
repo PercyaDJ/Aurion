@@ -45,11 +45,6 @@ pub fn parse_camera_models(output: &str) -> Vec<String> {
         .collect()
 }
 
-/// The sensor of the Raspberry Pi HQ Camera (Sony IMX477).
-pub fn is_hq_camera(model: &str) -> bool {
-    model.to_ascii_lowercase().contains("imx477")
-}
-
 /// Kind of camera failure recognised in an error text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CameraFailure {
@@ -172,8 +167,6 @@ mod tests {
         assert_eq!(parse_camera_models(LIST), vec!["imx477", "imx708_wide"]);
         assert!(parse_camera_models("No cameras available!\n").is_empty());
         assert!(parse_camera_models("").is_empty());
-        assert!(is_hq_camera("imx477"));
-        assert!(!is_hq_camera("imx708_wide"));
     }
 
     #[test]

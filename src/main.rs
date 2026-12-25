@@ -184,9 +184,13 @@ async fn main() -> anyhow::Result<()> {
         Commands::Run => {
             tracing::info!("Aurion {}: production mode (config: {})", aurion::VERSION, paths.config_file.display());
 
-            let config = load_config(&paths);
+            let (config, recovered) = AppConfig::load_or_recover(&paths.config_file);
             let port = config.web.port;
             let state = AppState::with_paths(config, paths);
+            if let Some(message) = recovered {
+                tracing::error!("{}", message);
+                state.add_log(message).await;
+            }
 
             // Boot order. Normal boots: the Aurion Wi-Fi first (the phone can
             // connect at once), the USB key in parallel. New SD card: the key

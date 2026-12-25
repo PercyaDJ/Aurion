@@ -12,7 +12,8 @@
 #   aurion-helper wifi-connect <ssid>           (password on stdin) → IP
 #   aurion-helper set-time <unix-epoch-seconds>
 #   aurion-helper set-timezone <Area/City>
-#   aurion-helper shutdown
+#   aurion-helper shutdown | reboot
+#   aurion-helper camera <auto|imx283> [cam0]   (ribbon camera, read at the next boot)
 #   aurion-helper mount-usb | umount-usb
 #   aurion-helper usb-add <kernel-name>         (called by the udev rule)
 #   aurion-helper app-update <paquet> <sig>     (signed update: application + system files)
@@ -52,7 +53,7 @@ CLIENT_CON=aurion-client
 NM_CON_DIR=/etc/NetworkManager/system-connections
 [[ "$DRYRUN" == "1" ]] && NM_CON_DIR="$RUN_DIR"
 # Bumped when commands change: the application checks it (Diagnostics).
-HELPER_VERSION=6
+HELPER_VERSION=7
 RTC_DIR=/sys/class/rtc/rtc0
 # Dry-run (tests): a fake RTC folder, never the real /sys
 [[ "$DRYRUN" == "1" ]] && RTC_DIR="${AURION_FAKE_RTC:-/nonexistent/aurion-rtc}"
@@ -391,6 +392,31 @@ cmd_set_timezone() {
 cmd_shutdown() {
   run sync
   run systemctl poweroff
+}
+
+cmd_reboot() {
+  run sync
+  run systemctl reboot
+}
+
+# Ribbon camera declared in config.txt. The firmware finds the Raspberry Pi
+# cameras by itself (auto), not the IMX283: it needs its overlay. "cam0":
+# plugged into the CAM/DISP 0 connector of a Raspberry Pi 5 (1 by default).
+CAMERA_BEGIN="# >>> Aurion caméra >>>"
+CAMERA_END="# <<< Aurion caméra <<<"
+cmd_camera() {
+  local sensor="${1:-}" port="${2:-}" cfg="$SYS_ROOT/boot/firmware/config.txt" tmp
+  [[ "$sensor" == auto || "$sensor" == imx283 ]] || die "caméra inconnue : ${sensor:-<vide>} (auto ou imx283)"
+  [[ -z "$port" || ( "$sensor" == imx283 && "$port" == cam0 ) ]] || die "connecteur inconnu : $port (cam0, ou rien)"
+  [[ -f "$cfg" ]] || die "config.txt introuvable"
+  tmp=$(mktemp "$cfg.XXXXXX")
+  sed "/^$CAMERA_BEGIN/,/^$CAMERA_END/d; s/^camera_auto_detect=.*/camera_auto_detect=$([[ $sensor == auto ]] && echo 1 || echo 0)/" "$cfg" >"$tmp"
+  if [[ "$sensor" == imx283 ]]; then
+    printf '%s\n[all]\ndtoverlay=imx283%s\n%s\n' "$CAMERA_BEGIN" "${port:+,$port}" "$CAMERA_END" >>"$tmp"
+  fi
+  sync "$tmp" 2>/dev/null || true
+  mv -f "$tmp" "$cfg"
+  echo "caméra à nappe : $sensor ${port}(au prochain démarrage)"
 }
 
 # Night power profile. "watch": CPU at its lowest frequency (one small
@@ -819,6 +845,8 @@ case "$cmd" in
   set-time)      cmd_set_time "$@" ;;
   set-timezone)  cmd_set_timezone "$@" ;;
   shutdown)      cmd_shutdown ;;
+  reboot)        cmd_reboot ;;
+  camera)        cmd_camera "$@" ;;
   rtc-wake)      cmd_rtc_wake "$@" ;;
   power-profile) cmd_power_profile "$@" ;;
   version)       echo "$HELPER_VERSION" ;;

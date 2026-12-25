@@ -1513,3 +1513,74 @@ async fn an_interrupted_night_whose_folder_was_deleted_still_resumes() {
     tokio::time::timeout(std::time::Duration::from_secs(3 * 3600), orch.run()).await.expect("ends").unwrap();
     assert!(images(&night.capture).len() > 100, "got {}", images(&night.capture).len());
 }
+
+// ─── Alone outside: clock, repeated power cuts, silent camera ───────────
+
+/// Power back on: the orchestrator finds the marker, waits, then resumes.
+async fn resume_with(night: &Night, camera: CameraMock) {
+    *night.state.phase.write().await = Phase::Arm;
+    let storage = StorageMock::new(night.capture.clone());
+    storage.mount().await.unwrap();
+    let orch = Orchestrator::new(night.state.clone(), camera, storage, night.system.clone()).with_clock(clock());
+    tokio::time::timeout(Duration::from_secs(48 * 3600), orch.run()).await.expect("the night must end").unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_clock_behind_after_a_power_cut_is_put_forward() {
+    let (night, _) = setup(|_| {});
+    let path = interrupted_marker(&night, &clock(), 0.0, 6.0);
+    let mut marker = NightMarker::load(&path).unwrap();
+    let seen = plus_secs(&clock().now_local(), 3 * 3600).timestamp();
+    marker.seen_epoch_ms = Some(seen.as_millisecond());
+    marker.save(&path).unwrap();
+    resume_with(&night, CameraMock::with_pattern(SkyPattern::Dark)).await;
+    assert_eq!(night.system.clocks(), [seen]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_night_that_resumed_well_can_resume_again_and_again() {
+    let (night, _) = setup(|_| {});
+    let path = interrupted_marker(&night, &clock(), 1.0, 5.0);
+    let mut marker = NightMarker::load(&path).unwrap();
+    marker.resumes = 2; // one more and the night would be lost
+    marker.save(&path).unwrap();
+    let during = {
+        let path = path.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(20 * 60)).await;
+            let early = NightMarker::load(&path).unwrap();
+            tokio::time::sleep(Duration::from_secs(40 * 60)).await;
+            (early, NightMarker::load(&path).unwrap())
+        })
+    };
+    resume_with(&night, CameraMock::with_pattern(SkyPattern::Dark)).await;
+    let (early, later) = during.await.unwrap();
+    assert_eq!((early.resumes, later.resumes), (3, 0));
+    assert!(later.seen_epoch_ms.unwrap() - early.seen_epoch_ms.unwrap() >= 30 * 60_000, "the time is noted");
+    assert!(night.system.clocks().is_empty(), "the clock was right");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_silent_camera_restarts_the_board_once() {
+    let (night, _) = setup(|c| c.time_range.duration_hours = Some(3.0));
+    let lasted = run_with(&night, CameraMock::disconnected(), StorageMock::new(night.capture.clone())).await;
+    assert!((30..40).contains(&(lasted.as_secs() / 60)), "{lasted:?}");
+    assert_eq!((night.system.reboot_count(), night.system.shutdown_count()), (1, 0));
+    assert!(NightMarker::load(&night.state.paths.night_marker).unwrap().rebooted);
+
+    // Still silent: no second restart, the camera is asked until the end
+    resume_with(&night, CameraMock::disconnected()).await;
+    assert_eq!((night.system.reboot_count(), night.system.shutdown_count()), (1, 1));
+    assert!(!night.state.paths.night_marker.exists());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_restart_that_wakes_the_camera_up_saves_the_night() {
+    let (night, _) = setup(|c| c.time_range.duration_hours = Some(3.0));
+    run_with(&night, CameraMock::disconnected(), StorageMock::new(night.capture.clone())).await;
+    resume_with(&night, CameraMock::with_pattern(SkyPattern::Dark)).await;
+    assert!(images(&night.capture).len() > 500);
+    let r = report(&night);
+    assert_eq!((r.stop, r.resumes), (StopReason::TimeUp, 1));
+    assert!(r.camera_failures > 5, "the failures before the restart are still told");
+}

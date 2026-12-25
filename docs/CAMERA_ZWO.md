@@ -77,7 +77,10 @@ assistant range. Le ciel est donc photographié presque sans trou, ce qui rend u
 La nuit continue et chaque photo ratée est réessayée, avec des attentes de 30 secondes à 5 minutes entre les séries
 d'essais. Une fois la caméra revenue, les photos reprennent à l'essai suivant. Après trois photos ratées de suite, Aurion réinitialise la liaison
 USB, comme si on débranchait le câble. Le journal dit quoi vérifier : le câble,
-le port et l'alimentation.
+le port et l'alimentation. Après 30 minutes sans une seule photo, le Raspberry Pi redémarre, une fois par nuit, et la nuit
+reprend dans le même dossier.
+
+Panne définitive en voyage : passer à l'IMX477, voir [CAMERAS_DE_SECOURS.md](CAMERAS_DE_SECOURS.md).
 
 ## Pour les développeurs
 

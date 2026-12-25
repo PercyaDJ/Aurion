@@ -28,6 +28,9 @@ pub enum StopReason {
     KeyFull,
     /// Nothing could be written on the key any more.
     KeyLost,
+    /// The board restarts because the camera no longer answers; the night
+    /// then resumes.
+    Restart,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -117,6 +120,7 @@ impl NightReport {
             StopReason::Interrupted => p.push("La nuit a été arrêtée avant la fin (alimentation trop faible ou arrêt demandé).".into()),
             StopReason::KeyFull => p.push("La clé USB est pleine : la nuit s'est arrêtée plus tôt. Videz-la avant la prochaine.".into()),
             StopReason::KeyLost => p.push("Plus aucune photo ne pouvait être écrite sur la clé USB : Aurion s'est arrêté pour économiser la batterie. Vérifiez la clé et son branchement.".into()),
+            StopReason::Restart => p.push("La caméra ne répondait plus : Aurion a redémarré, et la nuit n'a pas repris.".into()),
             StopReason::TimeUp => {}
         }
         if let Some(at) = self.raw_for_auroras_epoch_ms.and_then(|ms| crate::core::time::Timestamp::from_millisecond(ms).ok()) {
@@ -143,7 +147,7 @@ impl NightReport {
     pub fn view(&self) -> ReportView {
         let problems = self.problems();
         let title = match self.stop {
-            StopReason::Running | StopReason::Interrupted => "Nuit interrompue",
+            StopReason::Running | StopReason::Interrupted | StopReason::Restart => "Nuit interrompue",
             StopReason::KeyFull | StopReason::KeyLost => "Nuit écourtée",
             StopReason::TimeUp if problems.is_empty() => "La nuit s'est bien passée",
             StopReason::TimeUp => "Nuit terminée",

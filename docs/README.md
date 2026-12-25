@@ -22,6 +22,8 @@
 | [ESSAIS_JANVIER_2027.md](ESSAIS_JANVIER_2027.md) | vous, mi-janvier | la liste des essais sur le Pi, dans l'ordre, sur une journée et une nuit |
 | [HBOM.md](HBOM.md) | tout le monde, **avant d'acheter** | liste d'achat avec liens et prix, matériel accepté ou non, assemblage, installation |
 | [CAMERA_ZWO.md](CAMERA_ZWO.md) | vous, avec une ASI585MC | brancher une caméra USB ZWO, ce qui change, limites |
+| [FICHE_TERRAIN.md](FICHE_TERRAIN.md) | vous, dehors | ce que vous voyez, ce que vous faites, sans connexion |
+| [CAMERAS_DE_SECOURS.md](CAMERAS_DE_SECOURS.md) | vous, si la ZWO manque ou lâche | IMX283 sur Pi 5, retour à l'IMX477 |
 | [ETUDE_PI_ZERO.md](ETUDE_PI_ZERO.md) | vous | caméra plus compacte avec un Pi Zero 2 W : ce qui est plausible, les inconnues, un essai à 30 € avant tout autre achat |
 | [AUDIT_AMELIORATIONS.md](AUDIT_AMELIORATIONS.md) | pilotage, association | audit de novembre 2026 : qualité d'image, détection, énergie, installation, capteurs, optique, triangulation, lots de travaux |
 | [../CHANGELOG.md](../CHANGELOG.md) | tous | nouveautés de chaque version |

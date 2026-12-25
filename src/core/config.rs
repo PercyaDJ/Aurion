@@ -426,6 +426,36 @@ impl AppConfig {
         Ok(config)
     }
 
+    /// Settings at start-up. A damaged file (worn SD card) is replaced by the
+    /// copy of the last good start, so the Wi-Fi password stays the same. Without
+    /// a copy: factory settings, and those of the USB key are restored like on
+    /// a new card. The message says what was done.
+    pub fn load_or_recover(path: &Path) -> (Self, Option<String>) {
+        let copy = path.with_extension("json.bak");
+        let missing = !path.exists() && copy.exists();
+        let error = match Self::load(path) {
+            Ok(config) if !missing => {
+                if let Ok(good) = std::fs::read(path) {
+                    if std::fs::read(&copy).ok().as_ref() != Some(&good) {
+                        let _ = write_atomic(&copy, &good, 0o600);
+                    }
+                }
+                return (config, None);
+            }
+            Ok(_) => "fichier absent".to_string(),
+            Err(e) => e.to_string(),
+        };
+        let _ = std::fs::rename(path, path.with_extension("json.invalid"));
+        if let Some(config) = copy.exists().then(|| Self::load(&copy).ok()).flatten() {
+            let _ = config.save(path);
+            return (config, Some(format!("Réglages abîmés ({}) : copie du dernier démarrage remise en place", error)));
+        }
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::remove_file(dir.join(USER_SETTINGS_MARKER));
+        }
+        (Self::default(), Some(format!("Réglages abîmés ({}) : réglages de la clé USB s'il y en a, sinon ceux d'usine", error)))
+    }
+
     /// Save config to a JSON file.
     ///
     /// The write is atomic (temporary file + fsync + rename) so a power cut
@@ -927,6 +957,34 @@ mod tests {
     fn test_default_config_is_valid() {
         let config = AppConfig::default();
         assert!(config.validate().is_ok());
+    }
+
+    #[test]
+    fn damaged_settings_come_back_from_the_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("aurion.json");
+        assert!(AppConfig::load_or_recover(&file).1.is_none(), "first start");
+
+        let mut mine = AppConfig::default();
+        mine.network.password = "monmotdepasse".into();
+        mine.save(&file).unwrap();
+        mark_user_settings(&file);
+        assert!(AppConfig::load_or_recover(&file).1.is_none());
+
+        // Damaged, then lost
+        for damage in [true, false] {
+            if damage { std::fs::write(&file, b"{\"exposure\":").unwrap() } else { std::fs::remove_file(&file).unwrap() }
+            let (config, message) = AppConfig::load_or_recover(&file);
+            assert_eq!(config.network.password, "monmotdepasse");
+            assert!(message.unwrap().contains("copie"));
+            assert_eq!(AppConfig::load(&file).unwrap().network.password, "monmotdepasse", "back on the card");
+        }
+
+        // No copy either: the settings of the key may be restored
+        std::fs::write(&file, b"").unwrap();
+        std::fs::write(dir.path().join("aurion.json.bak"), b"").unwrap();
+        assert!(AppConfig::load_or_recover(&file).1.unwrap().contains("clé USB"));
+        assert!(!has_user_settings(&file));
     }
 
     #[test]

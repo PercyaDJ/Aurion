@@ -217,6 +217,14 @@ pub fn rtc_info() -> RtcInfo {
     rtc_info_at(Path::new("/sys/class/rtc/rtc0"), &model_file())
 }
 
+/// The board is a Raspberry Pi 5.
+pub fn is_pi5() -> bool {
+    static PI5: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *PI5.get_or_init(|| {
+        std::fs::read(model_file()).map(|m| String::from_utf8_lossy(&m).contains("Raspberry Pi 5")).unwrap_or(false)
+    })
+}
+
 /// Board model given by the kernel. `AURION_MODEL_FILE` (set by root in the
 /// systemd unit) lets the virtual test bench play a Raspberry Pi 5.
 pub fn model_file() -> std::path::PathBuf {

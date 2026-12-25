@@ -74,6 +74,21 @@
 **L'accueil propose « Du crépuscule à l'aube »** dès que le lieu est choisi. Avant, il affichait les heures fixes même
 quand la nuit suivait le Soleil, et il fallait passer par *Réglages* pour changer.
 
+**Seule dehors : quatre pannes de plus surmontées**
+- Raspberry Pi 4 coupé en pleine nuit : son horloge repart de la dernière heure connue, et non plus du passé. Avant, la nuit
+  pouvait finir trop tard ou ne pas reprendre.
+- Coupures répétées : la nuit reprend autant de fois qu'il le faut tant qu'elle photographie. Avant : 3 fois en tout.
+- Caméra muette pendant 30 minutes : le Raspberry Pi redémarre, une fois par nuit, puis la nuit reprend.
+- Réglages abîmés : la copie du dernier démarrage est remise en place, mot de passe Wi-Fi compris.
+- Le helper passe en version 7 : la mise à jour se fait par le paquet complet, pas par le fichier seul `aurion-arm64`.
+
+**Caméra IMX283 (20 Mpx, Raspberry Pi 5)** : reconnue, avec sa mise au point, la taille de ses RAW et sa règle des étoiles
+filées. `sudo aurion-helper camera imx283` la déclare. Jamais essayée sur une vraie caméra. Mode d'emploi, et retour à
+l'IMX477 : [CAMERAS_DE_SECOURS.md](docs/CAMERAS_DE_SECOURS.md).
+- Raspberry Pi 5 : les RAW des caméras en nappe sont demandés sans compression avec perte.
+
+**[Fiche terrain](docs/FICHE_TERRAIN.md)** : une page à garder sur le téléphone, sans connexion.
+
 **À faire sur le matériel** : vérifié sur un ciel calculé, jamais sur de vraies aurores. Essai 5 bis de la
 [fiche de janvier](docs/ESSAIS_JANVIER_2027.md).
 

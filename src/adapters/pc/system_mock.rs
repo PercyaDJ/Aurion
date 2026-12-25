@@ -14,6 +14,8 @@ pub struct SystemMock {
     wake: bool,
     wakes: Arc<std::sync::Mutex<Vec<crate::core::time::Timestamp>>>,
     profiles: Arc<std::sync::Mutex<Vec<crate::ports::system::PowerProfile>>>,
+    reboots: Arc<AtomicUsize>,
+    clocks: Arc<std::sync::Mutex<Vec<crate::core::time::Timestamp>>>,
     /// Simulated processor temperature (°C).
     temperature: Option<f64>,
 }
@@ -39,6 +41,16 @@ impl SystemMock {
         self.wakes.lock().unwrap().clone()
     }
 
+    /// Number of restarts requested.
+    pub fn reboot_count(&self) -> usize {
+        self.reboots.load(Ordering::SeqCst)
+    }
+
+    /// Clock settings asked for.
+    pub fn clocks(&self) -> Vec<crate::core::time::Timestamp> {
+        self.clocks.lock().unwrap().clone()
+    }
+
     /// Power profiles applied so far.
     pub fn profiles(&self) -> Vec<crate::ports::system::PowerProfile> {
         self.profiles.lock().unwrap().clone()
@@ -55,6 +67,16 @@ impl SystemPort for SystemMock {
     async fn shutdown(&self) -> Result<(), SystemError> {
         self.shutdowns.fetch_add(1, Ordering::SeqCst);
         warn!("SystemMock: SHUTDOWN requested (simulated — not actually shutting down)");
+        Ok(())
+    }
+
+    async fn reboot(&self) -> Result<(), SystemError> {
+        self.reboots.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+
+    async fn set_clock(&self, at: crate::core::time::Timestamp) -> Result<(), SystemError> {
+        self.clocks.lock().unwrap().push(at);
         Ok(())
     }
 

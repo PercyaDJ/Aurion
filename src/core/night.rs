@@ -11,7 +11,9 @@
 //! time can be wrong until a phone connects. The plan is therefore
 //! re-evaluated at the end of the waiting window (a phone that connected
 //! meanwhile has corrected the clock), the remaining time is capped by the
-//! planned duration, and a night resumes at most [`MAX_RESUMES`] times.
+//! planned duration, and a night that keeps falling resumes at most
+//! [`MAX_RESUMES`] times in a row. The marker also notes the time every few
+//! minutes: the clock never restarts before it.
 
 use std::path::Path;
 
@@ -22,7 +24,8 @@ use crate::core::models::TimeRange;
 
 /// Seconds the hotspot stays up before an interrupted night resumes.
 pub const RESUME_DELAY_SECS: u64 = 300;
-/// A failing battery must not cause an endless reboot / resume loop.
+/// A failing battery must not cause an endless reboot / resume loop: restarts
+/// in a row, counted again from zero once a resumed night photographs well.
 pub const MAX_RESUMES: u32 = 3;
 /// Expedition mode: nobody used the interface for this long → the night
 /// starts on its own.
@@ -63,6 +66,13 @@ pub struct NightMarker {
     /// Night folder on the key: a resumed night continues in it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
+    /// Last time the night was known to run: a board without a hardware clock
+    /// restarts in the past, never before this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen_epoch_ms: Option<i64>,
+    /// The board was already restarted because of a silent camera.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rebooted: bool,
 }
 
 /// What an interrupted night should do now.
@@ -83,6 +93,8 @@ impl NightMarker {
             duration_hours,
             resumes: 0,
             session: None,
+            seen_epoch_ms: None,
+            rebooted: false,
         }
     }
 
@@ -93,6 +105,13 @@ impl NightMarker {
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
         let json = serde_json::to_vec(self).map_err(std::io::Error::other)?;
         crate::core::config::write_atomic(path, &json, 0o600)
+    }
+
+    /// Clock to set after a power cut, when the current one is behind the last
+    /// known moment of the night. The length of the cut stays unknown.
+    pub fn clock_floor(&self, now: Timestamp) -> Option<Timestamp> {
+        let seen = Timestamp::from_millisecond(self.seen_epoch_ms?).ok()?;
+        (now < seen).then_some(seen)
     }
 
     pub fn remove(path: &Path) {
@@ -176,6 +195,16 @@ mod tests {
         assert_eq!(next_occurrence(at(14, 0), t), at(21, 0));
         assert_eq!(next_occurrence(at(21, 0), t), plus_secs(&at(21, 0), DAY), "strictly after");
         assert_eq!(next_occurrence(at(23, 0), t), plus_secs(&at(21, 0), DAY));
+    }
+
+    #[test]
+    fn a_clock_that_went_back_is_put_forward() {
+        let mut m = NightMarker::new(at(21, 0), None);
+        assert_eq!(m.clock_floor(at(18, 0).timestamp()), None, "never seen running");
+        let two = plus_secs(&at(2, 0), DAY).timestamp();
+        m.seen_epoch_ms = Some(two.as_millisecond());
+        assert_eq!(m.clock_floor(at(21, 5).timestamp()), Some(two));
+        assert_eq!(m.clock_floor(plus_secs(&at(2, 10), DAY).timestamp()), None, "hardware clock: right");
     }
 
     #[test]
