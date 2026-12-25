@@ -72,7 +72,7 @@
                 <button class="btn btn-outline btn-sm" id="reportDismissBtn" onclick="dismissNightReport()">J'ai vu</button>
             </section>
 
-            <!-- Fin de nuit : rappel des darks aux réglages moyens de la nuit -->
+            <!-- Fin de nuit : rappel des darks aux réglages de la nuit, puis des aurores -->
             <section id="darkReminder" class="card resume-card" hidden>
                 <h2>Faites vos darks</h2>
                 <p>La nuit <span id="darkNight"></span> est terminée. Pour retirer le bruit du capteur de ses RAW, prenez
@@ -480,7 +480,8 @@
             document.getElementById('darkNight').textContent = fmtNight(r);
             document.getElementById('darkStats').innerHTML = stat(r.iso, 'ISO') + stat(secs(r.shutter_us), 'pose')
                 + (r.temp_c != null ? stat(Math.round(r.temp_c) + ' °C', r.temp_source === 'capteur' ? 'capteur' : 'processeur') : '');
-            const notes = [`Moyenne de ${r.frames} photo${r.frames > 1 ? 's' : ''}.`];
+            const notes = [`Réglages de ${r.frames} photo${r.frames > 1 ? 's' : ''}${r.for_aurora ? " d'aurore : deuxième série, gardez le bouchon" : ''}.`];
+            if (r.aurora) notes.push(`Une deuxième série suivra seule, à la pose des aurores (ISO ${r.aurora.iso}, ${secs(r.aurora.shutter_us)}).`);
             if (r.shutter_min_us !== r.shutter_max_us || r.iso_min !== r.iso_max) {
                 notes.push(`Réglages variables cette nuit (ISO ${r.iso_min} à ${r.iso_max}, pose ${secs(r.shutter_min_us)} à ${secs(r.shutter_max_us)}).`);
             }
@@ -495,6 +496,10 @@
         async function startReminderDarks() {
             const r = darkReminder;
             if (!r || !confirm("Le bouchon est-il sur l'objectif ?")) return;
+            await launchReminderDarks(r);
+        }
+
+        async function launchReminderDarks(r) {
             try {
                 await apiFetch('/api/darks', {
                     method: 'POST',
@@ -522,7 +527,7 @@
             const m = d.master;
             if (d.running && m && m.state === 'running') {
                 const pct = m.rows_total ? Math.round(100 * m.rows_done / m.rows_total) : 0;
-                el.textContent = `Calcul du master dark : ${pct} %. Le bouchon peut être retiré.`;
+                el.textContent = `Calcul du master dark : ${pct} %. ` + (r.aurora ? 'Gardez le bouchon : la série des aurores suit.' : 'Le bouchon peut être retiré.');
                 setTimeout(pollReminderDarks, 3000);
             } else if (d.running) {
                 el.textContent = `Darks en cours : ${d.done}/${d.total}. Gardez le bouchon.`;
@@ -532,7 +537,9 @@
             } else if (wasRunning) {
                 const master = m && m.state === 'done' ? ' et master dark' : '';
                 showToast(`${d.done} darks${master} enregistrés dans darks/ sur la clé`, 'success');
-                loadDarkReminder();
+                await loadDarkReminder();
+                // Le bouchon est encore là : la série des aurores part seule
+                if (r.aurora && darkReminder && darkReminder.for_aurora) launchReminderDarks(darkReminder);
             }
         }
 

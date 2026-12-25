@@ -38,8 +38,8 @@ active filée sur 30 s perd ses rayons ; une pose courte toute la nuit perd le c
 L'accueil l'indique pendant la nuit (« Priorité aurore : pose raccourcie à … »), `session.log` en donne les raisons
 et `event.jsonl` le plafond de pose de chaque image (`shutter_ceiling_us`). Le seuil est celui de la détection
 (sensibilité) : il reste à valider sur de vraies aurores. Avec le verrou d'exposition, la priorité aurore est sans
-effet. Les photos d'aurore n'ont pas la même pose que les autres : l'encadré des darks le signale par l'écart minimum
-et maximum ; pour les photos d'aurore, faites aussi une série de darks à leur pose (page *Cadrage*).
+effet. Les photos d'aurore n'ont pas la même pose que les autres : Aurion propose leur propre série de darks, à la suite
+de la première.
 
 **Photos et timelapse la même nuit : le timelapse régulier** (*Réglages photo*). Par défaut, une photo suit l'autre et le
 rythme change avec la pose : une vidéo accélère quand l'aurore arrive. Avec un rythme fixe, c'est un métronome. Pour une
@@ -55,15 +55,20 @@ réglages de la dernière preview** (même ISO, même temps de pose), dans `dark
 post-traitement, elles retirent pixels chauds et bruit thermique des DNG. À faire juste avant ou juste après la nuit,
 caméra à la même température.
 
-**Rappel automatique après la nuit.** En fin de nuit, Aurion calcule les réglages moyens des photos enregistrées
-(ISO, temps de pose et température) et les écrit dans `session.log`. La température est celle du capteur, lue dans
+**Rappel automatique après la nuit.** En fin de nuit, Aurion relève les réglages les plus fréquents des photos enregistrées
+(ISO, temps de pose, et température moyenne) ; s'ils varient trop, il prend la moyenne. Il les écrit dans `session.log`. La température est celle du capteur, lue dans
 les métadonnées de chaque photo (`SensorTemperature`, depuis la version 1.16.0) ; si la caméra ne la donne pas, Aurion
 prend celle du processeur, voisine, et l'encadré l'indique (*capteur* ou *processeur*). Au prochain allumage, l'accueil affiche l'encadré **Faites vos darks** avec ces valeurs :
 bouchon sur l'objectif, le bouton *Lancer 10 darks* les enregistre dans `darks/` à ces réglages exacts. L'encadré
 disparaît dès que la série est terminée, ou avec *Ignorer*. Une série faite depuis la page *Cadrage* à d'autres
 réglages ne l'efface pas. Si l'exposition a varié pendant la nuit (exposition non verrouillée), l'encadré le signale
-avec l'écart minimum et maximum : les darks à la moyenne restent utiles, mais une exposition verrouillée donne des
-darks exactement adaptés. Une nuit sans photo enregistrée (mode *Aurores seulement* sans aurore) ne demande pas de
+avec l'écart minimum et maximum.
+
+**Deux séries quand il y a eu des aurores.** Leur pose est plus courte que celle du ciel calme : un dark à la moyenne des
+deux ne va à aucune photo, comme une pointure 41 pour un pied de 39 et un de 43. Aurion enchaîne donc 10 darks aux
+réglages du ciel calme, puis 10 à ceux des aurores : gardez le bouchon et la page ouverte. Page fermée entre les deux,
+l'encadré propose la deuxième série au retour. Le script `calibrer.ssf` utilise le premier master dark ; pour les photos
+d'aurore, choisissez dans Siril celui dont le nom porte leur pose. Une nuit sans photo enregistrée (mode *Aurores seulement* sans aurore) ne demande pas de
 darks.
 
 Idéal : faire les darks dès l'allumage du matin, dehors, avant que la caméra ne se réchauffe. La température affichée

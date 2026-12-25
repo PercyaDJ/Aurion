@@ -152,6 +152,32 @@ try {
     assert(await page.locator('#darkReminder').isHidden(), 'still hidden after reload');
   });
 
+  await step('accueil : la série de darks des aurores suit la première', async () => {
+    // Simulated answers: no camera on the test machine
+    let shots = 0;
+    const posts = [];
+    await page.route('**/api/darks/reminder', route => route.fulfill({ json: shots < 2
+      ? { ...darkReminder, shutter_us: 9000000, for_aurora: false, aurora: { iso: 1600, shutter_us: 4000000, frames: 40 } }
+      : { ...darkReminder, shutter_us: 4000000, for_aurora: true } }));
+    await page.route('**/api/darks', route => {
+      if (route.request().method() === 'POST') {
+        posts.push(JSON.parse(route.request().postData()).shutter_us);
+        return route.fulfill({ json: {} });
+      }
+      if (posts.length) shots++;
+      const last = posts[posts.length - 1] || 1;
+      return route.fulfill({ json: { done: 10, total: 10, iso: 1600, shutter_us: last, running: shots === 1, error: null, master: { state: 'done' } } });
+    });
+    await page.goto(base + '/index.html');
+    await page.waitForFunction(() => document.getElementById('darkNote').textContent.includes('Une deuxième série suivra seule'));
+    await page.click('#darkReminderBtn');
+    await page.waitForFunction(() => document.getElementById('darkNote').textContent.includes('gardez le bouchon'), null, { timeout: 15000 });
+    await page.waitForTimeout(500);
+    assert(posts.length === 2 && posts[0] === 9000000 && posts[1] === 4000000, JSON.stringify(posts));
+    await page.unroute('**/api/darks');
+    await page.unroute('**/api/darks/reminder');
+  });
+
   await step('accueil : bilan de la nuit, puis vu', async () => {
     await page.goto(base + '/index.html');
     await page.waitForSelector('#nightReport:not([hidden])');

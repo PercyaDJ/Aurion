@@ -3,12 +3,17 @@
 //! Darks must be taken with the same ISO, the same exposure time and, as far
 //! as possible, the same sensor temperature as the night. During the
 //! capture, [`NightStats`] accumulates the settings of every saved frame; at
-//! the end of the night the averages are written as a [`DarkReminder`] in
+//! the end of the night its usual settings are written as a [`DarkReminder`] in
 //! `dark_reminder.json`, next to the config (SD card). At the next power-on
 //! the home screen shows it with a button that starts the darks at these
 //! settings. The file is removed once a dark series at these settings
 //! succeeds, or when the user dismisses the reminder.
+//!
+//! Aurora frames have a shorter exposure than the quiet sky: a dark at the
+//! average of both would match neither. They get their own series, asked for
+//! once the one of the quiet sky is done.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -17,8 +22,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Default)]
 pub struct NightStats {
     frames: u32,
-    iso_sum: u64,
-    shutter_sum: u64,
+    sky: SettingsCount,
+    aurora: SettingsCount,
     iso_min: u32,
     iso_max: u32,
     shutter_min: u64,
@@ -27,6 +32,52 @@ pub struct NightStats {
     temp_count: u32,
     sensor_sum: f64,
     sensor_count: u32,
+}
+
+/// Frames per (ISO, exposure time in µs).
+#[derive(Debug, Clone, Default)]
+struct SettingsCount(BTreeMap<(u32, u64), u32>);
+
+impl SettingsCount {
+    fn add(&mut self, iso: u32, shutter_us: u64) {
+        *self.0.entry((iso, shutter_us)).or_default() += 1;
+    }
+
+    fn all(&self, other: &Self) -> Self {
+        let mut sum = self.clone();
+        for (k, n) in &other.0 {
+            *sum.0.entry(*k).or_default() += n;
+        }
+        sum
+    }
+
+    /// The darks to take: the settings used most often when they stand out
+    /// (a dark is only exact at the settings of the photo), else the average.
+    /// The exposure is rounded to the millisecond.
+    fn usual(&self) -> Option<DarkSettings> {
+        let frames: u32 = self.0.values().sum();
+        let (&(iso, shutter), &most) = self.0.iter().max_by_key(|(_, n)| **n)?;
+        let n = frames as u64;
+        let (iso, shutter) = if most > 1 && most * USUAL_SHARE >= frames {
+            (iso, shutter)
+        } else {
+            let sum = |f: fn(&(u32, u64)) -> u64| self.0.iter().map(|(k, c)| f(k) * *c as u64).sum::<u64>();
+            (((sum(|k| k.0 as u64) + n / 2) / n) as u32, sum(|k| k.1) / n)
+        };
+        Some(DarkSettings { iso, shutter_us: ((shutter + 500) / 1000).max(1) * 1000, frames })
+    }
+}
+
+/// Settings stand out when at least one frame in this many uses them.
+const USUAL_SHARE: u32 = 4;
+
+/// ISO and exposure time of a dark series.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DarkSettings {
+    pub iso: u32,
+    pub shutter_us: u64,
+    /// Number of saved frames they come from.
+    pub frames: u32,
 }
 
 /// Origin of the temperature of a reminder.
@@ -40,14 +91,14 @@ impl NightStats {
 
     /// One saved frame, with the processor temperature when known.
     pub fn add(&mut self, iso: u32, shutter_us: u64, temp_c: Option<f64>) {
-        self.add_frame(iso, shutter_us, None, temp_c);
+        self.add_frame(iso, shutter_us, false, None, temp_c);
     }
 
     /// One saved frame with the sensor temperature reported by the camera
     /// (`SensorTemperature`) and the processor one. The sensor value is
     /// used whenever the camera reported it; the processor temperature is
     /// the fallback.
-    pub fn add_frame(&mut self, iso: u32, shutter_us: u64, sensor_c: Option<f64>, cpu_c: Option<f64>) {
+    pub fn add_frame(&mut self, iso: u32, shutter_us: u64, aurora: bool, sensor_c: Option<f64>, cpu_c: Option<f64>) {
         if let Some(t) = sensor_c.filter(|t| t.is_finite()) {
             self.sensor_sum += t;
             self.sensor_count += 1;
@@ -60,8 +111,7 @@ impl NightStats {
             self.shutter_max = shutter_us;
         }
         self.frames += 1;
-        self.iso_sum += iso as u64;
-        self.shutter_sum += shutter_us;
+        if aurora { &mut self.aurora } else { &mut self.sky }.add(iso, shutter_us);
         self.iso_min = self.iso_min.min(iso);
         self.iso_max = self.iso_max.max(iso);
         self.shutter_min = self.shutter_min.min(shutter_us);
@@ -76,14 +126,13 @@ impl NightStats {
         self.frames
     }
 
-    /// Averages of the night, None when no frame was saved (nothing to
-    /// calibrate). The exposure is rounded to the millisecond.
+    /// Usual settings of the night, None when no frame was saved (nothing to
+    /// calibrate).
     pub fn reminder(&self, night: Option<String>, ended_epoch_ms: i64) -> Option<DarkReminder> {
-        if self.frames == 0 {
-            return None;
-        }
-        let n = self.frames as u64;
-        let shutter_ms = (self.shutter_sum + n * 500) / n / 1000;
+        let (main, aurora) = match (self.sky.usual(), self.aurora.usual()) {
+            (Some(sky), Some(a)) if (sky.iso, sky.shutter_us) != (a.iso, a.shutter_us) => (sky, Some(a)),
+            _ => (self.sky.all(&self.aurora).usual()?, None),
+        };
         let (temp_c, source) = if self.sensor_count > 0 {
             (Some(round1(self.sensor_sum / self.sensor_count as f64)), TEMP_SENSOR)
         } else {
@@ -92,9 +141,11 @@ impl NightStats {
         Some(DarkReminder {
             night,
             ended_epoch_ms,
-            frames: self.frames,
-            iso: ((self.iso_sum + n / 2) / n) as u32,
-            shutter_us: shutter_ms.max(1) * 1000,
+            frames: main.frames,
+            iso: main.iso,
+            shutter_us: main.shutter_us,
+            aurora,
+            for_aurora: false,
             iso_min: self.iso_min,
             iso_max: self.iso_max,
             shutter_min_us: self.shutter_min,
@@ -116,12 +167,19 @@ pub struct DarkReminder {
     pub night: Option<String>,
     /// End of the night (Unix milliseconds).
     pub ended_epoch_ms: i64,
-    /// Number of saved frames the averages come from.
+    /// Number of saved frames the settings come from.
     pub frames: u32,
-    /// Average ISO: the darks are taken at this value.
+    /// Usual ISO: the darks are taken at this value.
     pub iso: u32,
-    /// Average exposure time (µs, rounded to the millisecond).
+    /// Usual exposure time (µs, rounded to the millisecond).
     pub shutter_us: u64,
+    /// Second series, at the settings of the aurora frames (None: same
+    /// settings, or no aurora).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aurora: Option<DarkSettings>,
+    /// This reminder is that second series: the first one is done.
+    #[serde(default)]
+    pub for_aurora: bool,
     pub iso_min: u32,
     pub iso_max: u32,
     pub shutter_min_us: u64,
@@ -138,10 +196,17 @@ pub struct DarkReminder {
 impl DarkReminder {
     /// Merge with the reminder of the same night written before a resume
     /// (power cut then restart): averages weighted by the number of frames.
+    /// The aurora series keeps the settings with the most frames.
     pub fn merge(self, previous: Option<DarkReminder>) -> Self {
         let Some(p) = previous.filter(|p| p.night.is_some() && p.night == self.night) else {
             return self;
         };
+        let most = |a: Option<DarkSettings>, b: Option<DarkSettings>| a.into_iter().chain(b).max_by_key(|s| s.frames);
+        if p.for_aurora {
+            // The quiet sky of the first part already has its darks
+            return Self { aurora: most(self.aurora, Some(p.settings())), ..self };
+        }
+        let aurora = most(p.aurora, self.aurora);
         let total = (p.frames + self.frames).max(1) as f64;
         let weighted = |a: f64, b: f64| (a * p.frames as f64 + b * self.frames as f64) / total;
         let shutter_ms = (weighted(p.shutter_us as f64, self.shutter_us as f64) / 1000.0).round().max(1.0) as u64;
@@ -160,6 +225,8 @@ impl DarkReminder {
             frames: p.frames + self.frames,
             iso: weighted(p.iso as f64, self.iso as f64).round() as u32,
             shutter_us: shutter_ms * 1000,
+            aurora,
+            for_aurora: false,
             iso_min: p.iso_min.min(self.iso_min),
             iso_max: p.iso_max.max(self.iso_max),
             shutter_min_us: p.shutter_min_us.min(self.shutter_min_us),
@@ -167,6 +234,10 @@ impl DarkReminder {
             temp_c,
             temp_source,
         }
+    }
+
+    fn settings(&self) -> DarkSettings {
+        DarkSettings { iso: self.iso, shutter_us: self.shutter_us, frames: self.frames }
     }
 
     /// A dark series at these settings answers the reminder.
@@ -183,7 +254,10 @@ impl DarkReminder {
                 s.push_str(&format!(" ({})", src));
             }
         }
-        s.push_str(&format!(" (moyenne de {} images)", self.frames));
+        s.push_str(&format!(" (d'après {} images)", self.frames));
+        if let Some(a) = &self.aurora {
+            s.push_str(&format!(", puis pour les aurores : ISO {} / {:.1} s (d'après {} images)", a.iso, a.shutter_us as f64 / 1e6, a.frames));
+        }
         s
     }
 
@@ -201,13 +275,26 @@ impl DarkReminder {
     }
 
     /// A dark series succeeded: the reminder goes away if it asked for
-    /// these settings. Returns true when it was removed.
+    /// these settings, or moves on to the aurora series. Returns true when it
+    /// asked for them.
     pub fn clear_if_matching(path: &Path, iso: u32, shutter_us: u64) -> bool {
         match Self::load(path) {
             Some(r) if r.matches(iso, shutter_us) => {
-                Self::remove(path);
+                let next = r.aurora.map(|a| Self {
+                    iso: a.iso,
+                    shutter_us: a.shutter_us,
+                    frames: a.frames,
+                    aurora: None,
+                    for_aurora: true,
+                    ..r
+                });
+                if next.is_none_or(|n| n.save(path).is_err()) {
+                    Self::remove(path);
+                }
                 true
             }
+            // The aurora series done first (framing page)
+            Some(r) if r.aurora.is_some_and(|a| a.iso == iso && a.shutter_us == shutter_us) => Self { aurora: None, ..r }.save(path).is_ok(),
             _ => false,
         }
     }
@@ -248,36 +335,91 @@ mod tests {
         let r = s.reminder(None, 0).unwrap();
         assert!(r.matches(1600, 5_000_000));
         assert_eq!(r.temp_c, None);
-        assert_eq!(r.summary(), "Darks à faire : ISO 1600 / 5.0 s (moyenne de 100 images)");
+        assert_eq!(r.summary(), "Darks à faire : ISO 1600 / 5.0 s (d'après 100 images)");
     }
 
     #[test]
     fn sensor_temperature_wins_over_the_processor() {
         let mut s = NightStats::new();
-        s.add_frame(800, 4_000_000, Some(30.0), Some(55.0));
-        s.add_frame(800, 4_000_000, None, Some(57.0));
-        s.add_frame(800, 4_000_000, Some(32.0), Some(56.0));
+        s.add_frame(800, 4_000_000, false, Some(30.0), Some(55.0));
+        s.add_frame(800, 4_000_000, false, None, Some(57.0));
+        s.add_frame(800, 4_000_000, false, Some(32.0), Some(56.0));
         let r = s.reminder(None, 0).unwrap();
         assert_eq!(r.temp_c, Some(31.0), "mean of the sensor values only");
         assert_eq!(r.temp_source.as_deref(), Some(TEMP_SENSOR));
-        assert_eq!(r.summary(), "Darks à faire : ISO 800 / 4.0 s / 31 °C (capteur) (moyenne de 3 images)");
+        assert_eq!(r.summary(), "Darks à faire : ISO 800 / 4.0 s / 31 °C (capteur) (d'après 3 images)");
         // No sensor value at all: the processor is the fallback
         let mut s = NightStats::new();
-        s.add_frame(800, 4_000_000, None, Some(50.0));
+        s.add_frame(800, 4_000_000, false, None, Some(50.0));
         let cpu = s.reminder(None, 0).unwrap();
         assert_eq!((cpu.temp_c, cpu.temp_source.as_deref()), (Some(50.0), Some(TEMP_CPU)));
         // Merge of a resumed night: sensor beats processor
         let night = Some("n".to_string());
         let mut a = NightStats::new();
-        a.add_frame(800, 4_000_000, Some(20.0), Some(45.0));
+        a.add_frame(800, 4_000_000, false, Some(20.0), Some(45.0));
         let mut b = NightStats::new();
-        b.add_frame(800, 4_000_000, None, Some(47.0));
+        b.add_frame(800, 4_000_000, false, None, Some(47.0));
         let first = a.reminder(night.clone(), 1).unwrap();
         let merged = b.reminder(night, 2).unwrap().merge(Some(first));
         assert_eq!((merged.temp_c, merged.temp_source.as_deref()), (Some(20.0), Some(TEMP_SENSOR)));
         // A reminder written by 1.15.0 (no source) still loads
         let old: DarkReminder = serde_json::from_str(r#"{"night":null,"ended_epoch_ms":0,"frames":1,"iso":800,"shutter_us":1000,"iso_min":800,"iso_max":800,"shutter_min_us":1000,"shutter_max_us":1000,"temp_c":40.0}"#).unwrap();
         assert_eq!(old.temp_source, None);
+    }
+
+    /// Quiet sky at 9 s, aurora at 4 s: never 7 s, which matches no photo.
+    fn sky_and_aurora() -> DarkReminder {
+        let mut s = NightStats::new();
+        for i in 0..100 {
+            s.add_frame(2200, 9_000_000, false, None, None);
+            if i % 2 == 0 {
+                s.add_frame(2200, 4_000_000, true, None, None);
+            }
+        }
+        for iso in 900..930 {
+            s.add_frame(iso, 8_000_000, true, None, None); // the aurora fades in
+        }
+        s.reminder(Some("n".into()), 1).unwrap()
+    }
+
+    #[test]
+    fn aurora_frames_get_their_own_darks() {
+        let r = sky_and_aurora();
+        assert_eq!((r.iso, r.shutter_us, r.frames), (2200, 9_000_000, 100));
+        assert_eq!(r.aurora, Some(DarkSettings { iso: 2200, shutter_us: 4_000_000, frames: 80 }));
+        assert_eq!(r.summary(), "Darks à faire : ISO 2200 / 9.0 s (d'après 100 images), puis pour les aurores : ISO 2200 / 4.0 s (d'après 80 images)");
+        // Same settings (locked exposure), or auroras only: one series
+        let mut s = NightStats::new();
+        s.add_frame(800, 5_000_000, false, None, None);
+        s.add_frame(800, 5_000_000, true, None, None);
+        let r = s.reminder(None, 0).unwrap();
+        assert_eq!((r.aurora, r.frames), (None, 2));
+        let mut s = NightStats::new();
+        s.add_frame(800, 4_000_000, true, None, None);
+        let r = s.reminder(None, 0).unwrap();
+        assert_eq!((r.aurora, r.shutter_us), (None, 4_000_000));
+    }
+
+    #[test]
+    fn the_aurora_series_follows_the_first_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("dark_reminder.json");
+        sky_and_aurora().save(&p).unwrap();
+        assert!(DarkReminder::clear_if_matching(&p, 2200, 9_000_000));
+        let next = DarkReminder::load(&p).unwrap();
+        assert!(next.for_aurora && next.aurora.is_none());
+        assert_eq!((next.iso, next.shutter_us, next.frames), (2200, 4_000_000, 80));
+        // The night resumes meanwhile: the aurora series is not averaged away
+        let mut s = NightStats::new();
+        s.add_frame(2200, 9_000_000, false, None, None);
+        let merged = s.reminder(Some("n".into()), 2).unwrap().merge(Some(next));
+        assert_eq!((merged.shutter_us, merged.aurora.map(|a| a.shutter_us)), (9_000_000, Some(4_000_000)));
+        assert!(DarkReminder::clear_if_matching(&p, 2200, 4_000_000));
+        assert!(!p.exists());
+        // The other order (framing page)
+        sky_and_aurora().save(&p).unwrap();
+        assert!(DarkReminder::clear_if_matching(&p, 2200, 4_000_000));
+        assert_eq!(DarkReminder::load(&p).map(|r| (r.shutter_us, r.aurora)), Some((9_000_000, None)));
     }
 
     #[test]
