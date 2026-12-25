@@ -59,7 +59,7 @@ sur le terrain ou un appareil de test à l'atelier.
 | `src/adapters/rpi/` | matériel réel | `camera_rpi.rs` (`rpicam-still`), `storage_rpi.rs` (fsync), `network_rpi.rs` et `system_rpi.rs` (via le helper) |
 | `src/adapters/pc/` | simulateurs | `CameraMock` (ciels synthétiques, pannes), `StorageMock`, `NetworkMock`, `SystemMock`, `TokioClock` (temps virtuel) |
 | `src/web/` | interface | `mod.rs` (routes, état), `api.rs`, `gallery.rs`, `security.rs`, `captive.rs`, `static_files.rs`, `static/` (pages) |
-| `src/cli/` | outils | `simulate` (nuit simulée), `bench` (coût des traitements) |
+| `src/cli/` | outils | `simulate` (nuit simulée), `replay` (détection sur un dossier de photos), `bench` (coût des traitements) |
 | `src/sys.rs` | commandes système | appel du helper, `statvfs`, santé du stockage |
 
 ### Choix techniques
@@ -154,7 +154,7 @@ limitée à +3 % / -5 % de lumière par image en capture (+15 % / -20 % en surve
    vers sa cible, en une image quand une aurore apparaît, sinon d'au plus `CEILING_STEP` (1/3 IL) par image et après
    `AURORA_HOLD_US` (60 s de pose) sans aurore : la pose longue sans aurore (`shutter_max_us` borné par
    la règle NPF de `core::lens`), de `AURORA_CEILING_WEAK_US` (8 s) à `AURORA_CEILING_STRONG_US` (4 s) selon la
-   confiance de la détection quand `det.detected` (hystérésis du détecteur, portes Soleil et Lune comprises).
+   confiance de la détection quand `det.detected` (hystérésis du détecteur, porte du Soleil comprise).
    Pose et gain s'échangent à lumière égale ; au gain analogique maximal (`MAX_ANALOGUE_ISO`), l'image s'assombrit d'un
    coup à l'apparition, puis au plus de la limite de vitesse de la phase (`rebalance()`). `detection_gain()` rend cette
    lumière à la copie analysée par le détecteur, pour qu'il ne perde pas l'aurore.
@@ -170,25 +170,15 @@ au lieu de -12° avec « Du crépuscule à l'aube »).
 Raisons dans `session.log` (« Priorité aurore : … », « Rampe crépusculaire : … ») ; valeurs dans `event.jsonl`.
 Choix et chiffres : voir CHANGELOG 1.20.0 ; seuils à valider sur le matériel.
 
-### Détection (1.18.0)
+### Détection
 
-Sur la miniature d'analyse (320x240), zone ciel du haut (`roi_top_percent`) :
+Sur la miniature d'analyse (320x240), zone ciel du haut (`roi_top_percent`) : contraste vert ou magenta des cases contre
+le ciel de la même photo, avec un seuil qui suit le grain de ce ciel. Calcul, mesures et limites :
+[DETECTION.md](DETECTION.md).
 
-1. masque lune : cases trop lumineuses, et taches de pixels blancs saturés (au moins 250 sur les trois couleurs)
-   avec une marge de 3 fois leur rayon plus 2 pixels ;
-2. dominance de chaque couleur par pixel (vert, rouge, violet = rouge et bleu au-dessus du vert), moyennée sur une
-   grille de 16 x 12 cases ;
-3. fond du ciel : valeur du quart des cases le moins coloré. Il est retiré de chaque case tant qu'il reste sous la
-   moitié du seuil de maintien. Au-delà du seuil de maintien, il est jugé neutre (une aurore sur tout le ciel ne se
-   distingue pas d'une teinte sur une seule image), avec une transition continue entre les deux ;
-4. score = excès moyen des cases au-dessus du seuil de maintien, divisé par le seuil de la couleur ; surface = part
-   des cases au-dessus du seuil de déclenchement ; étalement = au moins 3 blocs de 4 x 3 cases dont un quart des
-   cases sont en excès ;
-5. porte Soleil et Lune (`core::sky`, lieu choisi) : détection suspendue quand le Soleil est au-dessus de -6°, score
-   divisé par 2 entre -6° et -12°, par 1 + 0,5 x la fraction éclairée quand la Lune est levée (facteurs
-   multipliés) ;
-6. hystérésis et confiance (1.15.0) sur le score après la porte ; `event.jsonl` garde le score mesuré avant la
-   porte.
+Porte du Soleil (`core::sky`, lieu choisi) : détection suspendue au-dessus de -6°, score divisé par 2 entre -6° et -12°.
+La Lune ne relève plus le seuil. `event.jsonl` garde le score mesuré avant la porte ; `sky_background` est la teinte du
+ciel (0 = neutre, positif = vert).
 
 Éphémérides : formules de faible précision de l'*Astronomical Almanac* pour le Soleil (section C, aussi publiées
 par l'USNO sous le nom « Approximate Solar Coordinates ») et pour la Lune (section D), temps sidéral de Meeus (12.4),
@@ -386,8 +376,7 @@ Toutes les routes sont en JSON sauf mention. Les écritures (`POST`, `DELETE`) s
   analogique maximal rapporté.
 - Pas encore validé sur le matériel réel : hotspot NetworkManager, montage udev, options `rpicam-still`,
   seuils de détection sur de vraies aurores, premier démarrage de l'image (voir PLAN_ACTION.md, V1 à V5).
-- Détection 1.18.0 : seuils du score de surface, facteurs de crépuscule (x2) et de Lune (x1,5 à la pleine Lune),
-  rayon du masque des taches saturées et taille réelle des vignettes de surveillance à valider sur de vraies nuits.
+- Détection : seuils réglés sur les photos d'une autre caméra (DETECTION.md), facteur de crépuscule (x2), rayon du masque des taches saturées et taille réelle des vignettes de surveillance à valider sur de vraies nuits.
   Le masque lune ne connaît pas la position de la Lune dans l'image (orientation de la caméra inconnue).
 - Sur Pi 4 sans module horloge, l'heure après une coupure dépend de la dernière heure connue : la reprise est
   bornée, mais la fin de nuit peut être décalée tant qu'aucun téléphone ne s'est connecté ; le départ automatique

@@ -19,6 +19,16 @@
 - La vérification d'Aurion prévient si la caméra est trop lente pour le rythme choisi.
 - La marge de 3 secondes par photo est une hypothèse, à régler après la mesure sur le Pi.
 
+**Aurores mieux reconnues** ([mesures et limites](docs/DETECTION.md))
+- Chaque zone du ciel est comparée au reste de la même photo, sur l'axe du vert au magenta. Les nuages orangés par une ville
+  ne passent plus pour des aurores rouges.
+- Sur de vraies photos du Svalbard (autre caméra) : 29 cadrages avec aurore reconnus sur 29, contre 18 avant ; 1 fausse
+  alerte sur 30 ciels sans aurore, contre 19.
+- Une heure de vraie aurore filmée reste une seule aurore. Avant : 7 morceaux.
+- La pleine Lune ne relève plus le seuil : une aurore pâle est vue sous un ciel plus clair (images composées, pas
+  photographiées).
+- Nouvelle commande `aurion replay <dossier>` : la détection sur ses propres photos JPEG, sans caméra.
+
 **Darks à la pose des aurores**
 - Après une nuit avec aurores, l'accueil lance deux séries de darks à la suite, bouchon en place : une aux réglages du
   ciel calme, une à ceux des aurores. Avant, une seule série à la moyenne des deux, qui ne correspondait à aucune photo.

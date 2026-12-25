@@ -29,6 +29,8 @@ enum Commands {
     },
     /// Simulate a full night cycle using PC mocks
     Simulate,
+    /// Run the aurora detection on the JPEG photos of a folder
+    Replay { folder: PathBuf },
     /// Check the configuration file and print it (password masked)
     CheckConfig,
     /// One photo from a ZWO USB camera, with the options of rpicam-still
@@ -336,6 +338,10 @@ async fn main() -> anyhow::Result<()> {
 
         Commands::Bench { width, height } => {
             aurion::cli::bench::run_bench(width, height)?;
+        }
+
+        Commands::Replay { folder } => {
+            aurion::cli::replay::run_replay(&folder, &load_config(&paths))?;
         }
 
         Commands::CheckConfig => {
