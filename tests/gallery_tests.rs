@@ -419,3 +419,20 @@ async fn the_merge_and_the_night_exclude_each_other() {
     t.server.post("/api/gallery/clean").json(&ask).await.assert_status(StatusCode::CONFLICT);
     t.server.post("/api/disconnect").await.assert_status(StatusCode::CONFLICT);
 }
+
+#[test]
+fn a_night_that_ran_out_of_room_is_measured_on_its_raw_part() {
+    let key = tempfile::tempdir().unwrap();
+    let dir = key.path().join("sessions/2027-03-20_21-00");
+    for d in ["RAW", "JPG"] {
+        std::fs::create_dir_all(dir.join(d)).unwrap();
+    }
+    // One photo a minute: RAW for 40 minutes, then small JPEG for an hour
+    for i in 0..100u32 {
+        let (sub, ext, size) = if i < 40 { ("RAW", "dng", 1000) } else { ("JPG", "jpg", 10) };
+        let name = format!("aurora_20270320_{}{:02}00_{:05}.{}", 21 + i / 60, i % 60, i, ext);
+        std::fs::write(dir.join(sub).join(name), vec![0; size]).unwrap();
+    }
+    let rate = aurion::web::gallery::recent_night_rate(key.path()).unwrap();
+    assert!((60_000.0..63_000.0).contains(&rate), "pace of the RAW, not of the end of the night: {rate}");
+}

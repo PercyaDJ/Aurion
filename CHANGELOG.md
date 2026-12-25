@@ -32,6 +32,11 @@
 - Se lance à la demande, hors de la nuit, sur une photo ou sur les 10 plus belles aurores. Le master dark aux mêmes
   réglages est retiré quand il existe. Fonctionne avec toute caméra qui donne des DNG à matrice de Bayer.
 
+**Clé trop petite : les aurores d'abord**
+- Quand la clé se remplit, Aurion garde de quoi enregistrer 3 heures d'aurore en RAW (ou la fin de la nuit si elle est plus
+  courte). Les photos sans aurore passent alors en JPEG. Avant, la nuit s'arrêtait et une aurore tardive était perdue.
+- Aucune photo n'est effacée ni remplacée. Le bilan du matin donne l'heure du changement.
+
 **À faire sur le matériel** : vérifié sur un ciel calculé, jamais sur de vraies aurores. Essai 5 bis de la
 [fiche de janvier](docs/ESSAIS_JANVIER_2027.md).
 

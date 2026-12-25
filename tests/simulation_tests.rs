@@ -219,6 +219,40 @@ async fn full_disk_stops_the_session_safely() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_small_key_keeps_its_room_for_the_raw_of_the_auroras() {
+    // RAW all night fills this key after 1 h 45, when the aurora starts
+    let run = |total: u64| async move {
+        let (night, _) = setup(|c| {
+            c.capture.output_format = OutputFormat::RawDng;
+            c.capture.capture_interval_secs = 30;
+            c.time_range.duration_hours = Some(2.0);
+        });
+        let storage = StorageMock::with_capacity(night.capture.clone(), total);
+        let camera = CameraMock::with_pattern(SkyPattern::Burst { from: 208, to: 228 }).with_dng_output();
+        run_night(&night, camera, storage, clock()).await;
+        let files = images(&night.capture);
+        let logs = night.state.log_buffer.read().await.join("\n");
+        let report = aurion::core::night_report::NightReport::load(&night.state.paths.night_report).unwrap();
+        (files, logs, report)
+    };
+    let (files, logs, report) = run(82_000_000).await;
+    assert_eq!(report.stop, aurion::core::night_report::StopReason::TimeUp, "{:?} {} files", report, files.len());
+    assert_eq!(files.iter().filter(|f| f.ends_with("_AURORA.dng")).count(), 20, "every aurora in RAW");
+    assert!(files.iter().any(|f| f.ends_with(".jpg")) && !files.iter().any(|f| f.ends_with("_AURORA.jpg")));
+    // One photo per frame number, without a gap, and the first ones are still there
+    let numbers: Vec<&str> = files.iter().map(|f| &f[23..28]).collect();
+    assert!(numbers.iter().enumerate().all(|(i, n)| n.parse() == Ok(i)), "no gap, no double");
+    assert!(files[0].ends_with(".dng"));
+    assert_eq!(logs.matches("RAW réservé aux aurores").count(), 1);
+    assert!(report.problems().iter().any(|p| p.contains("seules les aurores ont été gardées en RAW")), "{:?}", report.problems());
+
+    // A key with room for the night: RAW only, nothing to report
+    let (files, _, report) = run(2_000_000_000).await;
+    assert!(files.iter().all(|f| f.ends_with(".dng")));
+    assert_eq!(report.raw_for_auroras_epoch_ms, None);
+}
+
+#[tokio::test(start_paused = true)]
 async fn raw_mode_saves_dng_files() {
     let (night, _) = setup(|c| {
         c.capture.output_format = OutputFormat::RawAndJpg;
