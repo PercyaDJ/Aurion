@@ -915,7 +915,7 @@ fn event_light(e: &serde_json::Value) -> f64 {
 }
 
 #[tokio::test(start_paused = true)]
-async fn aurora_priority_shortens_the_exposure_at_once_then_gives_it_back_slowly() {
+async fn aurora_priority_shortens_the_exposure_then_gives_it_back_without_jumps() {
     use aurion::core::exposure::{AURORA_CEILING_WEAK_US, CEILING_STEP};
     // Dark sky (the exposure climbs to 30 s and the gain to its maximum),
     // an aurora on 80 camera frames, then the dark sky again
@@ -936,9 +936,7 @@ async fn aurora_priority_shortens_the_exposure_at_once_then_gives_it_back_slowly
     // Before the aurora: the long exposure, no ceiling logged
     assert_eq!(shutter(run[first]), 30_000_000);
     assert!(run[..first].iter().all(|e| e["shutter_ceiling_us"].is_null()));
-    // During the aurora: 8 s or less from the very next frame, ceiling and
-    // target logged
-    assert!(shutter(run[first + 1]) <= AURORA_CEILING_WEAK_US, "{}", run[first + 1]);
+    // During the aurora: shortened below 8 s, ceiling and target logged
     let aurora = &run[first + 1..=last];
     assert!(aurora.iter().all(|e| e["aurora_detected"] == true));
     let shortest = aurora.iter().map(|e| shutter(e)).min().unwrap();
@@ -948,12 +946,9 @@ async fn aurora_priority_shortens_the_exposure_at_once_then_gives_it_back_slowly
     // After: back to the long exposure
     assert_eq!(shutter(run.last().unwrap()), 30_000_000, "{}", run.last().unwrap());
     assert!(run.last().unwrap()["shutter_ceiling_us"].is_null());
-    // No other jump: a third of a stop of exposure, the RUN limits of light
+    // Never a jump: a third of a stop of exposure, the RUN limits of light
     // (+3 % / -5 % per frame by default)
-    for (i, w) in run.windows(2).enumerate() {
-        if i == first {
-            continue; // the start of the aurora
-        }
+    for w in run.windows(2) {
         let s = shutter(w[1]) as f64 / shutter(w[0]) as f64;
         assert!((1.0 / CEILING_STEP - 1e-3..=CEILING_STEP + 1e-3).contains(&s), "exposure ×{:.3}: {} -> {}", s, w[0], w[1]);
         let l = event_light(w[1]) / event_light(w[0]);

@@ -1,20 +1,5 @@
 # Journal des versions
 
-## Non publié
-
-**Des aurores nettes dès leur apparition**
-- La pose passe à 8 s ou moins **dès la photo qui suit la détection** (4 s pour une aurore forte). Avant, elle descendait
-  par petits pas : de 6 à 26 photos pour passer de 30 s à 8 s, selon l'ISO de départ (calcul, pas mesure).
-- Au gain maximal, ces photos sont plus sombres d'un coup. C'est voulu : un RAW sombre s'éclaircit, un flou de mouvement
-  ne se rattrape pas.
-- La pose longue ne revient qu'après 60 secondes de pose sans aurore, puis par petits pas. Une aurore qui pulse garde sa
-  pose courte.
-- La détection tient compte de cet assombrissement. Sans cela, elle perdait l'aurore au gain maximal juste après avoir
-  raccourci la pose. Les photos enregistrées ne changent pas.
-
-**À faire sur le matériel** : vérifié sur un ciel calculé, jamais sur de vraies aurores. Essai 5 bis de la
-[fiche de janvier](docs/ESSAIS_JANVIER_2027.md).
-
 ## 1.22.0
 
 **Nouvelle caméra : ZWO ASI585MC** (et les caméras couleur USB de la même marque)

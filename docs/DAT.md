@@ -151,13 +151,11 @@ limitée à +3 % / -5 % de lumière par image en capture (+15 % / -20 % en surve
    lumière linéaire, sans moyenne, avec les limites de surveillance. Le verrou (`lock_in_run`) attend la fin de la
    rampe ; la fin est mémorisée pour la nuit. Sans lieu, rien ne change.
 2. **Priorité aurore** (`aurora_priority`, ignorée si `lock_in_run`) : `aurora_step(force)` déplace un plafond de pose
-   vers sa cible, en une image quand une aurore apparaît, sinon d'au plus `CEILING_STEP` (1/3 IL) par image et après
-   `AURORA_HOLD_US` (60 s de pose) sans aurore : la pose longue sans aurore (`shutter_max_us` borné par
+   d'au plus `CEILING_STEP` (1/3 IL) par image vers sa cible : la pose longue sans aurore (`shutter_max_us` borné par
    la règle NPF de `core::lens`), de `AURORA_CEILING_WEAK_US` (8 s) à `AURORA_CEILING_STRONG_US` (4 s) selon la
    confiance de la détection quand `det.detected` (hystérésis du détecteur, portes Soleil et Lune comprises).
-   Pose et gain s'échangent à lumière égale ; au gain analogique maximal (`MAX_ANALOGUE_ISO`), l'image s'assombrit d'un
-   coup à l'apparition, puis au plus de la limite de vitesse de la phase (`rebalance()`). `detection_gain()` rend cette
-   lumière à la copie analysée par le détecteur, pour qu'il ne perde pas l'aurore.
+   `rebalance()` échange pose contre gain à lumière égale ; au gain analogique maximal (`MAX_ANALOGUE_ISO`), l'image
+   s'assombrit au plus de la limite de vitesse de la phase.
 
 Champs de configuration (`config/aurion.json`, écrits seulement s'ils diffèrent du défaut, donc format inchangé) :
 `exposure.aurora_priority` (défaut `true`) et `time_range.nautical_start` (défaut `false`, départ de la nuit à -6°
