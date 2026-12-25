@@ -38,10 +38,14 @@
 - Aucune photo n'est effacée ni remplacée. Le bilan du matin donne l'heure du changement.
 
 **Préparation de la ZWO ASI294MC** (capteur 4/3", 14 bits)
-- Toute la chaîne est testée avec une caméra simulée à ses dimensions : RAW 14 bits de 23 Mo, gain, mise au point, câble
+- Toute la chaîne est testée avec une caméra simulée à ses dimensions : RAW 14 bits, gain, mise au point, câble
   débranché, coupure de courant puis reprise en RAW. **Aucun essai sur une vraie caméra.**
 - L'accueil prévient que les couleurs du JPEG sont provisoires pour les capteurs jamais mesurés.
 - Fiche, place sur la clé et points à contrôler : [CAMERA_ZWO.md](docs/CAMERA_ZWO.md).
+
+**RAW deux fois plus légers avec une caméra ZWO, sans rien perdre**
+- Les DNG sont compressés sans perte : environ 12 Mo au lieu de 23,5 pour l'ASI294MC (ciels calculés). Chaque pixel revient
+  à l'identique, contrôlé avec LibRaw. Les RAW de la HQ Camera, écrits par le Raspberry Pi, ne changent pas.
 
 **À faire sur le matériel** : vérifié sur un ciel calculé, jamais sur de vraies aurores. Essai 5 bis de la
 [fiche de janvier](docs/ESSAIS_JANVIER_2027.md).

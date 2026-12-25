@@ -133,9 +133,10 @@ fn four_thirds_14_bit_sensor() {
     let mut row = vec![0; 4144];
     dng.read_rows(700, 1, &mut row).unwrap();
     assert!(row.iter().all(|&v| v < 16_384) && row.iter().any(|v| v % 4 != 0), "14 bits utiles");
-    // The size announced before the first photo (`camera::typical_dng_bytes`)
+    // Compressed without loss (the fake sky has little noise: a real one takes more).
+    // The size announced before the first photo is the uncompressed one: the worst case
     let size = std::fs::metadata(c.path("photo.dng")).unwrap().len();
-    assert!((4144 * 2822 * 2..4144 * 2822 * 2 + 200_000).contains(&size), "{} octets", size);
+    assert!(size < 4144 * 2822 * 2 * 2 / 3, "{} octets", size);
 
     // Night (RAW only: half size JPEG) and focus
     ok(&c.shoot("--shutter 100000 --gain 8.0 --raw --width 1920 --height 1440"));

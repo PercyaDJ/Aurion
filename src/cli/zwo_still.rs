@@ -270,6 +270,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
             white_level: white,
             rows_per_strip: r.height as u32,
             big_endian: false,
+            compressed: true,
         };
         let path = o.output.with_extension("dng");
         std::fs::File::create(&path)

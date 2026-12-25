@@ -264,7 +264,8 @@ pub fn merge(reference: &Path, neighbours: &[Neighbour], dark: Option<&[u16]>, o
     // nothing visible (`layout::remove_partial_files`)
     let tmp = out.with_file_name(format!(".{}.part", out.file_name().unwrap_or_default().to_string_lossy()));
     let written = (|| {
-        std::fs::copy(reference, &tmp).map_err(|e| e.to_string())?;
+        // Where the rows go: not the same place as in a compressed reference
+        let target = crate::core::dng::copy_editable(reference, &tmp).map_err(|e| e.to_string())?;
         let mut file = std::fs::OpenOptions::new().write(true).open(&tmp).map_err(|e| e.to_string())?;
         let (mut gain, mut kept) = (0f64, 0u64);
         let white = info.white_level.unwrap_or(u16::MAX as u32).min(u16::MAX as u32) as f32;
@@ -322,7 +323,7 @@ pub fn merge(reference: &Path, neighbours: &[Neighbour], dark: Option<&[u16]>, o
                     }
                 }
             }
-            info.write_rows(&mut file, top as u32 * 2, &px).map_err(|e| e.to_string())?;
+            target.write_rows(&mut file, top as u32 * 2, &px).map_err(|e| e.to_string())?;
             top = bottom;
             progress(top as u32, ch as u32);
         }
@@ -496,7 +497,7 @@ mod tests {
     #[test]
     fn noise_goes_down_and_moving_rays_stay_sharp() {
         // HQ Camera, then another sensor: 14 bits, other levels and colours
-        let other = DngLayout { cfa_pattern: [2, 1, 1, 0], black_level: [512.0; 4], white_level: 16383, rows_per_strip: 7, big_endian: true };
+        let other = DngLayout { cfa_pattern: [2, 1, 1, 0], black_level: [512.0; 4], white_level: 16383, rows_per_strip: 7, big_endian: true, compressed: false };
         for (opt, read) in [(DngLayout::default(), 12.0), (other, 5.0)] {
             let n = night(9, &opt, read, 0.0);
             let out = n.dir.path().join("out.dng");
