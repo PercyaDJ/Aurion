@@ -674,40 +674,51 @@ fn night_log(raw_dir: &Path) -> std::collections::HashMap<u64, SessionEvent> {
         .collect()
 }
 
-/// A photo, then those taken around it in the same folder.
+/// A photo, then those taken around it: in its folder, then in `also`, where
+/// the others stay once the sorting has moved the chosen ones.
 /// The settings come from the log of the night, or from the DNG itself when
 /// the photos were copied without it.
-fn around(photo: &Path) -> (Vec<Shot>, DarkKey) {
+fn around(photo: &Path, also: Option<&Path>) -> (Vec<Shot>, DarkKey) {
     let raw_dir = photo.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let name = file_name(photo);
-    let log = night_log(raw_dir);
-    let settings = |file: &str| -> Option<(u32, u64, DarkKey)> {
+    let dirs: Vec<&Path> = std::iter::once(raw_dir).chain(also).collect();
+    let log: std::collections::HashMap<_, _> = dirs.iter().flat_map(|d| night_log(d)).collect();
+    let settings = |dir: &Path, file: &str| -> Option<(u32, u64, DarkKey)> {
         if let Some(ev) = layout::parse_frame_number(file).and_then(|n| log.get(&n)) {
             // Really applied, when the camera says it
             let iso = ev.analogue_gain.map_or(ev.iso, |g| (g * 100.0).round() as u32);
             let key = DarkKey { iso: ev.iso, shutter_us: ev.exposure_us, temp_c: ev.sensor_temp_c };
             return Some((iso, ev.exposure_applied_us.unwrap_or(ev.exposure_us), key));
         }
-        let (iso, shutter_us) = crate::core::dng::exposure_settings(&raw_dir.join(file))?;
+        let (iso, shutter_us) = crate::core::dng::exposure_settings(&dir.join(file))?;
         Some((iso, shutter_us, DarkKey { iso, shutter_us, temp_c: None }))
     };
     let seconds = |file: &str| layout::parse_image_timestamp(file).map(|t| t.duration_since(crate::core::time::CivilDateTime::MIN).as_secs());
-    let (iso, shutter_us, dark) = settings(&name).unwrap_or((0, 0, DarkKey { iso: 0, shutter_us: 0, temp_c: None }));
+    let (iso, shutter_us, dark) = settings(raw_dir, &name).unwrap_or((0, 0, DarkKey { iso: 0, shutter_us: 0, temp_c: None }));
     let at = seconds(&name);
     let mut shots = vec![Shot { path: photo.to_path_buf(), at: at.unwrap_or(0), iso, shutter_us }];
     // Without a time in its name, a photo stands alone
     let Some(at) = at else { return (shots, dark) };
-    for file in names_in(raw_dir) {
-        let Some(t) = seconds(&file).filter(|t| layout::is_raw(&file) && file != name && (t - at).abs() <= MAX_GAP_SECS) else { continue };
-        if let Some((iso, shutter_us, _)) = settings(&file) {
-            shots.push(Shot { path: raw_dir.join(file), at: t, iso, shutter_us });
+    // A photo present in both folders counts once
+    let mut seen = std::collections::HashSet::from([name]);
+    for dir in dirs {
+        for file in names_in(dir) {
+            let Some(t) = seconds(&file).filter(|t| layout::is_raw(&file) && (t - at).abs() <= MAX_GAP_SECS) else { continue };
+            if !seen.insert(file.clone()) {
+                continue;
+            }
+            if let Some((iso, shutter_us, _)) = settings(dir, &file) {
+                shots.push(Shot { path: dir.join(file), at: t, iso, shutter_us });
+            }
         }
     }
     (shots, dark)
 }
 
-/// Where the darks are and where the result goes.
+/// Where the other photos and the darks are, and where the result goes.
 pub struct Places<'a> {
+    /// Other folder that holds photos of the same night.
+    pub also: Option<&'a Path>,
     pub master_dir: &'a Path,
     pub out_dir: &'a Path,
     /// In the name of the result, followed by the number of photos.
@@ -716,13 +727,13 @@ pub struct Places<'a> {
     pub redo: bool,
 }
 
-/// Merge one RAW with those of the same folder taken around it. Blocking.
+/// Merge one RAW with those taken around it. Blocking.
 pub fn clean_raw(photo: &Path, places: &Places, options: Options, shelf: &mut DarkShelf, cache: Option<&mut Cache>, progress: impl FnMut(u32, u32)) -> Result<CleanPhoto, String> {
     let start = format!("{}{}", photo.file_stem().unwrap_or_default().to_string_lossy(), places.tag);
     if let Some(f) = names_in(places.out_dir).into_iter().find(|f| !places.redo && f.starts_with(&start) && layout::is_raw(f)) {
         return Ok(CleanPhoto { filename: f, dark: None, stats: None });
     }
-    let (shots, key) = around(photo);
+    let (shots, key) = around(photo, places.also);
     let near = neighbours(&shots, 0);
     if near.is_empty() && options.denoise.is_none() {
         return Err("aucun autre RAW aux mêmes réglages dans les 90 secondes autour".into());
@@ -745,7 +756,7 @@ pub fn clean_photo(night_dir: &Path, name: &str, progress: impl FnMut(u32, u32))
     let number = layout::parse_frame_number(name).ok_or("nom de photo inconnu")?;
     let raw_dir = night_dir.join(RAW_DIR);
     let raw = names_in(&raw_dir).into_iter().find(|f| layout::is_raw(f) && layout::parse_frame_number(f) == Some(number)).ok_or("pas de RAW pour cette photo")?;
-    let places = Places { master_dir: &night_dir.join("../../darks/master"), out_dir: &night_dir.join(CLEAN_DIR), tag: CLEAN_TAG, redo: false };
+    let places = Places { also: None, master_dir: &night_dir.join("../../darks/master"), out_dir: &night_dir.join(CLEAN_DIR), tag: CLEAN_TAG, redo: false };
     clean_raw(&raw_dir.join(raw), &places, Options::camera(), &mut DarkShelf::default(), None, progress)
 }
 

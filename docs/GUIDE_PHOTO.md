@@ -147,11 +147,11 @@ Sur un petit capteur dans le noir, le nettoyage complet emporte une partie du d�
 **La commande** (Windows, Linux ou Mac, sans carte graphique) :
 
 ```
-aurion-photo RAW\aurora_….dng [autres photos] [--sortie DOSSIER] [--force 0..100] [--darks DOSSIER] [--refaire] [--json]
+aurion-photo RAW\aurora_….dng [autres photos] [--voisines DOSSIER] [--sortie DOSSIER] [--force 0..100] [--darks DOSSIER] [--refaire] [--json]
 ```
 
-- Les photos voisines doivent être dans le même dossier, avec leur nom d'origine : 90 secondes d'écart au plus, mêmes
-  réglages à 15 % près. Une photo seule est nettoyée aussi, avec un résultat moins bon.
+- Les photos voisines sont cherchées dans le même dossier, et dans celui de `--voisines` si le tri a déplacé les photos
+  choisies. Elles gardent leur nom d'origine : 90 secondes d'écart au plus, mêmes réglages à 15 % près. Une photo seule est nettoyée aussi, avec un résultat moins bon.
 - `--force` : 100 par défaut, 70 garde plus de grain et de détail, 0 combine seulement.
 - `--json` : une ligne par photo, pour un autre logiciel. Code de sortie 1 si une photo a échoué.
 - Pour une image de l'ASI294MC : environ 40 secondes et 600 Mo de mémoire avec 4 cœurs (machine de test, pas un PC réel).

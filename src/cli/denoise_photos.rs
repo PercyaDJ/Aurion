@@ -1,7 +1,7 @@
 //! `aurion-photo`: remove the noise of chosen RAW photos on a computer, once
 //! the sorting is done. A plain command, for a person or for another program
-//! (`--json`): RAW in, RAW out. The photos of the same folder taken around
-//! the chosen one help, chosen or not. The originals are only read.
+//! (`--json`): RAW in, RAW out. The photos taken around the chosen one
+//! help, chosen or not (same folder, or `--voisines`). The originals are only read.
 
 use std::path::{Path, PathBuf};
 
@@ -14,6 +14,9 @@ pub struct Args {
     /// Photos choisies (DNG d'Aurion). Les DNG voisins du même dossier servent aussi
     #[arg(required = true)]
     pub photos: Vec<PathBuf>,
+    /// Autre dossier où chercher les photos voisines, si le tri a déplacé les photos choisies
+    #[arg(long, value_parser = existing_dir)]
+    pub voisines: Option<PathBuf>,
     /// Dossier des résultats (sinon : DEBRUITE, à côté du dossier RAW)
     #[arg(long)]
     pub sortie: Option<PathBuf>,
@@ -34,6 +37,10 @@ pub struct Args {
     pub json: bool,
 }
 
+fn existing_dir(s: &str) -> Result<PathBuf, String> {
+    Some(PathBuf::from(s)).filter(|p| p.is_dir()).ok_or_else(|| "ce dossier n'existe pas".into())
+}
+
 /// Folder of a night: above `RAW/`, or the folder of the photo.
 fn night_of(photo: &Path) -> PathBuf {
     let dir = photo.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
@@ -51,7 +58,7 @@ pub fn run(args: &Args) -> usize {
         let night = night_of(photo);
         let out_dir = args.sortie.clone().unwrap_or_else(|| night.join(COMPUTER_DIR));
         let master_dir = args.darks.clone().unwrap_or_else(|| night.join("../../darks/master"));
-        let places = Places { master_dir: &master_dir, out_dir: &out_dir, tag: COMPUTER_TAG, redo: args.refaire };
+        let places = Places { also: args.voisines.as_deref(), master_dir: &master_dir, out_dir: &out_dir, tag: COMPUTER_TAG, redo: args.refaire };
         let result = clean_raw(photo, &places, options, &mut shelf, Some(&mut cache), |_, _| {});
         let seconds = start.elapsed().as_secs_f64();
         failed += result.is_err() as usize;
@@ -131,6 +138,21 @@ mod tests {
         assert_eq!(std::fs::read(&out).unwrap(), b"mine");
         assert_eq!(run(&args(&photos[1], &["--refaire"])), 0);
         assert!(spread(&out) < 2.0);
+    }
+
+    #[test]
+    fn a_photo_moved_by_the_sorting_finds_its_neighbours() {
+        let t = tempfile::tempdir().unwrap();
+        let photos = folder(&t.path().join("01/RAW"));
+        let chosen = t.path().join("02");
+        std::fs::create_dir(&chosen).unwrap();
+        let moved = |p: &Path| chosen.join(p.file_name().unwrap());
+        std::fs::rename(&photos[1], moved(&photos[1])).unwrap();
+        // One neighbour in both folders: counted once
+        std::fs::copy(&photos[0], moved(&photos[0])).unwrap();
+        assert_eq!(run(&args(&moved(&photos[1]), &["--voisines", photos[0].parent().unwrap().to_str().unwrap()])), 0);
+        assert!(chosen.join("DEBRUITE/aurora_20270320_213012_00001_DEBRUITE3.dng").exists());
+        assert!(Args::try_parse_from(["aurion-photo", "a.dng", "--voisines", "/nowhere"]).is_err());
     }
 
     #[test]
