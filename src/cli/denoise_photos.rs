@@ -95,7 +95,7 @@ mod tests {
     fn folder(dir: &Path) -> Vec<PathBuf> {
         std::fs::create_dir_all(dir).unwrap();
         let mut rng = crate::core::denoise::XorShift::new(4);
-        let camera = DngCamera { make: "ZWO".into(), model: "ASI294MC".into(), date_time: "2027:03:20 21:30:00".into(), exposure_us: 4_000_000, iso: 800, color_matrix: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0], neutral: [0.5, 1.0, 0.6] };
+        let camera = DngCamera { make: "ZWO".into(), model: "ASI294MC".into(), date_time: "2027:03:20 21:30:00".into(), utc_offset: "+01:00".into(), exposure_us: 4_000_000, iso: 800, color_matrix: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0], neutral: [0.5, 1.0, 0.6] };
         [0, 12, 24, 36]
             .iter()
             .enumerate()

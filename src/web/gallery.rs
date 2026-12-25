@@ -429,7 +429,7 @@ pub struct SessionInfo {
     pub has_log: bool,
 }
 
-fn compute_sessions(mount: &FsPath) -> Vec<SessionInfo> {
+pub fn compute_sessions(mount: &FsPath) -> Vec<SessionInfo> {
     let mut sessions: Vec<SessionInfo> = images_by_session(mount)
         .into_iter()
         .map(|(name, files)| {

@@ -564,7 +564,7 @@
             const fmt = document.getElementById('nightFormat').value;
             const when = len === 'range' ? document.getElementById('nightLength').selectedOptions[0].textContent.toLowerCase()
                 : `pendant ${len} heures`;
-            if (!confirm(`Lancer la nuit ${when} ?\n\nLe Wi-Fi Aurion va se couper. La caméra travaille seule puis s'éteint.`)) return;
+            if (!confirm(`Lancer la nuit ${when} ?\n\nLe Wi-Fi Aurion va se couper. La caméra travaille seule puis s'éteint. Vous pourrez alors retirer la clé sans risque.`)) return;
             const btn = document.getElementById('startNightBtn');
             btn.disabled = true;
             btn.dataset.pending = '1';
