@@ -11,7 +11,7 @@
 set -euo pipefail
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 ICI="$REPO/tests/banc"
-SCENARIOS=(nuit coupure gel maj pleine wifi expedition asi)
+SCENARIOS=(nuit coupure gel maj pleine wifi expedition asi asi_coupure)
 [[ $# -gt 0 ]] && SCENARIOS=("$@")
 W=$(mktemp -d)
 IMAGE=aurion-banc
@@ -70,8 +70,8 @@ if [[ "$(stat -fc %T /sys/fs/cgroup)" != cgroup2fs ]]; then
 fi
 
 # ─── Outils des scénarios (S = nom, C = conteneur) ───────────
-ok()   { printf '  ok   %-8s %s\n' "$S" "$*"; }
-rate() { printf '  ÉCHEC %-7s %s\n' "$S" "$*"; journal >"$W/$S.journal" 2>&1 || true; tail -n 25 "$W/$S.journal" | sed "s/^/        $S | /"; exit 1; }
+ok()   { printf '  ok   %-12s %s\n' "$S" "$*"; }
+rate() { printf '  ÉCHEC %-11s %s\n' "$S" "$*"; journal >"$W/$S.journal" 2>&1 || true; tail -n 25 "$W/$S.journal" | sed "s/^/        $S | /"; exit 1; }
 journal() { docker cp -q "$C:/banc/journal.txt" "$W/$S.brut" && grep -vE "INFO aurion::(core::orchestrator: Orchestrator: (\\[|save_frame)|adapters::rpi::camera)" "$W/$S.brut"; }
 dans() { docker exec "$C" bash -c "$1"; }
 api()  { dans "curl -fsS -m 20 $2 http://127.0.0.1:8080/api/$1"; }
@@ -91,14 +91,14 @@ eteint() { # attendre l'extinction demandée par Aurion
   done
   rate "extinction du Pi"
 }
-demarrer() { # <paquet>
+demarrer() { # <paquet> ; CLE : taille de la clé
   docker run -d --name "$C" --user root --privileged "${CG[@]}" --tmpfs /run --tmpfs /tmp:exec "$IMAGE" >/dev/null
   local _; for _ in $(seq 30); do dans 'systemctl show-environment' >/dev/null 2>&1 && break; sleep 1; done
   # Journal gardé hors de systemd : lisible même Pi éteint
   dans 'mkdir -p /etc/systemd/journald.conf.d; printf "[Journal]\nStorage=persistent\n" >/etc/systemd/journald.conf.d/banc.conf
         printf "[Unit]\nDescription=Journal du banc\n[Service]\nExecStart=/bin/sh -c \"exec journalctl -f -n all -o short-iso -u aurion -u aurion-rollback >>/banc/journal.txt\"\n[Install]\nWantedBy=multi-user.target\n" >/etc/systemd/system/banc-journal.service
         systemctl daemon-reload; systemctl restart systemd-journald; systemctl enable -q --now banc-journal
-        truncate -s 300M /banc/cle.img && mkfs.ext4 -q -E root_owner=$(id -u pi):$(id -g pi) /banc/cle.img && touch /banc/cle-branchee' \
+        truncate -s '"${CLE:-300M}"' /banc/cle.img && mkfs.ext4 -q -E root_owner=$(id -u pi):$(id -g pi) /banc/cle.img && touch /banc/cle-branchee' \
     || rate "préparation du conteneur"
   docker cp -q "$W/$1" "$C:/banc/paquet"
   dans 'chown -R root:root /banc/paquet; /banc/paquet/install.sh --user pi --no-packages --no-hardening --no-power-saving --default-wifi-password --no-start >/banc/install.txt 2>&1 || { cat /banc/install.txt; exit 1; }
@@ -107,8 +107,8 @@ demarrer() { # <paquet>
   attendre 30 "Wi-Fi Aurion actif" "test -e /run/faux-ap"
   attendre 40 "clé montée" "mountpoint -q /mnt/capture"
 }
-regler() { # <heures> : poses d'une seconde, JPEG
-  dans "curl -fsS http://127.0.0.1:8080/api/config | jq '.exposure.shutter_min_us=1000000 | .exposure.shutter_max_us=1000000 | .capture.output_format=\"Jpg\" | .time_range.duration_hours=$1' >/tmp/c.json
+regler() { # <heures> [format] : poses d'une seconde, JPEG par défaut
+  dans "curl -fsS http://127.0.0.1:8080/api/config | jq '.exposure.shutter_min_us=1000000 | .exposure.shutter_max_us=1000000 | .capture.output_format=\"${2:-Jpg}\" | .time_range.duration_hours=$1' >/tmp/c.json
         curl -fsS -X POST -H 'Content-Type: application/json' -d @/tmp/c.json http://127.0.0.1:8080/api/config" >/dev/null || rate "réglages enregistrés"
 }
 lancer_nuit() {
@@ -149,19 +149,23 @@ scenario_nuit() {
   verifier "nuit finie : pas de reprise" 'test ! -e /opt/aurion/config/night.json'
 }
 
-# Caméra USB ZWO à la place de la caméra à nappe, débranchée en pleine nuit
-scenario_asi() {
-  demarrer neuf
-  dans 'mkdir -p /banc/asi /banc/usb/2-1; echo 03c3 >/banc/usb/2-1/idVendor; echo ASI585MC >/banc/usb/2-1/product
+camera_usb() { # caméra USB ZWO ASI294MC (simulée) à la place de la caméra à nappe
+  dans 'mkdir -p /banc/asi /banc/usb/2-1; echo 03c3 >/banc/usb/2-1/idVendor; echo ASI294MC >/banc/usb/2-1/product; touch /banc/asi/imx294
         mkdir -p /etc/systemd/system/aurion.service.d
         printf "[Service]\nEnvironment=AURION_USB_DIR=/banc/usb AURION_FAUX_ASI=/banc/asi\n" >/etc/systemd/system/aurion.service.d/banc.conf
         systemctl daemon-reload; systemctl restart aurion'
-  attendre 60 "caméra USB reconnue" 'curl -fsS http://127.0.0.1:8080/api/preflight | grep -q "Caméra ZWO ASI585MC détectée"'
+  attendre 60 "caméra USB reconnue" 'curl -fsS http://127.0.0.1:8080/api/preflight | grep -q "Caméra ZWO ASI294MC détectée"'
+}
+
+# Caméra USB débranchée en pleine nuit
+scenario_asi() {
+  demarrer neuf
+  camera_usb
   verifier "aperçu par la caméra USB" 'curl -fsS -m 60 -X POST http://127.0.0.1:8080/api/preview/capture -o /dev/null'
   regler 0.07
   lancer_nuit
   verifier "caméra gardée ouverte, poses enchaînées" 'pgrep -f "aurion-asi serve"'
-  verifier "photos prises par la caméra USB" 'grep -qa "ZWO ASI585MC" $(ls /mnt/capture/sessions/*/JPG/*.jpg | head -1)'
+  verifier "photos prises par la caméra USB" 'grep -qa "ZWO ASI294MC" $(ls /mnt/capture/sessions/*/JPG/*.jpg | head -1)'
   dans 'touch /banc/asi/absente'
   attendre 40 "câble débranché : le journal dit quoi faire" 'grep -q "La caméra USB ne répond pas" /banc/journal.txt'
   sleep 10
@@ -170,6 +174,24 @@ scenario_asi() {
   attendre 90 "câble rebranché : les photos reprennent" "test \$(find /mnt/capture/sessions -path '*/JPG/*.jpg' | wc -l) -gt $((avant + 3))"
   verifier "un seul programme tient la caméra" 'test $(pgrep -c aurion-asi) -le 1'
   eteint 300
+}
+
+# Caméra USB en RAW, alimentation coupée en pleine nuit : reprise sans téléphone
+scenario_asi_coupure() {
+  CLE=4G demarrer neuf
+  camera_usb
+  regler 0.5 RawAndJpg
+  lancer_nuit
+  docker kill "$C" >/dev/null; docker start "$C" >/dev/null
+  attendre 90 "rallumé après la coupure" "curl -fsS http://127.0.0.1:8080/api/status"
+  attendre 40 "clé remontée" "mountpoint -q /mnt/capture"
+  # 4144 x 2822 pixels de 2 octets : un RAW plus petit est tronqué
+  verifier "aucun RAW tronqué" 'n=0; for f in $(find /mnt/capture/sessions -name "*.dng"); do n=$((n + 1)); test $(stat -c %s "$f") -ge 23389000 || exit 1; done; test $n -ge 4'
+  local avant; avant=$(photos)
+  attendre 420 "la nuit reprend seule avec la caméra USB (5 min)" "test \$(find /mnt/capture/sessions -path '*/JPG/*.jpg' | wc -l) -gt $((avant + 3))"
+  [[ "$(nuits)" == 1 ]] && ok "même dossier de nuit" || rate "même dossier de nuit"
+  verifier "les RAW reprennent aussi" "test \$(find /mnt/capture/sessions -name '*.dng' | wc -l) -gt $((avant + 1))"
+  verifier "aucun numéro de photo en double" 'cd /mnt/capture/sessions/*/JPG && test -z "$(ls | grep -oE "_[0-9]{5}[._]" | sort | uniq -d)"'
 }
 
 # Alimentation coupée en pleine nuit, puis rallumage sans téléphone

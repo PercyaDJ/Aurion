@@ -115,6 +115,36 @@ fn square_sensor() {
     assert_eq!((i.width, i.height), (3552, 3552));
 }
 
+/// ASI294MC: 4/3" sensor, 14 bits. Nothing of the finer converter is lost.
+#[test]
+fn four_thirds_14_bit_sensor() {
+    let c = Camera::new(&["imx294"]);
+    // ISO 400 is exactly the gain that turns the low noise mode on (ZWO manual: 120)
+    ok(&c.shoot("--shutter 500000 --gain 4.0 --raw --thumb 320:240:90"));
+    let jpg = std::fs::read(c.path("photo.jpg")).unwrap();
+    assert_eq!(image::load_from_memory(&jpg).unwrap().to_rgb8().dimensions(), (4144, 2822));
+    let m = aurion::core::rpicam_metadata::read(&c.path("photo.json"));
+    assert!((m.analogue_gain.unwrap() - 10f64.powf(120.0 / 200.0)).abs() < 1e-3);
+
+    let mut dng = DngReader::open(&c.path("photo.dng")).unwrap();
+    let i = dng.info().clone();
+    assert_eq!((i.width, i.height, i.white_level), (4144, 2822, Some(16_383)));
+    assert!((i.black_level[0] - 800.0).abs() < 1.0, "niveau de noir {:?}", i.black_level);
+    let mut row = vec![0; 4144];
+    dng.read_rows(700, 1, &mut row).unwrap();
+    assert!(row.iter().all(|&v| v < 16_384) && row.iter().any(|v| v % 4 != 0), "14 bits utiles");
+    // The size announced before the first photo (`camera::typical_dng_bytes`)
+    let size = std::fs::metadata(c.path("photo.dng")).unwrap().len();
+    assert!((4144 * 2822 * 2..4144 * 2822 * 2 + 200_000).contains(&size), "{} octets", size);
+
+    // Night (RAW only: half size JPEG) and focus
+    ok(&c.shoot("--shutter 100000 --gain 8.0 --raw --width 1920 --height 1440"));
+    let size = |c: &Camera| image::open(c.path("photo.jpg")).unwrap().to_rgb8().dimensions();
+    assert_eq!(size(&c), (2072, 1411));
+    ok(&c.shoot("--shutter 100000 --gain 16.0 --roi 0.4,0.4,0.2,0.2 --width 812 --height 608"));
+    assert_eq!(size(&c), (824, 564));
+}
+
 #[test]
 fn a_reset_that_fails_says_so() {
     let o = Command::new(native().join("aurion-asi")).args(["reset", "999", "999"]).output().unwrap();

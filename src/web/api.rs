@@ -387,8 +387,11 @@ pub fn zwo_check(camera: Option<&crate::camera::ZwoCamera>) -> Check {
             "Elle est sur un port USB 2 : chaque photo met plus longtemps à arriver. Utilisez un port USB bleu (USB 3) \
              du Raspberry Pi, et le câble fourni avec la caméra.");
     }
-    check("camera", "ok", title, format!("Caméra USB, {} x {} pixels de {} µm.", z.sensor_width, z.sensor_height,
-        z.pixel_um.to_string().replace('.', ",")))
+    let colours = if crate::core::develop::colours_known(&z.name) { "" } else {
+        " Couleurs du JPEG provisoires : jamais mesurées pour ce capteur. Le RAW garde tout."
+    };
+    check("camera", "ok", title, format!("Caméra USB, {} x {} pixels de {} µm.{}", z.sensor_width, z.sensor_height,
+        z.pixel_um.to_string().replace('.', ","), colours))
 }
 
 /// Raspberry Pi the camera runs on: the accepted boards are those of
@@ -2016,6 +2019,9 @@ mod tests {
             name: "ZWO ASI585MC".into(), sensor_width: 3840, sensor_height: 2160, color, bayer: 0, pixel_um: 2.9, bits: 12, usb3,
         };
         assert_eq!(zwo_check(Some(&z(true, true))).level, "ok");
+        assert!(!zwo_check(Some(&z(true, true))).detail.contains("provisoires"));
+        let big = crate::camera::ZwoCamera { name: "ZWO ASI294MC".into(), ..z(true, true) };
+        assert!(zwo_check(Some(&big)).detail.contains("provisoires"));
         assert_eq!(zwo_check(Some(&z(true, false))).level, "warn");
         assert_eq!(zwo_check(Some(&z(false, true))).level, "error");
         assert_eq!(zwo_check(None).level, "error");
