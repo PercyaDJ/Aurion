@@ -194,12 +194,28 @@ pub fn clear_capacity_cache() {
     }
 }
 
+/// On a key that filled up, the photos without aurora are JPEG from some
+/// point on: the pace of a night in RAW is measured before it.
+fn before_raw_ran_out(mut files: Vec<ImageFile>) -> Vec<ImageFile> {
+    let with_raw: std::collections::BTreeSet<u64> =
+        files.iter().filter(|f| layout::is_raw(&f.info.filename)).filter_map(|f| parse_frame_number(&f.info.filename)).collect();
+    let numbers: std::collections::BTreeSet<u64> = files.iter().filter_map(|f| parse_frame_number(&f.info.filename)).collect();
+    match numbers.iter().position(|n| !with_raw.contains(n)) {
+        Some(i) if i >= 20 => {
+            let first = *numbers.iter().nth(i).expect("position found");
+            files.retain(|f| parse_frame_number(&f.info.filename).is_some_and(|n| n < first));
+            files
+        }
+        _ => files,
+    }
+}
+
 /// Bytes written per hour during the most recent night that lasted at least
 /// 15 min with 20 images or more: the most honest capacity estimate, since
 /// it includes the real exposure times, pauses and file sizes.
 pub fn recent_night_rate(mount: &FsPath) -> Option<f64> {
     for s in session_names(mount).into_iter().rev() {
-        let files = camera_images(mount, &s);
+        let files = before_raw_ran_out(camera_images(mount, &s));
         let stamps: Vec<CivilDateTime> = files.iter().filter_map(|f| parse_image_timestamp(&f.info.filename)).collect();
         let (Some(a), Some(b)) = (stamps.iter().min(), stamps.iter().max()) else { continue };
         let hours = b.duration_since(*a).as_secs() as f64 / 3600.0;

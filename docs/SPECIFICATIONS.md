@@ -46,7 +46,7 @@ Version couverte : **1.13.0**. Ce document décrit **ce que fait** Aurion (le co
 | F19 | Mode simple / expert | menu réduit par défaut ; « Mode expert » affiche réglages fins, presets, stockage ; mémorisé sur le téléphone | e2e « menu » |
 | F20 | Mise à jour | depuis l'interface, fichier binaire contrôlé, refusée pendant la nuit, retour arrière possible | sécurité OTA |
 | F21 | Extinction | bouton « Éteindre Aurion » ; extinction propre | api_tests |
-| F22 | Clé pleine | la nuit s'arrête proprement sous le seuil critique (5 % ou 50 Mo libres) ; aucune photo effacée automatiquement | simulation « disque plein » |
+| F22 | Clé pleine | en RAW toute la nuit, la place de 3 h d'aurore est gardée : les photos sans aurore passent en JPEG avant (`a_small_key_keeps_its_room_for_the_raw_of_the_auroras`) ; la nuit s'arrête proprement sous le seuil critique (5 % ou 50 Mo libres) ; aucune photo effacée automatiquement | simulation « disque plein » |
 | F23 | Un dossier par nuit | `sessions/<nuit>/RAW`, `JPG`, `thumbs`, journaux ; ZIP d'une nuit organisé de même ; anciennes photos (racine) toujours visibles | `each_night_has_its_folder_*`, `night_folders_*` |
 | F24 | Index des aurores | `aurores.csv` en fin de nuit : une ligne par image avec aurore, de la plus forte à la plus faible, avec noms JPG et RAW | `aurora_index_lists_strongest_first` |
 | F25 | JPG + RAW des aurores | JPEG toute la nuit ; RAW à partir de la première détection et jusqu'à 10 min après la dernière ; chaque RAW a son JPEG de même nom | `raw_only_during_auroras_saves_the_key` |

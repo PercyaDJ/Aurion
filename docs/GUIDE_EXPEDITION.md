@@ -85,7 +85,7 @@ clé ou disque USB de 512 Go conseillé. En mode *Aurores seulement*, l'enregist
 aurore confirmée (puis continue jusqu'à la fin de la nuit) : rien n'est écrit les nuits sans aurore.
 
 Dès la première nuit, l'accueil calcule l'autonomie de la clé **sur le débit réel** de la dernière nuit (tailles et
-cadence mesurées), en heures et en nuits. Quand la clé est pleine, la nuit s'arrête proprement : aucune photo n'est
+cadence mesurées), en heures et en nuits. Quand la clé se remplit, Aurion garde la place de 3 heures d'aurore en RAW et passe les autres photos en JPEG. Quand elle est vraiment pleine, la nuit s'arrête proprement : aucune photo n'est
 jamais effacée automatiquement.
 
 Pour espacer les photos (moins de fichiers), *Réglages photo*, **Pause entre deux photos**. D'autres formats
