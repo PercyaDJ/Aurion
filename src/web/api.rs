@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::core::dark_reminder::DarkReminder;
 use crate::core::config::{AppConfig, Preset, DEFAULT_WIFI_PASSWORD, PASSWORD_MASK};
 use crate::core::models::Phase;
-use crate::core::night_report::{NightReport, ReportView};
+use crate::core::night_report::{NightPace, NightReport, ReportView};
 use crate::core::validate;
 use crate::web::AppState;
 
@@ -458,7 +458,9 @@ pub async fn get_preflight(State(state): State<AppState>) -> Json<Preflight> {
     // USB key and capacity
     let health = crate::sys::storage_health(&mount);
     let usb_ok = health.writable && (health.is_mountpoint || !cfg!(feature = "rpi"));
-    let planned = planned_hours(&config);
+    let planned = crate::core::night::sun_night(&crate::core::time::now_local(), &config)
+        .map(|(a, b)| crate::core::time::secs_between(&a, &b) as f64 / 3600.0)
+        .unwrap_or_else(|| planned_hours(&config));
     let mut capacity = None;
     if !usb_ok {
         let plugged = crate::sys::usb_disks();
@@ -479,7 +481,9 @@ pub async fn get_preflight(State(state): State<AppState>) -> Json<Preflight> {
         let (images, rate) = tokio::task::spawn_blocking(move || crate::web::gallery::capacity_inputs(&m))
             .await
             .unwrap_or_default();
-        // Measured throughput of the last night first, model otherwise
+        // Measured throughput of the last night first (on this key, else the
+        // one noted on the SD card: two keys used in turn), model otherwise
+        let rate = rate.or_else(|| NightPace::load(&state.paths.night_pace, config.capture.output_format));
         let hours = match rate {
             Some(bytes_per_hour) if bytes_per_hour > 0.0 => round1(usable as f64 / bytes_per_hour),
             _ => capacity_hours(&config, usable, bytes_per_capture(&config, &images), measured_capture_secs(&state, &config)),
@@ -491,7 +495,7 @@ pub async fn get_preflight(State(state): State<AppState>) -> Json<Preflight> {
                 "La nuit s'arrêterait aussitôt. Videz la clé (Photos) ou branchez-en une autre."));
         } else if hours < planned {
             checks.push(check("usb", "warn", format!("Place limitée : environ {} de capture", fmt_hours(hours)),
-                format!("{:.0} Go libres pour une nuit prévue de {}. {}Libérez de la place (Photos) ou espacez les prises.", free_gb, fmt_hours(planned),
+                format!("{:.0} Go libres pour une nuit prévue de {}. {}Mettez l'autre clé, ou supprimez une nuit déjà copiée (Photos).", free_gb, fmt_hours(planned),
                     if matches!(config.capture.output_format, crate::core::models::OutputFormat::RawDng | crate::core::models::OutputFormat::RawAndJpg) {
                         "Vers la fin, seules les aurores seront gardées en RAW, le reste en JPEG. "
                     } else { "" })));

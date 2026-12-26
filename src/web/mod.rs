@@ -48,6 +48,8 @@ pub struct Paths {
     pub dark_reminder: PathBuf,
     /// How the last night went (home screen report).
     pub night_report: PathBuf,
+    /// Bytes written per hour by the last night: the other key does not know it.
+    pub night_pace: PathBuf,
     /// Results of the built-in check and of the wake-up test.
     pub selftest: PathBuf,
     /// Wake-up test in progress (Raspberry Pi 5), verdict at the next boot.
@@ -65,6 +67,7 @@ impl Paths {
             night_marker: config_dir.join("night.json"),
             dark_reminder: config_dir.join("dark_reminder.json"),
             night_report: config_dir.join("night_report.json"),
+            night_pace: config_dir.join("night_pace.json"),
             selftest: config_dir.join("selftest.json"),
             wake_test: config_dir.join("wake_test.json"),
         }
