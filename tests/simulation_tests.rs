@@ -253,6 +253,25 @@ async fn a_small_key_keeps_its_room_for_the_raw_of_the_auroras() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn an_aurora_all_night_on_a_small_key_does_not_stop_the_camera() {
+    // An aurora from start to end (or a town taken for one): the RAW alone
+    // fill this key before the end
+    let (night, _) = setup(|c| {
+        c.capture.output_format = OutputFormat::RawDng;
+        c.capture.capture_interval_secs = 30;
+        c.time_range.duration_hours = Some(2.0);
+    });
+    let storage = StorageMock::with_capacity(night.capture.clone(), 60_000_000);
+    let camera = CameraMock::with_pattern(SkyPattern::Burst { from: 0, to: 100_000 }).with_dng_output();
+    run_night(&night, camera, storage, clock()).await;
+    let files = images(&night.capture);
+    let report = aurion::core::night_report::NightReport::load(&night.state.paths.night_report).unwrap();
+    assert_eq!(report.stop, aurion::core::night_report::StopReason::TimeUp, "{:?} {} files", report, files.len());
+    assert!(files.iter().any(|f| f.ends_with("_AURORA.dng")) && files.last().unwrap().ends_with("_AURORA.jpg"), "{:?}", files.last());
+    assert!(report.problems().iter().any(|p| p.contains("aurores comprises")), "{:?}", report.problems());
+}
+
+#[tokio::test(start_paused = true)]
 async fn raw_mode_saves_dng_files() {
     let (night, _) = setup(|c| {
         c.capture.output_format = OutputFormat::RawAndJpg;

@@ -60,6 +60,8 @@ pub struct NightReport {
     pub timed_photos: u64,
     /// The key filled up: RAW for the auroras only from then on.
     pub raw_for_auroras_epoch_ms: Option<i64>,
+    /// Then even the auroras in JPEG, to last until the morning.
+    pub jpeg_only_epoch_ms: Option<i64>,
     pub capture_ms_sum: u64,
     pub exposure_ms_sum: u64,
 }
@@ -147,6 +149,10 @@ impl NightReport {
         if let Some(at) = self.raw_for_auroras_epoch_ms.and_then(|ms| crate::core::time::Timestamp::from_millisecond(ms).ok()) {
             let at = at.to_zoned_datetime(crate::core::time::local_tz()).strftime("%H:%M");
             p.push(format!("Clé bientôt pleine : à partir de {}, seules les aurores ont été gardées en RAW, le reste en JPEG. Videz-la avant la prochaine nuit.", at));
+        }
+        if let Some(at) = self.jpeg_only_epoch_ms.and_then(|ms| crate::core::time::Timestamp::from_millisecond(ms).ok()) {
+            let at = at.to_zoned_datetime(crate::core::time::local_tz()).strftime("%H:%M");
+            p.push(format!("Clé presque pleine : à partir de {}, toutes les photos ont été gardées en JPEG, aurores comprises.", at));
         }
         if self.resumes > 0 {
             p.push(format!("{} coupure{} de courant, la nuit a repris seule.", self.resumes, plural(self.resumes as u64)));

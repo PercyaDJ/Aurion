@@ -46,7 +46,7 @@ puis la nuit reprend seule dans le même dossier. Aucune photo déjà prise n'es
 | Coupure de courant | reprend la nuit 5 minutes après le retour du courant |
 | ZWO muette | réinitialise sa liaison USB toutes les 3 photos ratées ; après 30 minutes, redémarre le Raspberry une fois |
 | Clé débranchée | réessaie toutes les 30 secondes ; au bout de 30 minutes, s'éteint pour garder la batterie |
-| Clé presque pleine | garde la place pour les aurores en RAW, le reste passe en JPEG |
+| Clé presque pleine | garde la place pour les aurores en RAW, le reste passe en JPEG ; à la toute fin, tout en JPEG |
 | Batterie faible | range les photos et s'éteint proprement |
 | Programme bloqué | se relance et reprend la nuit |
 | Réglages abîmés | remet ceux du dernier démarrage, mot de passe compris |
