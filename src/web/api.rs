@@ -495,7 +495,7 @@ pub async fn get_preflight(State(state): State<AppState>) -> Json<Preflight> {
                 "La nuit s'arrêterait aussitôt. Videz la clé (Photos) ou branchez-en une autre."));
         } else if hours < planned {
             checks.push(check("usb", "warn", format!("Place limitée : environ {} de capture", fmt_hours(hours)),
-                format!("{:.0} Go libres pour une nuit prévue de {}. {}Mettez l'autre clé, ou supprimez une nuit déjà copiée (Photos).", free_gb, fmt_hours(planned),
+                format!("{:.0} Go libres pour une nuit prévue de {}. {}Mettez l'autre clé, ou supprimez une nuit déjà sauvegardée à deux endroits (Photos).", free_gb, fmt_hours(planned),
                     if matches!(config.capture.output_format, crate::core::models::OutputFormat::RawDng | crate::core::models::OutputFormat::RawAndJpg) {
                         "Vers la fin, seules les aurores seront gardées en RAW, le reste en JPEG. "
                     } else { "" })));
