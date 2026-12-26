@@ -121,16 +121,37 @@ fn black_level(bias_mean: f64, bias_us: f64, mean: f64, exposure_us: f64) -> f64
 }
 
 /// Bring the samples back to the bits of the converter. ZWO cameras return
-/// them shifted to 16 bits; checked on the data, not assumed. Returns the
-/// divisor applied.
+/// them shifted to 16 bits; checked on the data, not assumed (a full 65535 is
+/// a saturated star, it says nothing). Returns the divisor applied.
 fn to_native_bits(px: &mut [u16], bits: u32) -> u32 {
     let shift = 16u32.saturating_sub(bits);
     let low = (1u32 << shift) as u16 - 1;
-    if shift == 0 || shift > 8 || px.iter().fold(0, |a, &p| a | p) & low != 0 {
+    if shift == 0 || shift > 8 || px.iter().filter(|&&p| p != u16::MAX).fold(0, |a, &p| a | p) & low != 0 {
         return 1;
     }
     px.iter_mut().for_each(|p| *p >>= shift);
     1 << shift
+}
+
+/// Level of the darkest places of a photo: mean of each colour over blocks of
+/// 64 x 64 pixels, then the darkest hundredth. Light only adds to the black
+/// level, so the real one cannot be above.
+fn darkest_level(px: &[u16], width: usize) -> Option<f64> {
+    const BLOCK: usize = 64;
+    let mut means = Vec::new();
+    for rows in px.chunks_exact(width * BLOCK) {
+        for x in (0..(width / BLOCK) * BLOCK).step_by(BLOCK) {
+            let mut sum = [0u64; 4];
+            for (y, row) in rows.chunks_exact(width).enumerate() {
+                for (i, &p) in row[x..x + BLOCK].iter().enumerate() {
+                    sum[(y & 1) * 2 + (i & 1)] += p as u64;
+                }
+            }
+            means.push(sum.into_iter().min().unwrap_or(0) as f64 / (BLOCK * BLOCK / 4) as f64);
+        }
+    }
+    means.sort_unstable_by(f64::total_cmp);
+    means.get(means.len() / 100).copied()
 }
 
 /// Colour pattern of the DNG for the `ASI_BAYER_PATTERN` of the library.
@@ -171,7 +192,7 @@ fn parse_report(json: &[u8]) -> Result<Report, String> {
 
 /// File that keeps the black level of this gain, next to the photos.
 fn black_file(dir: &Path, gain: f64) -> PathBuf {
-    dir.join(format!("aurion_zwo_noir_{}.txt", zwo_gain(gain)))
+    dir.join(format!("aurion_zwo_noir16_{}.txt", zwo_gain(gain)))
 }
 
 /// The black level must be measured (again) with this photo.
@@ -179,7 +200,8 @@ pub fn wants_black(dir: &Path, gain: f64) -> bool {
     known_black(&black_file(dir, gain)).is_none()
 }
 
-/// Last black level measured at this gain, in native bits.
+/// Last black level measured at this gain, in the 16 bits of the library: the
+/// scale of the samples can change from one photo to the next.
 fn known_black(file: &Path) -> Option<f64> {
     let age = SystemTime::now().duration_since(file.metadata().ok()?.modified().ok()?).ok()?;
     (age < BLACK_MAX_AGE).then(|| std::fs::read_to_string(file).ok()?.trim().parse().ok())?
@@ -212,14 +234,21 @@ pub fn run(args: &[String]) -> Result<(), String> {
     }
     let divisor = to_native_bits(&mut px, cam.bits);
     let white = if divisor > 1 { (1 << cam.bits) - 1 } else { 65_535 };
-    let black = match (known, r.bias_mean, r.bias_us) {
-        (Some(b), ..) => b,
-        (None, Some(m), Some(us)) => {
-            let b = black_level(m, us, r.mean, r.exposure_us as f64) / divisor as f64;
-            let _ = std::fs::write(&black_file, format!("{:.2}", b));
-            b
-        }
+    let keep = |b16: f64| {
+        let _ = std::fs::write(&black_file, format!("{:.2}", b16));
+        b16 / divisor as f64
+    };
+    let measured = match (known, r.bias_mean, r.bias_us) {
+        (Some(b), ..) => b / divisor as f64,
+        (None, Some(m), Some(us)) => keep(black_level(m, us, r.mean, r.exposure_us as f64)),
         _ => 0.0,
+    };
+    // A black level above the photo itself would crush the shadows for good.
+    // One step of 12 bits is left for the noise. The lower value is kept for
+    // the next photos too, so that a timelapse does not flicker.
+    let black = match darkest_level(&px, r.width) {
+        Some(low) if measured > low + (white as f64 + 1.0) / 4096.0 => keep(low * divisor as f64),
+        _ => measured,
     };
 
     let kelvin = develop::awb_kelvin(&o.awb);
@@ -285,7 +314,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     if let Some(m) = &o.metadata {
         let mut v = serde_json::json!({
             "ExposureTime": r.exposure_us, "AnalogueGain": gain, "DigitalGain": 1.0,
-            "Model": cam.name, "Offset": r.offset, "BlackLevel": black,
+            "Model": cam.name, "Offset": r.offset, "BlackLevel": black, "BlackLevelMeasured": measured,
         });
         if let Some(t) = r.temp_c {
             v["SensorTemperature"] = t.into();
@@ -343,5 +372,17 @@ mod tests {
         let mut px = [3201, 16];
         assert_eq!((to_native_bits(&mut px, 12), px), (1, [3201, 16]));
         assert_eq!(to_native_bits(&mut [5], 16), 1);
+        // A star saturated at the very top does not change the scale
+        let mut px = [3200, 65_535];
+        assert_eq!((to_native_bits(&mut px, 14), px), (4, [800, 16_383]));
+    }
+
+    #[test]
+    fn the_darkest_places_bound_the_black_level() {
+        // Black 200, a bright sky, and one dark corner
+        let mut px = vec![500u16; 640 * 640];
+        (0..128).for_each(|y| px[y * 640..][..128].fill(200));
+        assert_eq!(darkest_level(&px, 640), Some(200.0));
+        assert_eq!(darkest_level(&px[..640 * 10], 640), None, "too small to say");
     }
 }

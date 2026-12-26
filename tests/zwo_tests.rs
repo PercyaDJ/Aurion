@@ -146,6 +146,33 @@ fn four_thirds_14_bit_sensor() {
     assert_eq!(size(&c), (824, 564));
 }
 
+/// A black level written too high makes a night of black photos in Lightroom.
+#[test]
+fn the_black_level_is_never_above_the_photo() {
+    let black = |c: &Camera| {
+        let i = DngReader::open(&c.path("photo.dng")).unwrap().info().clone();
+        (i.black_level[0], i.white_level)
+    };
+    // The short exposure says 1000, the night photo is at 800: the photo wins,
+    // and the next ones keep the same value
+    let c = Camera::new(&["imx294", "noir-court"]);
+    for shutter in ["20000", "20000", "500000"] {
+        ok(&c.shoot(&format!("--shutter {shutter} --gain 4.0 --raw")));
+        let (b, white) = black(&c);
+        assert!((798.0..812.0).contains(&b), "{b}");
+        assert_eq!(white, Some(16_383));
+    }
+    // A saturated star comes and goes: same scale for the photo and its black
+    let c = Camera::new(&["imx294"]);
+    for full in [false, true, false] {
+        if full { std::fs::write(c.path("faux").join("sature"), "").unwrap() } else { let _ = std::fs::remove_file(c.path("faux").join("sature")); }
+        ok(&c.shoot("--shutter 1000000 --gain 8.0 --raw"));
+        let (b, white) = black(&c);
+        assert!((b - 800.0).abs() < 4.0, "{b}");
+        assert_eq!(white, Some(16_383));
+    }
+}
+
 #[test]
 fn a_reset_that_fails_says_so() {
     let o = Command::new(native().join("aurion-asi")).args(["reset", "999", "999"]).output().unwrap();

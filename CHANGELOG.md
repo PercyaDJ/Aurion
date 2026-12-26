@@ -50,6 +50,11 @@
 - Donne un DNG en plus dans `DEBRUITE/`, sans modèle appris ni carte graphique. Mode d'emploi, mesures et limites :
   [GUIDE_PHOTO.md](docs/GUIDE_PHOTO.md), levier 4.
 
+**RAW de la ZWO jamais bouchés**
+- Le niveau de noir écrit dans un RAW ne peut plus dépasser les zones les plus sombres de la photo.
+- Une étoile saturée ne peut plus changer l'échelle des valeurs, ce qui aurait pu donner un noir quatre fois trop haut, donc
+  une photo toute noire. Trouvé en simulation, jamais vu sur une vraie caméra.
+
 **Clé trop petite : les aurores d'abord**
 - Quand la clé se remplit, Aurion garde de quoi enregistrer 3 heures d'aurore en RAW (ou la fin de la nuit si elle est plus
   courte). Les photos sans aurore passent alors en JPEG. Avant, la nuit s'arrêtait et une aurore tardive était perdue.
