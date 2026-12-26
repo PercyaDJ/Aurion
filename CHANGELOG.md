@@ -50,6 +50,12 @@
 - Donne un DNG en plus dans `DEBRUITE/`, sans modèle appris ni carte graphique. Mode d'emploi, mesures et limites :
   [GUIDE_PHOTO.md](docs/GUIDE_PHOTO.md), levier 4.
 
+**Deux clés USB en alternance**
+- L'accueil prévient si la place ne suffit pas pour la nuit, même sur une clé qui n'a encore jamais servi : le rythme de la
+  dernière nuit est gardé sur la carte SD.
+- La durée comparée est celle de la nuit calculée d'après le Soleil, plus celle des heures fixes.
+- Chaque nuit copie les réglages sur la clé branchée.
+
 **Fin de la nuit selon la batterie** (*Réglages*, désactivé par défaut)
 - Avec « Du crépuscule à l'aube » : arrêt 30 minutes avant le lever du soleil, ou 30 minutes après si l'énergie prévue
   tient dans 90 % de la batterie. L'accueil annonce l'heure d'arrêt.

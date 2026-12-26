@@ -33,7 +33,7 @@ puis la nuit reprend seule dans le même dossier. Aucune photo déjà prise n'es
 | Wi-Fi présent, page absente | taper l'adresse ci-dessus ; couper les données mobiles du téléphone |
 | « Clé USB absente » | la rebrancher ; sinon l'autre clé |
 | « Clé USB à préparer » | **Préparer la clé**. Attention : cela efface tout son contenu |
-| « Place limitée » | supprimer une nuit **déjà copiée sur le SSD** (*Photos*, *Par session*) |
+| « Place limitée » | mettre l'autre clé, ou supprimer une nuit **déjà copiée sur le SSD** (*Photos*, *Par session*) |
 | « Caméra non détectée » | éteindre, rebrancher le câble de la ZWO sur un port **bleu**, rallumer. Encore rien : passer à l'IMX477 |
 | « Alimentation trop faible » | câble plus court, autre port de la batterie |
 | Mauvaise heure | fermer puis rouvrir la page |
@@ -53,11 +53,11 @@ puis la nuit reprend seule dans le même dossier. Aucune photo déjà prise n'es
 
 ## Le matin
 
-1. Ouvrir la trappe. **Témoin éteint** : échanger la clé, refermer. **Témoin allumé** : la nuit n'est pas finie, attendre.
+1. Ouvrir la trappe. **Témoin éteint** : retirer la clé pleine, mettre l'autre, refermer. **Témoin allumé** : la nuit n'est pas finie, attendre.
 2. Pas de témoin, ou toujours allumé 10 minutes après la fin prévue : couper le courant, le remettre, ouvrir la page,
    **Éteindre Aurion**, attendre 20 secondes, retirer la clé.
 3. Clé sur l'iPad, copier le dossier de la nuit sur le SSD, vérifier qu'une photo s'ouvre **depuis le SSD**.
-4. Seulement après : supprimer la nuit de la clé. Recharger la batterie. Le bilan de la nuit s'affiche le soir, sur la page.
+4. Seulement après : supprimer la nuit de la clé, pour qu'elle soit vide demain matin. Recharger la batterie. Le bilan de la nuit s'affiche le soir, sur la page.
 
 ## La ZWO est morte : passer à l'IMX477
 

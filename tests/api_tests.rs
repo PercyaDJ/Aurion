@@ -545,3 +545,14 @@ async fn battery_settings_are_checked_and_old_files_keep_their_format() {
     let c = t.state.config.read().await.clone();
     assert_eq!((c.power.idle_off_minutes, c.detection.watch_again_minutes), (0, 90));
 }
+
+#[tokio::test]
+async fn an_empty_key_is_judged_on_the_pace_of_the_last_night() {
+    let t = common::env();
+    let usb = |pf: &Value| pf["checks"].as_array().unwrap().iter().find(|c| c["id"] == "usb").unwrap().clone();
+    let format = t.state.config.read().await.capture.output_format;
+    aurion::core::night_report::NightPace { bytes_per_hour: 1e15, format }.save(&t.state.paths.night_pace).unwrap();
+    let c = usb(&t.server.get("/api/preflight").await.json());
+    assert_eq!(c["level"], "warn", "{}", c);
+    assert!(c["title"].as_str().unwrap().contains("Place limitée") && c["detail"].as_str().unwrap().contains("l'autre clé"), "{}", c);
+}

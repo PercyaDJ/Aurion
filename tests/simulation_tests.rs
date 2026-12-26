@@ -1632,3 +1632,16 @@ async fn a_restart_that_wakes_the_camera_up_saves_the_night() {
     assert_eq!((r.stop, r.resumes), (StopReason::TimeUp, 1));
     assert!(r.camera_failures > 5, "the failures before the restart are still told");
 }
+
+#[tokio::test(start_paused = true)]
+async fn the_pace_of_the_night_is_kept_for_the_other_key() {
+    use aurion::core::night_report::NightPace;
+    let (night, config) = setup(|_| {});
+    let storage = StorageMock::new(night.capture.clone());
+    run_night(&night, CameraMock::with_pattern(SkyPattern::Dark), storage, clock()).await;
+    let rate = aurion::web::gallery::recent_night_rate(&night.capture).unwrap();
+    let kept = NightPace::load(&night.state.paths.night_pace, config.capture.output_format).unwrap();
+    assert!((kept / rate - 1.0).abs() < 0.01, "{} {}", kept, rate);
+    assert!(NightPace::load(&night.state.paths.night_pace, OutputFormat::RawDng).is_none(), "another format");
+    assert!(night.capture.join(aurion::core::config::USB_SETTINGS_FILE).exists(), "settings on the key");
+}

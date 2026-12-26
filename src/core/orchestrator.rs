@@ -147,6 +147,10 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
 
         let storage_path = PathBuf::from(&config.storage.mount_point);
         self.check_key_writable(&config, &storage_path).await;
+        // Each key carries the settings of its last night (spare SD card)
+        if self.storage.is_available() {
+            let _ = self.state.config.read().await.save_usb_backup();
+        }
         // Restarts after a power cut (not the planned wake-up of a Pi 5, whose
         // marker has no folder yet)
         let resumes = match resumed_session {
@@ -715,6 +719,19 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
         }
     }
 
+    /// Note the room taken per hour by this night: the key plugged in tomorrow
+    /// may be another one. Read from the key, on a blocking thread.
+    fn save_pace(&self, config: &AppConfig) -> tokio::task::JoinHandle<()> {
+        let (mount, path) = (PathBuf::from(&config.storage.mount_point), self.state.paths.night_pace.clone());
+        let format = config.capture.output_format;
+        let key = self.storage.is_available();
+        tokio::task::spawn_blocking(move || {
+            if let Some(bytes_per_hour) = key.then(|| crate::web::gallery::recent_night_rate(&mount)).flatten() {
+                let _ = night_report::NightPace { bytes_per_hour, format }.save(&path);
+            }
+        })
+    }
+
     /// The key is gone, or refuses the photos: try to get it back. Nothing is
     /// photographed meanwhile (there is nowhere to write). `false` once
     /// [`KEY_GIVE_UP`] is over.
@@ -845,6 +862,7 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
             self.expect_step(config, Duration::from_secs(pause.max(300)));
             if night.report_saved_at.elapsed() >= Duration::from_secs(night_report::SAVE_EVERY_SECS) {
                 self.save_report(&mut night.report);
+                self.save_pace(config);
                 night.report_saved_at = tokio::time::Instant::now();
             }
 
@@ -1297,6 +1315,7 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
         report.stop = stop;
         report.camera_failures += failures.total();
         self.save_report(&mut report);
+        let _ = tokio::time::timeout(Duration::from_secs(30), self.save_pace(config)).await;
         info!("Orchestrator: entering shutdown sequence");
         self.set_phase(Phase::Shutdown).await;
         self.log("Phase: SHUTDOWN").await;

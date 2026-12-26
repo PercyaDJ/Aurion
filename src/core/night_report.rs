@@ -64,6 +64,27 @@ pub struct NightReport {
     pub exposure_ms_sum: u64,
 }
 
+/// Room taken per hour by the last night. Kept on the SD card: with two keys
+/// used in turn, the one plugged in tonight has not seen it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NightPace {
+    pub bytes_per_hour: f64,
+    /// Another format takes another room.
+    pub format: crate::core::models::OutputFormat,
+}
+
+impl NightPace {
+    pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        crate::core::config::write_atomic(path, &serde_json::to_vec(self).map_err(std::io::Error::other)?, 0o600)
+    }
+
+    /// Pace of the last night in this format.
+    pub fn load(path: &Path, format: crate::core::models::OutputFormat) -> Option<f64> {
+        let p: Self = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+        (p.format == format && p.bytes_per_hour > 0.0).then_some(p.bytes_per_hour)
+    }
+}
+
 /// What the home screen shows.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ReportView {

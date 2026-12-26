@@ -72,6 +72,25 @@ pub fn morning_end(now: &ZonedDateTime, dusk: &ZonedDateTime, config: &crate::co
     Some(MorningEnd { end: if after_sunrise { after } else { before }, after_sunrise, needed_wh })
 }
 
+/// Start and end of the coming night computed from the Sun, as launched `now`.
+/// `None`: timer, fixed range, no place, or a Sun that does not go low enough.
+pub fn sun_night(now: &ZonedDateTime, config: &crate::core::config::AppConfig) -> Option<(ZonedDateTime, ZonedDateTime)> {
+    use crate::core::sky::{night_between, NAUTICAL_START_DEG, TWILIGHT_GATE_DEG};
+    let range = &config.time_range;
+    if !range.auto_twilight || range.duration_hours.is_some() {
+        return None;
+    }
+    let place = config.location.as_ref()?.place();
+    let dark = night_between(now, place, TWILIGHT_GATE_DEG);
+    let nautical = range.nautical_start.then(|| night_between(now, place, NAUTICAL_START_DEG)).flatten();
+    let (start, end) = match (nautical, dark) {
+        (Some((dusk, _)), Some((_, dawn))) => (dusk, dawn),
+        (one, other) => one.or(other)?,
+    };
+    let end = morning_end(now, &start, config).map(|m| m.end).unwrap_or(end);
+    Some((start, end))
+}
+
 /// Next time `t` occurs strictly after `after` (local time).
 /// A time skipped by a daylight saving change is skipped that day; a repeated
 /// one gives its first occurrence.
@@ -228,6 +247,22 @@ mod tests {
         assert!(!morning_end(&dusk, &dusk, &c).unwrap().after_sunrise);
         c.time_range.sunrise_end = false;
         assert_eq!(morning_end(&dusk, &dusk, &c), None);
+    }
+
+    #[test]
+    fn length_of_the_night_from_the_sun() {
+        let (dusk, mut c) = tromso_night();
+        assert_eq!(sun_night(&dusk, &c), None, "fixed range");
+        c.time_range.auto_twilight = true;
+        let hours = |c: &crate::core::config::AppConfig| {
+            let (a, b) = sun_night(&plus_secs(&dusk, -4 * 3600), c).unwrap();
+            secs_between(&a, &b) as f64 / 3600.0
+        };
+        c.time_range.sunrise_end = false;
+        assert!((4.6..5.1).contains(&hours(&c)), "-12° to -12°: {}", hours(&c));
+        c.time_range.nautical_start = true;
+        c.time_range.sunrise_end = true;
+        assert!((8.3..8.8).contains(&hours(&c)), "-6° to 30 min before sunrise: {}", hours(&c));
     }
 
     #[test]
