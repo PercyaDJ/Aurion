@@ -5,7 +5,9 @@
  * (permission), "perdue" (every frame lost), "une-perdue" (removed after one
  * lost frame), "bloquee" (the library never answers), "usb2", "mono", "carree"
  * (square sensor of the ASI676MC), "imx294" (ASI294MC: 4/3", 14 bits; size,
- * pixel and bits from the ZWO manual, pattern and highest gain assumed).
+ * pixel and bits from the ZWO manual, pattern and highest gain assumed),
+ * "noir-court" (black level higher in exposures under 1/100 s, as users of the
+ * IMX294 report), "sature" (a full pixel reads 65535, low bits included).
  */
 #define _DEFAULT_SOURCE
 #include <math.h>
@@ -147,6 +149,7 @@ ASI_ERROR_CODE ASIGetDataAfterExp(int id, unsigned char *buf, long size)
 	uint32_t r = 12345;
 	/* A 14-bit converter counts 4 times finer: same sky, same place in 16 bits */
 	int bits = BITS, finer = 1 << (bits - 12), top = (1 << bits) - 1;
+	int black = BLACK + (flag("noir-court") && exposure < 10000 ? 50 : 0), full = flag("sature");
 	for (long y = 0; y < h; y++)
 		for (long x = 0; x < w; x++) {
 			long sx = x + org_x, sy = y + org_y;
@@ -159,8 +162,10 @@ ASI_ERROR_CODE ASIGetDataAfterExp(int id, unsigned char *buf, long size)
 			long cx = sx % 240 - 120, cy = sy % 180 - 90;
 			v += 900 * exp(-(double)(cx * cx + cy * cy) / 4.5);
 			r = r * 1664525u + 1013904223u;
-			v = finer * (BLACK + v * light) + (double)(r >> 29) - 3.5;
+			v = finer * (black + v * light) + (double)(r >> 29) - 3.5;
 			p[y * w + x] = (uint16_t)((int)(v < 0 ? 0 : v > top ? top : v) << (16 - bits));
+			if (full && v >= top)
+				p[y * w + x] = 65535;
 		}
 	return ASI_SUCCESS;
 }

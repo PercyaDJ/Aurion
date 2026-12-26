@@ -53,6 +53,10 @@ LibRaw, le décodeur de nombreux logiciels de photo. À ouvrir une fois dans vot
 [utilisateurs de ce capteur](https://www.iceinspace.com.au/forum/archive/index.php/t-210636.html) le disent irrégulier
 sous 3 secondes, surtout entre les gains 120 et 150. ZWO n'en parle pas dans son manuel. Essai 13 bis.
 
+**Garde-fou** : un noir trop haut boucherait les photos dans Lightroom, sans qu'on comprenne pourquoi. Aurion le compare
+donc aux zones les plus sombres de chaque photo. S'il est au-dessus, il prend leur valeur et la garde pour les photos
+suivantes. Un noir trop bas n'est pas corrigé : il donne un voile clair, qui se rattrape à la retouche.
+
 ## Limites actuelles
 
 - Caméras **monochromes** : refusées avec un message clair.
