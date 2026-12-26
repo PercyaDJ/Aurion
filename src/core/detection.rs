@@ -18,11 +18,14 @@ use crate::core::models::{AuroraColor, DetectionResult};
 ///    moonlit sky lets a fainter aurora through than a noisy one. Same for
 ///    the magenta side (red and violet), and a fixed threshold for a sky
 ///    green all over;
+///    A light whose green is weaker than its red or blue loses contrast
+///    ([`off_green`]): a very saturated orange lamp or blue sky is not white
+///    enough for the ratio of step 2 alone;
 /// 4. at least [`MIN_BLOCKS`] blocks of the sky touched (not one lamp);
 /// 5. hysteresis, and the twilight gate (`core::sky`).
 ///
-/// The constants were chosen on real photos (Svalbard, 8 nights, one other
-/// camera): see `docs/DETECTION.md` for the figures and the limits.
+/// The constants were chosen on real photos (Svalbard, then 105 night photos
+/// of many cameras) and checked on 89 others: see `docs/DETECTION.md` for the figures and the limits.
 pub struct AuroraDetector {
     /// ROI: top N% of the image (50–99)
     roi_top_percent: u32,
@@ -77,6 +80,18 @@ const GREEN_LIMITS: (f64, f64) = (0.10, 0.25);
 /// Same on the magenta side, stricter: lamps and noise spill more there.
 const RED_GRAINS: f64 = 10.0;
 const RED_LIMITS: (f64, f64) = (0.15, 0.30);
+/// A light whose green is weaker than its red or its blue is a lamp, a
+/// twilight or a blue sky, however far it is from white: a very saturated
+/// orange or blue also has a green [`tint`]. Past this margin (natural
+/// logarithm), its contrast drops by [`OFF_GREEN_LOSS`] times the excess.
+const OFF_GREEN_MARGIN: f64 = 0.10;
+const OFF_GREEN_LOSS: f64 = 4.0;
+/// Not applied where the light added to the sky is green by this factor over
+/// red and blue: a faint aurora in front of a blue or orange sky.
+const ADDED_GREEN: f64 = 1.7;
+/// Share of the cells (least green first) that gives the colour of the sky
+/// under that added light.
+const SKY_COLOUR_QUANTILE: f64 = 0.35;
 /// Tint of the sky itself above which the whole sky is green.
 const WHOLE_SKY_TINT: f64 = 0.55;
 /// Contrast at which the aurora counts as strong (confidence 1).
@@ -116,6 +131,33 @@ pub type Cell = Option<[f64; 3]>;
 /// Green (positive) or magenta (negative) tint of a linear light.
 fn tint(c: &[f64; 3], dark: f64) -> f64 {
     (c[1] + dark).ln() - 0.5 * ((c[0] + dark).ln() + (c[2] + dark).ln())
+}
+
+/// What a cell loses because green is not its strongest colour
+/// ([`OFF_GREEN_MARGIN`]). `sky`: colour of the sky of the photo.
+fn off_green(c: &[f64; 3], sky: &[f64; 3], dark: f64) -> f64 {
+    let c = c.map(|v| v + dark);
+    let off = (c[0].max(c[2]) / c[1]).ln() - OFF_GREEN_MARGIN;
+    if off <= 0.0 {
+        return 0.0;
+    }
+    // Largest share of the sky that fits in this light; the rest was added
+    let share = (0..3).map(|i| c[i] / sky[i]).fold(f64::MAX, f64::min);
+    let added = [0, 1, 2].map(|i| c[i] - sky[i] * share);
+    if added[1] > 0.0 && added[1] >= ADDED_GREEN * added[0].max(added[2]) { 0.0 } else { off * OFF_GREEN_LOSS }
+}
+
+/// Mean colour (geometric) of the least green cells, `dark` added.
+fn sky_colour(cells: &[Cell], tints: &[Option<f64>], limit: f64, dark: f64) -> [f64; 3] {
+    let (mut sum, mut n) = ([0.0; 3], 0.0);
+    for (c, t) in cells.iter().zip(tints) {
+        let (Some(c), Some(_)) = (c, t.filter(|t| *t <= limit)) else { continue };
+        for (s, v) in sum.iter_mut().zip(c) {
+            *s += (v + dark).ln();
+        }
+        n += 1.0;
+    }
+    sum.map(|s| (s / f64::max(n, 1.0)).exp())
 }
 
 /// Grain of a sky: usual tint difference between two neighbouring cells
@@ -161,6 +203,18 @@ impl SkyScore {
     const NONE: Self = Self { score: 0.0, color: AuroraColor::None, contrast: 0.0, area: 0.0, background: 0.0, blocks: 0 };
 }
 
+/// Blocks (4×4 over the grid) with a cell above `limit`.
+fn blocks_above(excess: &[Option<f64>], gw: usize, limit: f64) -> usize {
+    let gh = excess.len().div_ceil(gw).max(1);
+    let mut blocks = [false; 16];
+    for (i, e) in excess.iter().enumerate() {
+        if e.is_some_and(|e| e > limit) {
+            blocks[(i / gw * 4 / gh) * 4 + (i % gw) * 4 / gw] = true;
+        }
+    }
+    blocks.iter().filter(|b| **b).count()
+}
+
 /// Contrast of the `TOP_CELLS` largest values of `excess`, over `threshold`.
 fn contrast_score(excess: &[Option<f64>], gw: usize, threshold: f64, hold: f64) -> SkyScore {
     let mut v: Vec<f64> = excess.iter().flatten().copied().collect();
@@ -170,18 +224,11 @@ fn contrast_score(excess: &[Option<f64>], gw: usize, threshold: f64, hold: f64) 
     v.sort_by(|a, b| b.total_cmp(a));
     let top = v.len().min(TOP_CELLS);
     let contrast = (v[..top].iter().sum::<f64>() / top as f64).max(0.0);
-    let gh = excess.len().div_ceil(gw).max(1);
-    let mut blocks = [false; 16];
-    for (i, e) in excess.iter().enumerate() {
-        if e.is_some_and(|e| e > (threshold * hold).max(contrast * BLOCK_SHARE)) {
-            blocks[(i / gw * 4 / gh) * 4 + (i % gw) * 4 / gw] = true;
-        }
-    }
     SkyScore {
         score: contrast / threshold,
         contrast,
         area: v.iter().filter(|e| **e > threshold).count() as f64 / v.len() as f64 * 100.0,
-        blocks: blocks.iter().filter(|b| **b).count(),
+        blocks: blocks_above(excess, gw, (threshold * hold).max(contrast * BLOCK_SHARE)),
         ..SkyScore::NONE
     }
 }
@@ -213,13 +260,22 @@ pub fn score_cells(cells: &[Cell], gw: usize, set: Sensitivity) -> SkyScore {
     let grain = grain(&tints, gw);
     let limit = |grains: f64, (lo, hi): (f64, f64)| (grains * grain).clamp(lo, hi);
 
-    // Green against the sky of the photo
-    let excess: Vec<Option<f64>> = tints.iter().map(|t| t.map(|t| t - sky)).collect();
+    // Green against the sky of the photo, for the lights that are green
+    let colour = sky_colour(cells, &tints, quantile(&mut sorted, SKY_COLOUR_QUANTILE), dark * DARK_MARGIN);
+    let losses: Vec<Option<f64>> = cells.iter().zip(&tints).map(|(c, t)| t.and(c.as_ref()).map(|c| off_green(c, &colour, dark * DARK_MARGIN))).collect();
+    let excess: Vec<Option<f64>> = tints.iter().zip(&losses).map(|(t, l)| Some((*t)? - sky - (*l)?)).collect();
     let mut best = contrast_score(&excess, gw, limit(GREEN_GRAINS, GREEN_LIMITS) * green, hold);
+    // Spread counted on the tint alone: the pale rim of an aurora in a corner
+    // of the image is part of it
+    if best.contrast > 0.0 {
+        let tinted: Vec<Option<f64>> = tints.iter().map(|t| t.map(|t| t - sky)).collect();
+        best.blocks = blocks_above(&tinted, gw, (limit(GREEN_GRAINS, GREEN_LIMITS) * green * hold).max(best.contrast * BLOCK_SHARE));
+    }
     best.color = AuroraColor::Green;
 
     // Green all over: nothing to compare with, the tint itself
-    let whole = if green > 0.0 { sky / (WHOLE_SKY_TINT * green) } else { 0.0 };
+    let usual_loss = quantile(&mut losses.iter().flatten().copied().collect::<Vec<_>>(), 0.5);
+    let whole = if green > 0.0 { (sky - usual_loss) / (WHOLE_SKY_TINT * green) } else { 0.0 };
     if whole > best.score {
         best = SkyScore { score: whole, contrast: sky, area: 100.0, blocks: 16, ..best };
     }
@@ -864,6 +920,51 @@ mod tests {
     fn seen(cells: &[Cell]) -> bool {
         let s = score_cells(cells, GRID_W as usize, DEFAULT_SET);
         s.score >= 1.0 && s.area > 1.0 && s.blocks >= MIN_BLOCKS
+    }
+
+    /// Grids of real photos that were not used to write the detection
+    /// (`testdata/nuits_openimages`): group, half and cells.
+    fn unseen_grids() -> Vec<(String, &'static str, &'static str, Vec<Cell>)> {
+        let labels = include_str!("../../testdata/nuits_openimages/etiquettes.csv");
+        let data = include_bytes!("../../testdata/nuits_openimages/grilles.bin");
+        let size = (GRID_W * GRID_H) as usize * 6;
+        let grids: Vec<_> = labels
+            .lines()
+            .skip(1)
+            .zip(data.chunks_exact(size))
+            .map(|(line, g)| {
+                let f: Vec<&str> = line.split(',').collect();
+                let v = |b: &[u8]| u16::from_le_bytes([b[0], b[1]]);
+                let cell = |c: &[u8; 6]| {
+                    let c = [v(c), v(&c[2..]), v(&c[4..])];
+                    (c != [u16::MAX; 3]).then(|| c.map(|v| v as f64 / 65535.0))
+                };
+                (f[0].to_string(), f[1], f[2], g.as_chunks::<6>().0.iter().map(cell).collect())
+            })
+            .collect();
+        assert_eq!((grids.len(), data.len()), (labels.lines().count() - 1, grids.len() * size));
+        grids
+    }
+
+    /// Share (seen, total) of the photos of a group.
+    fn count(half: Option<&str>, groups: &[&str]) -> (usize, usize) {
+        unseen_grids().iter().filter(|(_, g, h, _)| groups.contains(g) && half.is_none_or(|x| x == *h)).fold((0, 0), |(n, t), (.., cells)| {
+            let s = score_cells(cells, GRID_W as usize, DEFAULT_SET);
+            (n + (s.score >= 1.0 && s.area > 1.0 && s.blocks >= MIN_BLOCKS) as usize, t + 1)
+        })
+    }
+
+    #[test]
+    fn dark_skies_without_aurora_rarely_trigger_on_unseen_photos() {
+        let (seen, all) = count(Some("reglage"), &["aurore nette", "aurore faible"]);
+        assert_eq!(seen, all, "every aurora still seen");
+        let (seen, all) = count(Some("reglage"), &["etoiles", "lune", "nuages"]);
+        // 22 before the colour rule
+        assert!(seen <= 14, "{} false alarms out of {}", seen, all);
+        // Half never looked at to choose the rule (18 before)
+        assert!(count(Some("controle"), &["aurore nette", "aurore faible"]).0 >= 16);
+        assert!(count(Some("controle"), &["etoiles", "lune", "nuages"]).0 <= 9);
+        assert_eq!(count(None, &["noir"]).0, 0, "lens cap");
     }
 
     #[test]

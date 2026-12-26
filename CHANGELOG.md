@@ -24,6 +24,9 @@
   ne passent plus pour des aurores rouges.
 - Sur de vraies photos du Svalbard (autre caméra) : 29 cadrages avec aurore reconnus sur 29, contre 18 avant ; 1 fausse
   alerte sur 30 ciels sans aurore, contre 19.
+- Contrôle sur 194 autres photos de nuit : beaucoup de fausses alertes, l'orange des lampes et le bleu du ciel passaient
+  pour du vert. Corrigé. Sur la moitié gardée pour le contrôle : 16 aurores vues sur 17, comme avant, et 8 fausses alertes
+  sur 31 ciels étoilés, nuageux ou de Lune, contre 18. La ville reste le point faible (15 sur 23).
 - Une heure de vraie aurore filmée reste une seule aurore. Avant : 7 morceaux.
 - La pleine Lune ne relève plus le seuil : une aurore pâle est vue sous un ciel plus clair (images composées, pas
   photographiées).
