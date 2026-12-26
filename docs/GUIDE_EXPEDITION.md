@@ -119,6 +119,22 @@ sessions/2026-01-15_21-00/
 - **Depuis le téléphone** : accueil, *Dernière nuit*, **Télécharger les RAW** ; ou *Photos*, *Par session*,
   boutons RAW / JPG / Tout pour chaque nuit.
 
+### Retirer la clé sans téléphone : le témoin
+
+À la fin de la nuit, Aurion finit d'écrire, démonte la clé et s'éteint seul. Une petite LED dit quand c'est fait :
+**allumée, on attend ; éteinte, on retire la clé.** C'est le noyau qui l'éteint, tout à la fin de l'arrêt, après le démontage
+de la clé : elle ne peut pas s'éteindre trop tôt.
+
+- Câblage : LED rouge, patte longue sur la **broche 11** (GPIO 17) avec une résistance de **1 kΩ** en série, patte courte
+  sur la **broche 14** (masse). Environ 1,3 mA. Rien à régler, et sans LED rien ne change.
+- Elle reste allumée toute la nuit : la placer derrière une trappe opaque, loin du capteur. À contrôler avec un RAW bouchon
+  en place, LED branchée puis débranchée.
+- Le soir, vérifier qu'elle s'allume : une LED grillée ressemble à une LED éteinte.
+- Toujours allumée 10 minutes après la fin prévue : ouvrir la page et choisir **Éteindre Aurion**.
+- Clé retirée trop tôt : les photos déjà écrites restent. La nuit reprend si une clé revient dans les 30 minutes.
+
+Pas encore essayé sur un vrai Raspberry Pi.
+
 ## 5. Photos bien exposées, bruit minimal en RAW
 
 Réglages conseillés pour une expédition (détail dans [GUIDE_PHOTO.md](GUIDE_PHOTO.md)) :

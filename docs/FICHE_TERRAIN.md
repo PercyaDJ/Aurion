@@ -12,13 +12,13 @@ puis la nuit reprend seule dans le même dossier. Aucune photo déjà prise n'es
 | Ce que tu vois | Pourquoi |
 |---|---|
 | Pas de Wi-Fi Aurion pendant la nuit | il se coupe 15 secondes après le lancement |
-| Aucun voyant allumé sur le Raspberry | éteints exprès, pour ne pas éclairer la photo |
+| Aucun voyant sur le Raspberry, à part le témoin de la clé | éteints exprès, pour ne pas éclairer la photo |
 | Le Wi-Fi revient seul au milieu de la nuit | Aurion a redémarré : il reprend dans les 5 minutes, ne touche à rien |
 | Aurion éteint le matin | nuit finie, ou batterie vide : le bilan le dira |
 
 ## Chaque soir
 
-1. Clé USB branchée, puis batterie.
+1. Clé USB branchée, puis batterie. Le témoin de la clé doit s'allumer.
 2. Ouvrir la page : l'heure se règle toute seule sur celle du téléphone.
 3. Aucun point rouge dans *Prêt pour la nuit ?*, et assez de place sur la clé.
 4. **Lancer la nuit**, puis attendre que le Wi-Fi disparaisse avant de partir.
@@ -51,10 +51,11 @@ puis la nuit reprend seule dans le même dossier. Aucune photo déjà prise n'es
 
 ## Le matin
 
-1. Page ouverte : lire le bilan de la nuit. Si la page ne s'ouvre pas, la nuit est finie : rebrancher rallume Aurion.
-2. **Éteindre Aurion**, attendre 20 secondes, retirer la clé.
+1. Ouvrir la trappe. **Témoin éteint** : échanger la clé, refermer. **Témoin allumé** : la nuit n'est pas finie, attendre.
+2. Pas de témoin, ou toujours allumé 10 minutes après la fin prévue : couper le courant, le remettre, ouvrir la page,
+   **Éteindre Aurion**, attendre 20 secondes, retirer la clé.
 3. Clé sur l'iPad, copier le dossier de la nuit sur le SSD, vérifier qu'une photo s'ouvre **depuis le SSD**.
-4. Seulement après : supprimer la nuit de la clé, remettre la clé, recharger la batterie.
+4. Seulement après : supprimer la nuit de la clé. Recharger la batterie. Le bilan de la nuit s'affiche le soir, sur la page.
 
 ## La ZWO est morte : passer à l'IMX477
 
