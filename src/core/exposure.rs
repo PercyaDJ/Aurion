@@ -1,5 +1,8 @@
 use crate::core::models::{ExposureSettings, Phase};
 
+/// Shortest exposure once the Sun is about to rise (µs).
+const DAYLIGHT_MIN_US: u64 = 100;
+
 /// Exposure control engine — pure logic, no hardware access.
 ///
 /// Uses log-space EMA control with per-phase rate limiting:
@@ -12,6 +15,8 @@ pub struct ExposureController {
     iso_min: u32,
     iso_max: u32,
     shutter_min_us: u64,
+    /// Shortest exposure of the settings (`shutter_min_us` goes lower by day).
+    night_min_us: u64,
     shutter_max_us: u64,
 
     // Current settings
@@ -153,6 +158,7 @@ impl ExposureController {
             iso_min,
             iso_max,
             shutter_min_us,
+            night_min_us: shutter_min_us,
             shutter_max_us,
             current: initial,
             detect_alpha,
@@ -176,6 +182,13 @@ impl ExposureController {
             frame_rate_down: capture_rate_down,
             frame_shutter_us: 0,
         }
+    }
+
+    /// After dawn the shortest exposure of the night (1 s) is far too long:
+    /// allow [`DAYLIGHT_MIN_US`] by day, back to the setting otherwise (at
+    /// night a shorter exposure would only add gain).
+    pub fn set_daylight(&mut self, on: bool) {
+        self.shutter_min_us = if on { self.night_min_us.min(DAYLIGHT_MIN_US) } else { self.night_min_us };
     }
 
     /// Turn the aurora priority on (audit IQ-4). The longest exposure is
@@ -589,6 +602,23 @@ mod tests {
         hist[255] = (10_000.0 * share) as u32;
         hist[rest as usize] += 10_000 - hist[255];
         hist
+    }
+
+    #[test]
+    fn after_dawn_the_exposure_goes_below_the_night_minimum() {
+        let mut ctrl = default_controller();
+        ctrl.set(ExposureSettings::new(100, 1_000_000));
+        let white = blown_histogram(1.0, 0);
+        ctrl.update(&white, Phase::Run);
+        assert_eq!(ctrl.current().shutter_us, 1_000_000, "night: never shorter");
+        ctrl.set_daylight(true);
+        for _ in 0..30 {
+            ctrl.update(&white, Phase::Run);
+        }
+        assert!(ctrl.current().shutter_us < 10_000 && ctrl.current().iso == 100, "{:?}", ctrl.current());
+        ctrl.set_daylight(false);
+        ctrl.update(&make_histogram_for_brightness(60), Phase::Run);
+        assert_eq!(ctrl.current().shutter_us, 1_000_000);
     }
 
     #[test]

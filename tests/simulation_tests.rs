@@ -942,6 +942,54 @@ async fn dusk_to_dawn_follows_the_sun_at_the_chosen_place() {
     assert!(events.iter().all(|e| e["sun_alt_deg"].as_f64().unwrap() < -11.5), "dark sky only");
 }
 
+/// Tromsø on 31 March 2027, launched at `hour`:25 UTC, ends around sunrise.
+fn sunrise_night(hour: i8) -> (Night, Arc<TokioClock>) {
+    let clock = Arc::new(TokioClock::new(utc(jiff::civil::date(2027, 3, 31).at(hour, 25, 0, 0))));
+    let (night, _) = setup(|c| {
+        c.capture.capture_interval_secs = 120;
+        c.capture.watch_interval_secs = 120;
+        c.time_range.duration_hours = None;
+        c.time_range.auto_twilight = true;
+        c.time_range.sunrise_end = true;
+        c.location = Some(aurion::core::config::LocationConfig { name: "Tromsø".into(), latitude: 69.65, longitude: 18.96 });
+    });
+    (night, clock)
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_night_ends_after_sunrise_when_the_battery_lasts() {
+    // Sunrise at 03:50 UTC. Launched at 20:25: 8 h at 7 W, the battery lasts.
+    // At 16:25 it does not: 30 min before sunrise.
+    for (hour, end, sun) in [(20, "après", 0.0..4.0), (16, "avant", -6.0..-1.5)] {
+        let (night, clock) = sunrise_night(hour);
+        let storage = StorageMock::new(night.capture.clone());
+        run_night(&night, CameraMock::with_pattern(SkyPattern::Dark), storage, clock.clone()).await;
+        let logs = night.state.log_buffer.read().await.join("\n");
+        assert!(logs.contains(&format!("30 min {} le lever du soleil", end)), "{}", logs);
+        let events = session_events(&night.capture);
+        let last = events.last().unwrap()["sun_alt_deg"].as_f64().unwrap();
+        assert!(sun.contains(&last), "{} h: Sun at {}", hour, last);
+        assert_eq!(night.system.shutdown_count(), 1);
+        assert!(!night.state.paths.night_marker.exists());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_cut_after_the_planned_end_does_not_wait_for_the_next_evening() {
+    let (night, clock) = sunrise_night(20);
+    let mut marker = NightMarker::new(plus_secs(&clock.now_local(), -9 * 3600), None);
+    marker.end_epoch_ms = Some(plus_secs(&clock.now_local(), -600).timestamp().as_millisecond());
+    marker.save(&night.state.paths.night_marker).unwrap();
+    let storage = StorageMock::new(night.capture.clone());
+    let orch = Orchestrator::new(night.state.clone(), CameraMock::with_pattern(SkyPattern::Dark), storage, night.system.clone())
+        .with_clock(clock);
+    let run = tokio::spawn(async move { orch.run().await });
+    tokio::time::sleep(std::time::Duration::from_secs(1200)).await;
+    assert_eq!(night.state.current_phase().await, Phase::Arm, "the page stays reachable");
+    assert!(night.state.resume_at.read().await.is_none());
+    run.abort();
+}
+
 /// Light of a logged frame (exposure × ISO).
 fn event_light(e: &serde_json::Value) -> f64 {
     e["exposure_us"].as_f64().unwrap() * e["iso"].as_f64().unwrap()

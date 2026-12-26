@@ -214,7 +214,7 @@ sessions/<nuit>/
 
 ## 5. Plusieurs nuits sans toucher à la caméra
 
-Cochez **Plusieurs nuits (expédition)** sur l'accueil : chaque soir, la nuit démarre seule. Un Raspberry Pi 5
+Cochez **Départ automatique** sur l'accueil : chaque soir, la nuit démarre seule. Un Raspberry Pi 5
 s'éteint le jour et doit se rallumer seul le soir (pile d'horloge et batterie qui reste allumée nécessaires, pas
 encore vérifié sur le matériel) ; un Pi 4 demande de rebrancher la batterie. Comptez une batterie
 chargée par nuit (environ 14 000 mAh mesurés en hiver).

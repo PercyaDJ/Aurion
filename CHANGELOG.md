@@ -50,6 +50,18 @@
 - Donne un DNG en plus dans `DEBRUITE/`, sans modèle appris ni carte graphique. Mode d'emploi, mesures et limites :
   [GUIDE_PHOTO.md](docs/GUIDE_PHOTO.md), levier 4.
 
+**Fin de la nuit selon la batterie** (*Réglages*, désactivé par défaut)
+- Avec « Du crépuscule à l'aube » : arrêt 30 minutes avant le lever du soleil, ou 30 minutes après si l'énergie prévue
+  tient dans 90 % de la batterie. L'accueil annonce l'heure d'arrêt.
+- L'énergie est calculée (batterie au froid 69 Wh, consommation 7 W) : le Raspberry Pi ne lit pas le niveau d'une batterie
+  externe. Les deux valeurs se règlent, à corriger après une vraie nuit.
+- Au-dessus de -6° de Soleil le matin : une photo toutes les 30 secondes, et une pose qui peut descendre sous 1 seconde.
+- Une coupure après l'heure d'arrêt ne fait plus attendre le soir suivant, Wi-Fi coupé, jusqu'à vider la batterie.
+
+**Départ automatique, mieux nommé**
+- La case *Plusieurs nuits (expédition)* s'appelle **Départ automatique**. Même fonction : la nuit démarre seule 5 minutes
+  après la dernière utilisation de la page. Rouvrir la page avant garde la main.
+
 **Clé retirée le matin sans téléphone**
 - Témoin facultatif : une LED sur la broche 11 (GPIO 17) reste allumée tant qu'Aurion tourne et s'éteint une fois la clé
   démontée. Câblage : [GUIDE_EXPEDITION.md](docs/GUIDE_EXPEDITION.md).

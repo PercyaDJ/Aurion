@@ -211,6 +211,18 @@
                     débranchez puis rebranchez l'alimentation (ou bouton du Raspberry Pi 5). En mode expédition,
                     Aurion ne s'éteint que s'il peut se rallumer seul pour la nuit (Raspberry Pi 5).</span>
             </div>
+            <div class="info-grid">
+                <div class="form-group">
+                    <label class="form-label" for="batteryWh">Énergie de la batterie au froid (Wh)</label>
+                    <input type="number" class="form-input" id="batteryWh" min="5" max="500" step="1" value="69">
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="nightWatts">Consommation moyenne (W)</label>
+                    <input type="number" class="form-input" id="nightWatts" min="1" max="30" step="0.1" value="7">
+                </div>
+            </div>
+            <span class="form-hint">Sert à choisir la fin de la nuit : le Raspberry Pi ne lit pas le niveau d'une
+                batterie externe. Valeurs estimées, à remplacer après une vraie nuit.</span>
         </div>
 
         <!-- Regular timelapse -->
@@ -306,6 +318,11 @@
                     <input type="checkbox" id="nauticalStart">
                     Commencer dès le crépuscule nautique (Soleil à -6°) : l'exposition suit la tombée de la nuit et ne
                     se verrouille qu'une fois le Soleil sous -15° (lieu nécessaire)
+                </label>
+                <label class="form-check">
+                    <input type="checkbox" id="sunriseEnd">
+                    Finir selon la batterie : 30 min avant le lever du soleil, ou 30 min après si l'énergie prévue suffit
+                    (avec « Du crépuscule à l'aube »)
                 </label>
             </div>
 
@@ -523,6 +540,9 @@
                 document.getElementById('timeEnd').value = cfg.time_range.end.substring(0, 5);
                 document.getElementById('autoTwilight').checked = !!cfg.time_range.auto_twilight;
                 document.getElementById('nauticalStart').checked = !!cfg.time_range.nautical_start;
+                document.getElementById('sunriseEnd').checked = !!cfg.time_range.sunrise_end;
+                document.getElementById('batteryWh').value = cfg.power && cfg.power.battery_wh || 69;
+                document.getElementById('nightWatts').value = cfg.power && cfg.power.night_watts || 7;
                 // Written only when off (default on)
                 document.getElementById('auroraPriority').checked = cfg.exposure.aurora_priority !== false;
                 document.getElementById('auroraPriorityHint').dataset.locked = cfg.exposure.lock_in_run ? '1' : '';
@@ -569,7 +589,11 @@
                 cfg.capture.focal_length_mm = lensFocal();
                 cfg.capture.aperture = lensAperture();
                 cfg.detection.watch_again_minutes = parseInt(document.getElementById('watchAgain').value);
-                cfg.power = { idle_off_minutes: parseInt(document.getElementById('idleOff').value) };
+                cfg.power = {
+                    idle_off_minutes: parseInt(document.getElementById('idleOff').value),
+                    battery_wh: parseFloat(document.getElementById('batteryWh').value) || 69,
+                    night_watts: parseFloat(document.getElementById('nightWatts').value) || 7,
+                };
                 cfg.capture.watch_interval_secs = parseInt(document.getElementById('watchInterval').value);
                 cfg.capture.capture_interval_secs = parseInt(document.getElementById('captureInterval').value);
                 const rs = document.getElementById('regularSecs').value;
@@ -578,6 +602,7 @@
                 cfg.time_range.end = document.getElementById('timeEnd').value + ':00';
                 cfg.time_range.auto_twilight = document.getElementById('autoTwilight').checked;
                 cfg.time_range.nautical_start = document.getElementById('nauticalStart').checked;
+                cfg.time_range.sunrise_end = document.getElementById('sunriseEnd').checked;
                 cfg.exposure.aurora_priority = document.getElementById('auroraPriority').checked;
                 cfg.location = readPlace();
 

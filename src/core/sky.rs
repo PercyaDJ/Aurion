@@ -40,6 +40,8 @@ pub const LOCK_SUN_DEG: f64 = -15.0;
 /// "Commencer au crépuscule nautique": the night starts when the Sun goes
 /// below this altitude (-6°, start of the nautical twilight).
 pub const NAUTICAL_START_DEG: f64 = SUN_SUSPEND_DEG;
+/// Sunrise and sunset: centre of the Sun at -50' (refraction and radius).
+pub const SUNRISE_DEG: f64 = -0.833;
 /// Thresholds multiplied by this factor in nautical twilight (to validate
 /// on real nights).
 pub const TWILIGHT_FACTOR: f64 = 2.0;

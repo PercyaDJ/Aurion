@@ -21,7 +21,9 @@ puis la nuit reprend seule dans le même dossier. Aucune photo déjà prise n'es
 1. Clé USB branchée, puis batterie. Le témoin de la clé doit s'allumer.
 2. Ouvrir la page : l'heure se règle toute seule sur celle du téléphone.
 3. Aucun point rouge dans *Prêt pour la nuit ?*, et assez de place sur la clé.
-4. **Lancer la nuit**, puis attendre que le Wi-Fi disparaisse avant de partir.
+4. Vérifier le cadrage, puis ranger le téléphone : la nuit démarre seule 5 minutes après. **Départ automatique** doit être
+   coché (une fois pour toutes).
+5. Téléphone rangé trop tôt : rouvrir la page dans les 5 minutes. Après : débrancher, rebrancher, ouvrir la page.
 
 ## Quelque chose cloche avant de partir
 

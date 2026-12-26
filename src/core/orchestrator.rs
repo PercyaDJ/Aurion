@@ -10,12 +10,12 @@ use crate::core::exposure::{ExposureController, compute_histogram, CALIBRATION_M
 use crate::core::models::{
     CaptureFrame, DetectionResult, ExposureSettings, OutputFormat, Phase, SessionEvent, StorageStatus, TimeRange,
 };
-use crate::core::time::{plus_secs, secs_between, Time, ZonedDateTime};
+use crate::core::time::{plus_secs, secs_between, Time, Timestamp, ZonedDateTime};
 use crate::core::dark_reminder::{DarkReminder, NightStats};
 use crate::core::layout::{self, NightLayout};
 use crate::core::night_report::{self, NightReport, StopReason};
 use crate::core::night::{
-    next_occurrence, NightMarker, ResumePlan, AUTO_START_IDLE_SECS, MAX_RESUMES, RESUME_DELAY_SECS,
+    morning_end, next_occurrence, NightMarker, ResumePlan, AUTO_START_IDLE_SECS, MAX_RESUMES, RESUME_DELAY_SECS,
     SLEEP_IF_START_IN_SECS, WAKE_LEAD_SECS,
 };
 use crate::core::session_logger::SessionLogger;
@@ -131,6 +131,7 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
         self.log_start_clock().await;
 
         self.plan_twilight_night(&mut config).await;
+        self.plan_night_end(&mut config, &marker_path).await;
         if !self.wait_for_night(&config).await {
             return Ok(());
         }
@@ -194,6 +195,7 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
             photographed: false,
             dng_bytes: 0,
             raw_for_auroras: false,
+            daylight: false,
         };
         let stop = self.capture_loop(&config, &mut files, &mut night, mode).await;
 
@@ -312,6 +314,44 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
                     crate::core::sky::TWILIGHT_GATE_DEG, loc.name, config.time_range.start, config.time_range.end
                 ))
                 .await;
+            }
+        }
+    }
+
+    /// End of a night computed from the Sun: 30 min before or after sunrise
+    /// when asked, and kept in the marker. A resumed night keeps the end
+    /// chosen at its launch: the battery is no longer full, and past that end
+    /// it must not wait for the next evening.
+    async fn plan_night_end(&self, config: &mut AppConfig, marker_path: &Path) {
+        if !config.time_range.auto_twilight || config.time_range.duration_hours.is_some() || config.location.is_none() {
+            return;
+        }
+        let mut marker = NightMarker::load(marker_path);
+        let kept = marker.as_ref().and_then(|m| Timestamp::from_millisecond(m.end_epoch_ms?).ok());
+        let now = self.now();
+        if let Some(end) = kept {
+            config.time_range.end = end.to_zoned_datetime(now.time_zone().clone()).time();
+            self.log(&format!("Fin de la nuit gardée : {}", config.time_range.end.strftime("%H:%M"))).await;
+            return;
+        }
+        let range = TimeRange { start: config.time_range.start, end: config.time_range.end };
+        let dusk = if range.contains(now.time()) { now.clone() } else { next_occurrence(now.clone(), range.start) };
+        let end = match morning_end(&now, &dusk, config) {
+            Some(m) => {
+                config.time_range.end = m.end.time();
+                self.log(&format!(
+                    "Fin de la nuit : {}, 30 min {} le lever du soleil (jusqu'à 30 min après, il faudrait {:.0} Wh ; batterie comptée à {:.0} Wh)",
+                    m.end.strftime("%H:%M"), if m.after_sunrise { "après" } else { "avant" }, m.needed_wh, config.power.battery_wh
+                ))
+                .await;
+                m.end
+            }
+            None => next_occurrence(dusk, range.end),
+        };
+        if let Some(ref mut m) = marker {
+            m.end_epoch_ms = Some(end.timestamp().as_millisecond());
+            if let Err(e) = m.save(marker_path) {
+                warn!("Orchestrator: cannot update night marker: {}", e);
             }
         }
     }
@@ -861,7 +901,10 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
 
             let current_phase = night.sm.phase();
             let exposure = night.exposure.current();
-            let (live_capture_interval, live_watch_interval) = self.live_intervals(&mut night.detector).await;
+            let (mut live_capture_interval, live_watch_interval) = self.live_intervals(&mut night.detector).await;
+            if night.daylight {
+                live_capture_interval = live_capture_interval.max(DAYLIGHT_INTERVAL_SECS);
+            }
 
             let wants_raw = captures_raw_now(current_phase, config.capture.output_format);
             self.camera.set_pace(night_pace(current_phase, config.capture.regular_secs.unwrap_or(live_capture_interval), &config.capture)).await;
@@ -880,6 +923,11 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
             let capture_ms = capture_started.elapsed().as_millis() as u64;
 
             let sky = self.update_gate(config, files, night).await;
+            // Morning of a night that ends around sunrise: no aurora can be
+            // seen any more, a photo from time to time is enough
+            night.daylight = config.time_range.sunrise_end
+                && sky.as_ref().is_some_and(|s| s.sun_alt_deg > crate::core::sky::SUN_SUSPEND_DEG);
+            night.exposure.set_daylight(night.daylight);
             let ramp = night.twilight_ramp(sky.as_ref());
             let det_result = night.analyze(&analysis_frame, config, current_phase, ramp);
             let program = self.exposure_program(files, night, &det_result, ramp).await;
@@ -1799,6 +1847,8 @@ struct NightLoop {
     dng_bytes: u64,
     /// The key fills up: RAW for the auroras only, see [`aurora_reserve_bytes`].
     raw_for_auroras: bool,
+    /// Sun above -6° in the morning of a night ending around sunrise.
+    daylight: bool,
 }
 
 /// Beat of the regular timelapse: the photos start on a fixed grid, so a
@@ -1936,6 +1986,10 @@ pub fn secs_fr(us: u64) -> String {
     s.strip_suffix(".0").unwrap_or(&s).replace('.', ",")
 }
 
+/// Seconds between two photos once the Sun is above -6° in the morning: saves the
+/// key and the battery under a sky without visible aurora.
+const DAYLIGHT_INTERVAL_SECS: u32 = 30;
+
 /// Watch thumbnails: at most one every this many seconds (about one per
 /// minute with the default watch interval of 60 s).
 pub const WATCH_THUMB_MIN_SECS: i64 = 55;
@@ -2030,7 +2084,7 @@ impl NightLoop {
         // the exposure has reached the target: before 1.15.0 the lock froze
         // the underexposed end of the calibration for the whole night.
         // The twilight ramp keeps the lock waiting until the Sun is low.
-        if !(phase == Phase::Run && config.exposure.lock_in_run && self.exposure.settled() && !twilight_ramp) {
+        if !(phase == Phase::Run && config.exposure.lock_in_run && self.exposure.settled() && !twilight_ramp && !self.daylight) {
             self.exposure.update_with(&hist, phase, twilight_ramp);
         }
         // The detector extracts the ROI itself: give it the full frame
@@ -2647,6 +2701,7 @@ mod tests {
             photographed: false,
             dng_bytes: 0,
             raw_for_auroras: false,
+            daylight: false,
         };
 
         // Not settled yet (calibration did not converge): the lock waits
