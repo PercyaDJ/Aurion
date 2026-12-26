@@ -58,6 +58,8 @@
   dernière nuit est gardé sur la carte SD.
 - La durée comparée est celle de la nuit calculée d'après le Soleil, plus celle des heures fixes.
 - Chaque nuit copie les réglages sur la clé branchée.
+- Une aurore qui dure toute la nuit, ou une ville prise pour une aurore, raccourcit les poses et remplit la clé plus vite.
+  Quand il ne reste que 2 heures de JPEG, toutes les photos passent en JPEG au lieu d'arrêter la nuit. Le bilan le dit.
 
 **Fin de la nuit selon la batterie** (*Réglages*, désactivé par défaut)
 - Avec « Du crépuscule à l'aube » : arrêt 30 minutes avant le lever du soleil, ou 30 minutes après si l'énergie prévue

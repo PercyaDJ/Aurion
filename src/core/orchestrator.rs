@@ -199,6 +199,8 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
             photographed: false,
             dng_bytes: 0,
             raw_for_auroras: false,
+            jpeg_bytes: 0,
+            jpeg_only: false,
             daylight: false,
         };
         let stop = self.capture_loop(&config, &mut files, &mut night, mode).await;
@@ -771,6 +773,7 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
                 night.key.recovered();
                 // Perhaps another key, with more room
                 night.raw_for_auroras = false;
+                night.jpeg_only = false;
                 let msg = "Clé USB retrouvée : la nuit continue";
                 self.log(msg).await;
                 files.text(msg);
@@ -1058,7 +1061,7 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
     /// until the end of the night: a timelapse that switches back and forth
     /// is worse than one that switches once.
     async fn spare_key(&self, config: &AppConfig, files: &mut NightFiles, night: &mut NightLoop) {
-        if night.raw_for_auroras || night.dng_bytes == 0 || night.sm.phase() != Phase::Run
+        if night.jpeg_only || night.dng_bytes == 0 || night.sm.phase() != Phase::Run
             || !matches!(config.capture.output_format, OutputFormat::RawDng | OutputFormat::RawAndJpg)
         {
             return;
@@ -1066,7 +1069,17 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
         let Ok(info) = self.storage.info() else { return };
         let usable = usable_bytes(info.total_bytes, info.free_bytes, config.storage.critical_percent as f64);
         let left = night.window.hours_left(self.now());
-        if usable >= aurora_reserve_bytes(&config.capture, night.dng_bytes, left) {
+        if usable < jpeg_reserve_bytes(&config.capture, night.jpeg_bytes, left) {
+            // An aurora all night (or a town taken for one): JPEG until the
+            // morning rather than a camera stopped in the middle of the night
+            night.jpeg_only = true;
+            night.report.jpeg_only_epoch_ms = Some(self.now().timestamp().as_millisecond());
+            let msg = "Clé presque pleine : JPEG pour toutes les photos, pour tenir plus longtemps";
+            self.log(msg).await;
+            files.text(msg);
+            return;
+        }
+        if night.raw_for_auroras || usable >= aurora_reserve_bytes(&config.capture, night.dng_bytes, left) {
             return;
         }
         night.raw_for_auroras = true;
@@ -1286,9 +1299,12 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
         }
         if let Some(r) = shot.raw {
             night.dng_bytes = r.raw_bytes.len().max(r.data.len()) as u64;
+            // Not told by the simulated camera: a quarter of the RAW
+            let jpeg = shot.frame.raw_bytes.len() as u64;
+            night.jpeg_bytes = if jpeg > 0 { jpeg } else { night.dng_bytes / 4 };
         }
         let format = if night.raw_for_auroras { OutputFormat::JpgAuroraRaw } else { config.capture.output_format };
-        let raw = shot.raw.filter(|_| keeps_raw(format, night.last_aurora_at.clone(), self.now()));
+        let raw = shot.raw.filter(|_| !night.jpeg_only && keeps_raw(format, night.last_aurora_at.clone(), self.now()));
         let (saved, lines) = self.save_frame(config, &files.layout, shot.frame, raw, night.frame_number, shot.detected, &mut night.stacker).await;
         for line in lines {
             files.text(&line);
@@ -1866,6 +1882,10 @@ struct NightLoop {
     dng_bytes: u64,
     /// The key fills up: RAW for the auroras only, see [`aurora_reserve_bytes`].
     raw_for_auroras: bool,
+    /// Size of the last JPEG.
+    jpeg_bytes: u64,
+    /// Even the auroras in JPEG, see [`jpeg_reserve_bytes`].
+    jpeg_only: bool,
     /// Sun above -6° in the morning of a night ending around sunrise.
     daylight: bool,
 }
@@ -2224,6 +2244,16 @@ pub fn aurora_reserve_bytes(capture: &crate::core::config::CaptureConfig, dng_by
     (hours_left.min(AURORA_RESERVE_HOURS) * 3600.0 / period * dng_bytes as f64) as u64
 }
 
+/// Hours of JPEG kept possible at the very end of the key.
+pub const JPEG_RESERVE_HOURS: f64 = 2.0;
+
+/// Room kept for the JPEG once the RAW of the auroras have used the rest:
+/// [`JPEG_RESERVE_HOURS`] at the pace of a strong aurora (4 s exposures).
+pub fn jpeg_reserve_bytes(capture: &crate::core::config::CaptureConfig, jpeg_bytes: u64, hours_left: f64) -> u64 {
+    let period = capture.period_secs(6.0); // 4 s and the camera overhead
+    (hours_left.min(JPEG_RESERVE_HOURS) * 3600.0 / period * jpeg_bytes as f64) as u64
+}
+
 pub fn storage_verdict(free_bytes: u64, status: StorageStatus) -> StorageVerdict {
     if free_bytes < MIN_FREE_BYTES {
         StorageVerdict::StopNearlyFull
@@ -2549,6 +2579,9 @@ mod tests {
         c.regular_secs = Some(12);
         let gb = |h| (aurora_reserve_bytes(&c, 14_000_000, h) as f64 / 1e9 * 10.0).round() / 10.0;
         assert_eq!((gb(9.0), gb(1.0), gb(0.0)), (12.6, 4.2, 0.0));
+        c.regular_secs = None;
+        assert_eq!(jpeg_reserve_bytes(&c, 4_000_000, 9.0), 4_800_000_000, "2 h, one photo every 6 s");
+        assert_eq!(jpeg_reserve_bytes(&c, 4_000_000, 0.5), 1_200_000_000);
         let timer = NightWindow::new(Some(8.0), night_range(), at(21, 0));
         assert_eq!(timer.hours_left(at(23, 30)), 5.5);
         let range = NightWindow::new(None, night_range(), at(21, 0));
@@ -2720,6 +2753,8 @@ mod tests {
             photographed: false,
             dng_bytes: 0,
             raw_for_auroras: false,
+            jpeg_bytes: 0,
+            jpeg_only: false,
             daylight: false,
         };
 
