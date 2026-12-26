@@ -50,6 +50,10 @@
 - Donne un DNG en plus dans `DEBRUITE/`, sans modèle appris ni carte graphique. Mode d'emploi, mesures et limites :
   [GUIDE_PHOTO.md](docs/GUIDE_PHOTO.md), levier 4.
 
+**Clé retirée le matin sans téléphone**
+- Témoin facultatif : une LED sur la broche 11 (GPIO 17) reste allumée tant qu'Aurion tourne et s'éteint une fois la clé
+  démontée. Câblage : [GUIDE_EXPEDITION.md](docs/GUIDE_EXPEDITION.md).
+
 **RAW de la ZWO jamais bouchés**
 - Le niveau de noir écrit dans un RAW ne peut plus dépasser les zones les plus sombres de la photo.
 - Une étoile saturée ne peut plus changer l'échelle des valeurs, ce qui aurait pu donner un noir quatre fois trop haut, donc

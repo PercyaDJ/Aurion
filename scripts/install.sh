@@ -490,6 +490,9 @@ dtparam=act_led_trigger=none
 dtparam=act_led_activelow=off
 dtparam=pwr_led_trigger=none
 dtparam=pwr_led_activelow=off
+# Témoin de la clé (LED facultative, broche 11 = GPIO 17) : allumé tant que le Pi
+# tourne ; le noyau l'éteint à l'arrêt, une fois la clé démontée
+dtoverlay=gpio-led,gpio=17,label=aurion-cle,trigger=default-on
 $POWER_END
 CFG
   else
