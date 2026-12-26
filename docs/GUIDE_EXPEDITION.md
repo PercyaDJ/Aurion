@@ -10,7 +10,7 @@ les photos quand on repasse.
 
 | Moment | Raspberry Pi 5 | Raspberry Pi 4 |
 |---|---|---|
-| Premier soir | réglages depuis le téléphone, **Plusieurs nuits (expédition)** coché, puis on quitte la page | idem |
+| Premier soir | réglages depuis le téléphone, **Départ automatique** coché, puis on quitte la page | idem |
 | Démarrage | la nuit démarre seule 5 min après la dernière utilisation de la page | idem |
 | Fin de nuit | photos rangées, `aurores.csv` écrit, **réveil programmé** 10 min avant le début de la nuit suivante (mode plage horaire), extinction | photos rangées, extinction |
 | Soir suivant | il se rallume seul, la nuit démarre seule | **rebrancher la batterie** (ou appuyer sur son bouton) : la nuit démarre seule 5 min après |
@@ -135,6 +135,19 @@ de la clé : elle ne peut pas s'éteindre trop tôt.
 
 Pas encore essayé sur un vrai Raspberry Pi.
 
+### Heure d'arrêt
+
+*Réglages*, **Du crépuscule à l'aube**, puis **Finir selon la batterie** : arrêt 30 minutes avant le lever du soleil, ou
+30 minutes après si l'énergie prévue tient dans 90 % de la batterie. Le calcul part du lancement, batterie pleine :
+lancer tôt compte. À mesurer dehors, puis corriger *Énergie de la batterie* et *Consommation moyenne*.
+
+### Batterie vide pendant la nuit
+
+Le Raspberry Pi ne voit pas le niveau d'une batterie externe : elle donne 5 V, puis plus rien. Aurion est donc fait pour
+être coupé net. Chaque photo est écrite en entier avant de recevoir son nom : on perd au plus celle en cours. Au
+redémarrage, la clé est vérifiée avant usage et la nuit reprend si elle n'est pas finie. Essayé au banc virtuel, pas encore
+en coupant une vraie batterie.
+
 ## 5. Photos bien exposées, bruit minimal en RAW
 
 Réglages conseillés pour une expédition (détail dans [GUIDE_PHOTO.md](GUIDE_PHOTO.md)) :
@@ -149,7 +162,7 @@ Réglages conseillés pour une expédition (détail dans [GUIDE_PHOTO.md](GUIDE_
 ## 6. Check-list avant de partir
 
 1. Carte SD à jour (dernière release), clé ou disque USB exFAT vide, 512 Go conseillés.
-2. Accueil : **Plusieurs nuits (expédition)** coché, format **RAW**, plage horaire adaptée à la latitude et à la
+2. Accueil : **Départ automatique** coché, format **RAW**, plage horaire adaptée à la latitude et à la
    saison.
 3. Vérifications de l'accueil sans point rouge ; autonomie de la clé en nuits supérieure à la durée du séjour.
 4. Pi 4 : téléphone disponible le soir ou module horloge installé. Pi 5 : pile de l'horloge conseillée.

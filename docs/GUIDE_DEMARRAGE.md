@@ -185,7 +185,7 @@ expédition, il n'y a même rien à faire : la nuit démarre seule.
 
 ## Plusieurs nuits d'affilée
 
-Cochez **Plusieurs nuits (expédition)** sur l'accueil : chaque soir la nuit démarre seule. Tout est expliqué dans
+Cochez **Départ automatique** sur l'accueil : chaque soir la nuit démarre seule. Tout est expliqué dans
 [GUIDE_EXPEDITION.md](GUIDE_EXPEDITION.md).
 
 ## Menu simple et mode expert

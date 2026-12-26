@@ -77,13 +77,28 @@ pub struct PowerConfig {
     /// and without a night in progress (0 = never).
     #[serde(default = "default_idle_off")]
     pub idle_off_minutes: u32,
+    /// Energy the battery really gives in the cold (Wh), measured or
+    /// estimated: the Pi cannot read the level of a power bank.
+    #[serde(default = "default_battery_wh")]
+    pub battery_wh: f64,
+    /// Average draw of a night (W).
+    #[serde(default = "default_night_watts")]
+    pub night_watts: f64,
 }
 
 fn default_idle_off() -> u32 { 60 }
+/// 90 Wh power bank: estimate at -10 °C, to replace after a real night.
+fn default_battery_wh() -> f64 { 69.0 }
+/// Upper bound with a ZWO ASI294MC on a Pi 4, to replace by the measure.
+fn default_night_watts() -> f64 { 7.0 }
 
 impl Default for PowerConfig {
     fn default() -> Self {
-        Self { idle_off_minutes: default_idle_off() }
+        Self {
+            idle_off_minutes: default_idle_off(),
+            battery_wh: default_battery_wh(),
+            night_watts: default_night_watts(),
+        }
     }
 }
 
@@ -380,6 +395,11 @@ pub struct TimeRangeConfig {
     /// Written only when on.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub nautical_start: bool,
+    /// With `auto_twilight` and a place: the night ends 30 min before
+    /// sunrise, or 30 min after when the battery is expected to last
+    /// (`night::morning_end`), instead of -12°. Written only when on.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sunrise_end: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -595,6 +615,11 @@ impl AppConfig {
                 "L'extinction automatique doit être 0 (jamais) ou entre 10 et 1440 minutes".into(),
             ));
         }
+        if !(5.0..=500.0).contains(&self.power.battery_wh) || !(1.0..=30.0).contains(&self.power.night_watts) {
+            return Err(ConfigError::ValidationError(
+                "La batterie doit être entre 5 et 500 Wh, la consommation entre 1 et 30 W".into(),
+            ));
+        }
         if let Some(ref l) = self.location {
             if !(-90.0..=90.0).contains(&l.latitude) || !(-180.0..=180.0).contains(&l.longitude) {
                 return Err(ConfigError::ValidationError(
@@ -791,6 +816,7 @@ impl Default for AppConfig {
                 duration_hours: None,
                 auto_twilight: false,
                 nautical_start: false,
+                sunrise_end: false,
             },
             storage: StorageConfig {
                 mount_point: "/mnt/capture".into(),

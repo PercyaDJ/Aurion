@@ -17,7 +17,7 @@
 
 use std::path::Path;
 
-use crate::core::time::{local_earliest, Time, Timestamp, ZonedDateTime};
+use crate::core::time::{local_earliest, plus_secs, secs_between, Time, Timestamp, ZonedDateTime};
 use serde::{Deserialize, Serialize};
 
 use crate::core::models::TimeRange;
@@ -35,6 +35,42 @@ pub const SLEEP_IF_START_IN_SECS: i64 = 2 * 3600;
 /// Wake-up programmed this long before the start of the night (boot, then
 /// the automatic start window).
 pub const WAKE_LEAD_SECS: i64 = 10 * 60;
+
+/// End of the night around sunrise: this long before, or after.
+const SUNRISE_MARGIN_SECS: i64 = 30 * 60;
+/// Share of the battery that may be planned: the rest covers what is not
+/// measured (colder night, tired battery).
+const BATTERY_SHARE: f64 = 0.9;
+
+/// End of the night chosen by [`morning_end`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct MorningEnd {
+    pub end: ZonedDateTime,
+    /// 30 min after sunrise (true) or 30 min before (false).
+    pub after_sunrise: bool,
+    /// Energy needed from now to 30 min after sunrise (Wh).
+    pub needed_wh: f64,
+}
+
+/// "Finir au lever du soleil": 30 min before sunrise, or 30 min after when
+/// the expected energy fits in the battery. The Pi cannot read the level of a
+/// power bank: the choice rests on the settings, from the launch (`now`,
+/// battery full) and not from dusk. `None`: option off, no place, or no
+/// sunrise late enough (keep the end already planned).
+pub fn morning_end(now: &ZonedDateTime, dusk: &ZonedDateTime, config: &crate::core::config::AppConfig) -> Option<MorningEnd> {
+    let place = config.location.as_ref()?.place();
+    if !config.time_range.sunrise_end {
+        return None;
+    }
+    let (_, sunrise) = crate::core::sky::night_between(dusk, place, crate::core::sky::SUNRISE_DEG)?;
+    let (before, after) = (plus_secs(&sunrise, -SUNRISE_MARGIN_SECS), plus_secs(&sunrise, SUNRISE_MARGIN_SECS));
+    if before <= *dusk {
+        return None;
+    }
+    let needed_wh = secs_between(now, &after) as f64 / 3600.0 * config.power.night_watts;
+    let after_sunrise = needed_wh <= config.power.battery_wh * BATTERY_SHARE;
+    Some(MorningEnd { end: if after_sunrise { after } else { before }, after_sunrise, needed_wh })
+}
 
 /// Next time `t` occurs strictly after `after` (local time).
 /// A time skipped by a daylight saving change is skipped that day; a repeated
@@ -56,7 +92,8 @@ pub fn next_occurrence(after: ZonedDateTime, t: Time) -> ZonedDateTime {
 pub struct NightMarker {
     /// When the night was launched (Unix milliseconds).
     pub started_epoch_ms: i64,
-    /// Timer mode: planned end (Unix milliseconds). None = time range mode.
+    /// Planned end (Unix milliseconds): timer mode, or range computed from the
+    /// Sun. None = fixed time range.
     pub end_epoch_ms: Option<i64>,
     /// Timer mode: planned duration, upper bound of any resumed capture.
     pub duration_hours: Option<f64>,
@@ -130,6 +167,8 @@ impl NightMarker {
                 // Less than a minute left: the night is over.
                 (remaining > 1.0 / 60.0).then(|| ResumePlan::Timer(remaining.min(total)))
             }
+            // Range computed from the Sun: over once its own end is past
+            (Some(end), None) => (now_ms < end).then_some(ResumePlan::Range),
             _ => {
                 // The night launched at `started` ends at the first range end
                 // after it (launched at 14:00 for 21:00 → 06:00 tomorrow).
@@ -161,6 +200,42 @@ mod tests {
         let m = NightMarker::new(at(21, 0), Some(6.0));
         assert_eq!(m.resume_plan(at(23, 0), &range()), Some(ResumePlan::Timer(4.0)));
         assert_eq!(m.resume_plan(plus_secs(&at(3, 0), DAY), &range()), None, "night over");
+    }
+
+    /// Tromsø on 31 March 2027, launched when the Sun reaches -12°.
+    fn tromso_night() -> (ZonedDateTime, crate::core::config::AppConfig) {
+        let location = Some(crate::core::config::LocationConfig { name: "Tromsø".into(), latitude: 69.65, longitude: 18.96 });
+        let mut c = crate::core::config::AppConfig { location, ..Default::default() };
+        c.time_range.sunrise_end = true;
+        let noon = crate::core::time::utc(jiff::civil::date(2027, 3, 31).at(12, 0, 0, 0)).to_zoned_datetime(jiff::tz::TimeZone::UTC);
+        let place = c.location.as_ref().unwrap().place();
+        (crate::core::sky::night_between(&noon, place, -12.0).unwrap().0, c)
+    }
+
+    #[test]
+    fn the_battery_decides_the_end_around_sunrise() {
+        let (dusk, mut c) = tromso_night();
+        // Sunrise on 1 April at 03:50 UTC (05:50 in Norway)
+        let long = morning_end(&dusk, &dusk, &c).unwrap();
+        assert!(long.after_sunrise && (55.0..58.0).contains(&long.needed_wh), "{:?}", long);
+        assert!((long.end.hour(), long.end.minute()) >= (4, 15) && (long.end.hour(), long.end.minute()) <= (4, 25), "{:?}", long);
+        // Launched three hours earlier: the wait counts, the battery is too short
+        let early = morning_end(&plus_secs(&dusk, -3 * 3600), &dusk, &c).unwrap();
+        assert!(!early.after_sunrise, "{:?}", early);
+        assert_eq!(secs_between(&early.end, &long.end), 3600);
+        // Weaker battery
+        c.power.battery_wh = 60.0;
+        assert!(!morning_end(&dusk, &dusk, &c).unwrap().after_sunrise);
+        c.time_range.sunrise_end = false;
+        assert_eq!(morning_end(&dusk, &dusk, &c), None);
+    }
+
+    #[test]
+    fn a_night_planned_from_the_sun_does_not_resume_after_its_end() {
+        let mut m = NightMarker::new(at(21, 0), None);
+        m.end_epoch_ms = Some(plus_secs(&at(5, 20), DAY).timestamp().as_millisecond());
+        assert_eq!(m.resume_plan(plus_secs(&at(5, 0), DAY), &range()), Some(ResumePlan::Range));
+        assert_eq!(m.resume_plan(plus_secs(&at(5, 30), DAY), &range()), None, "even inside the fixed range");
     }
 
     #[test]

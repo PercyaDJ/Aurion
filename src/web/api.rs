@@ -138,7 +138,14 @@ pub fn sky_check(config: &AppConfig, now: &crate::core::time::ZonedDateTime) -> 
     let place = if loc.name.is_empty() { format!("{:.2}, {:.2}", loc.latitude, loc.longitude) } else { loc.name.clone() };
     let mut detail = format!("{}. Lieu : {}.", moon, place);
     if config.time_range.auto_twilight && config.time_range.duration_hours.is_none() {
-        detail.push_str(" La nuit suivra cette plage (du crépuscule à l'aube).");
+        let start = if config.time_range.nautical_start { crate::core::sky::NAUTICAL_START_DEG } else { crate::core::sky::TWILIGHT_GATE_DEG };
+        let end = crate::core::sky::night_between(now, loc.place(), start)
+            .and_then(|(dusk, _)| crate::core::night::morning_end(now, &dusk, config));
+        match end {
+            Some(m) => detail.push_str(&format!(" Lancée maintenant, la nuit s'arrêtera à {}, 30 min {} le lever du soleil.",
+                m.end.strftime("%H:%M"), if m.after_sunrise { "après" } else { "avant" })),
+            None => detail.push_str(" La nuit suivra cette plage (du crépuscule à l'aube)."),
+        }
     }
     let title = format!("Ce soir : {}", dark);
     check("sky", "ok", title, detail)
@@ -567,7 +574,7 @@ pub async fn get_preflight(State(state): State<AppState>) -> Json<Preflight> {
         } else {
             ""
         };
-        checks.push(check("expedition", "ok", format!("Mode expédition{}{}", if nights.is_empty() { "" } else { " : " }, nights),
+        checks.push(check("expedition", "ok", format!("Départ automatique{}{}", if nights.is_empty() { "" } else { " : " }, nights),
             format!("{}{}", how, raw_note)));
     }
 

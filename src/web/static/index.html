@@ -56,7 +56,7 @@
 
             <!-- Mode expédition : démarrage automatique -->
             <section id="autoStartCard" class="card resume-card" hidden>
-                <h2>Mode expédition</h2>
+                <h2>Départ automatique</h2>
                 <p id="autoStartText"></p>
             </section>
 
@@ -168,8 +168,8 @@
                 </div>
                 <label class="switch-row">
                     <input type="checkbox" id="expeditionToggle" onchange="toggleExpedition(this.checked)">
-                    <span><b>Plusieurs nuits (expédition)</b><small>Chaque soir, la nuit démarre seule quand vous
-                            quittez cette page. Idéal pour poser la caméra plusieurs jours.</small></span>
+                    <span><b>Départ automatique</b><small>Rangez le téléphone : la nuit démarre seule 5 minutes
+                            après, chaque soir. À cocher une fois.</small></span>
                 </label>
                 <p class="muted small" id="capacityLine"></p>
             </section>
@@ -601,7 +601,7 @@
                 : ' Le matin, il s\'éteint : rebranchez la batterie le soir, la nuit démarre seule.';
             document.getElementById('autoStartText').textContent = pf.auto_start_blocked
                 ? 'Démarrage automatique en attente : ' + pf.auto_start_blocked + '.'
-                : 'La nuit démarrera seule 5 minutes après que vous aurez quitté cette page (écran éteint ou page fermée).' + wake;
+                : 'La nuit démarrera seule 5 minutes après que vous aurez quitté cette page (écran éteint, page fermée ou téléphone éloigné). Rouvrez-la avant pour garder la main.' + wake;
         }
 
         async function toggleExpedition(on) {
@@ -611,7 +611,7 @@
                 await apiFetch('/api/config', {
                     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cfg),
                 });
-                showToast(on ? 'Mode expédition activé' : 'Mode expédition désactivé', 'success');
+                showToast(on ? 'Départ automatique activé' : 'Départ automatique désactivé', 'success');
                 loadPreflight();
             } catch (e) {
                 showToast(e.message, 'error');
