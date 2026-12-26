@@ -16,6 +16,9 @@ aurores rouges et violettes ajoutent du rouge et du bleu sans vert.
    cases presque noires (montagne, coins sombres, bouchon) laissées de côté.
 2. Teinte de la case : `ln V - (ln R + ln B) / 2`. C'est un rapport : la pose ne le change pas.
 3. Contraste : moyenne des 6 cases les plus vertes, moins le ciel de la photo (quart des cases le moins vert).
+   Une lumière dont le vert est plus faible que le rouge ou le bleu perd de son contraste : un orange de lampe ou un bleu
+   de nuit très saturés passaient sinon pour du vert. Exception : quand la lumière ajoutée au ciel est nettement verte
+   (1,7 fois le rouge et le bleu), une aurore pâle devant un ciel bleu.
 4. Seuil : 8 fois le grain du ciel (écart habituel entre deux cases voisines), entre 0,10 et 0,25. Un ciel lisse
    laisse passer une aurore plus faible. Côté magenta : 10 fois le grain, entre 0,15 et 0,30, et seulement sur des
    cases plus lumineuses que le ciel. Ciel vert partout : seuil fixe de 0,55 sur la teinte.
@@ -46,14 +49,41 @@ la caméra plein ciel de Longyearbyen (Svalbard) marquées National Institute of
 2013 marquée KHO. Les photos ne sont pas copiées ici : `testdata/aurores_svalbard/` ne contient que la couleur moyenne
 de 192 cases par cadrage, assez pour rejouer la mesure dans les tests.
 
+Ces chiffres sont ceux de la première version. La règle ajoutée ensuite les garde (aurores, vidéo, Lune) et ramène les
+fausses alertes de 1 à 0 sur 30.
+
+## Contrôle sur des photos inconnues (26 décembre 2026)
+
+194 photos de nuit prises par beaucoup d'appareils et de lieux, étiquetées avant tout calcul. Une moitié, tirée au sort
+par photographe, a servi à corriger. L'autre, dite de contrôle, n'a servi qu'à mesurer.
+
+| Photos | Contrôle, avant | Contrôle, après | Toutes, avant | Toutes, après |
+|---|---|---|---|---|
+| Aurores vues | 16 sur 17 | **16 sur 17** | 45 sur 46 | **45 sur 46** |
+| Fausses alertes : étoiles, Lune, nuages | 18 sur 31 | **8 sur 31** | 40 sur 64 | **21 sur 64** |
+| Fausses alertes : crépuscule | 8 sur 11 | **5 sur 11** | 21 sur 24 | **14 sur 24** |
+| Fausses alertes : ville | 21 sur 23 | **15 sur 23** | 44 sur 48 | **34 sur 48** |
+| Fausses alertes : photo noire (bouchon) | 0 sur 7 | **0 sur 7** | 0 sur 12 | **0 sur 12** |
+
+La première mesure (1 fausse alerte sur 30, Svalbard) était donc trop optimiste. Le crépuscule compte moins en vrai :
+Aurion suspend la détection quand le Soleil est au-dessus de -6°, ce que `aurion replay` ne simule pas. La ville reste le
+point faible : façades et lampadaires dans le cadre.
+
+**Source** : [Open Images](https://storage.googleapis.com/openimages/web/index.html), photos Flickr sous licence
+CC BY 2.0. `testdata/nuits_openimages/` contient la couleur moyenne des cases, l'auteur et la page de chaque photo, pas les
+photos.
+
 ## Ce que ces mesures ne prouvent pas
 
-- 15 photos sur 8 nuits, un seul lieu, une autre caméra. Cinq cadrages par photo, donc pas 59 images indépendantes.
+- Photos inconnues : JPEG souvent retouchés (couleurs poussées), cadrages choisis par un photographe. Étiquettes posées à
+  l'oeil par Claude, sur de petites vignettes. Une seule photo par scène, sans la mémoire d'une photo à l'autre.
+
+- Svalbard : 15 photos sur 8 nuits, un seul lieu, une autre caméra. Cinq cadrages par photo, donc pas 59 images indépendantes.
 - Les étiquettes (nette, faible, aucune) ont été posées à l'oeil par Claude. 16 cadrages douteux sont exclus.
 - Les seuils ont été choisis sur ces mêmes photos. De 7 à 10 fois le grain, toutes les aurores restent vues, avec 2 à 0
   fausses alertes. La vidéo, elle, n'a pas servi au réglage.
 - Les compositions sous la Lune sont calculées, pas photographiées.
-- Pas testés : neige au sol, montagnes, lampes vertes, lueur verte naturelle du ciel, crépuscule au ras de l'horizon.
+- Peu testés : neige au sol, montagnes, lampes vertes. La lueur verte naturelle du ciel peut déclencher.
 - Aucune image d'Aurion. La IMX477 et l'ASI294MC restent à vérifier.
 
 ## Rejouer sur ses propres photos
