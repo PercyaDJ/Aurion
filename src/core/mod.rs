@@ -30,6 +30,7 @@ pub mod sky;
 pub mod labels;
 pub mod focus;
 pub mod foreground;
+pub mod heat;
 pub mod camera_info;
 pub mod lens;
 pub mod ljpeg;

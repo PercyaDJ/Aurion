@@ -131,6 +131,8 @@ pub struct AppState {
     pub system_actions: bool,
     /// Exposure of the last preview (default settings for dark frames).
     pub last_preview: Arc<RwLock<Option<crate::core::models::ExposureSettings>>>,
+    /// Last believable sensor temperature (°C), and when.
+    pub sensor_temp: Arc<RwLock<Option<(tokio::time::Instant, f64)>>>,
     /// Progress of a dark frame series: (done, total, last error).
     pub darks: Arc<RwLock<Option<DarkProgress>>>,
     /// Merge of several photos into less noisy RAW files.
@@ -244,6 +246,7 @@ impl AppState {
             camera_lock: Arc::new(Mutex::new(())),
             system_actions: cfg!(feature = "rpi"),
             last_preview: Arc::new(RwLock::new(None)),
+            sensor_temp: Arc::new(RwLock::new(None)),
             darks: Arc::new(RwLock::new(None)),
             clean: Arc::new(std::sync::Mutex::new(None)),
             camera_check: Arc::new(RwLock::new(None)),

@@ -8,6 +8,12 @@
 - Les rayons d'aurore et le paysage ne changent pas. Trop peu d'étoiles : résultat comme avant.
 - La focale choisie dans *Réglages photo* est écrite dans les DNG de la ZWO. Sinon, option `--focale`.
 
+**L'objectif protégé de la chaleur du boîtier**
+- Le capteur, juste derrière l'objectif, est lu à chaque photo. À 50 °C l'accueil prévient ; après 5 minutes à 55 °C, une
+  photo par minute ; à 60 °C (2 minutes ou 3 photos de suite), la nuit s'arrête proprement et le bilan le dit.
+- Une température absente ou impossible n'arrête jamais une nuit. Seuils calculés, réglables dans *Réglages photo*.
+- La température du processeur est notée à chaque photo, à côté de celle du capteur.
+
 **Le soir : une vraie photo avant de partir**
 - **Lancer la nuit** prend d'abord une photo et l'écrit sur la clé. « C'est parti » s'affiche seulement ensuite, et le témoin
   rouge clignote. Photo noire (bouchon) ou panne : la nuit ne part pas, et la page dit pourquoi.

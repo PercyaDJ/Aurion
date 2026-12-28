@@ -39,6 +39,7 @@ Une fois par sortie, après une heure dehors boîtier fermé : revérifier la mi
 | « Clé USB à préparer » | **Préparer la clé**. Attention : cela efface tout son contenu |
 | « Place limitée » | mettre l'autre clé, ou supprimer une nuit **déjà sur le SSD et visible sur le NAS** (*Photos*, *Par session*) |
 | « Caméra non détectée » | éteindre, rebrancher le câble de la ZWO sur un port **bleu**, rallumer. Encore rien : passer à l'IMX477 |
+| « La caméra chauffe » | ouvrir le couvercle ou la sortir. Ne jamais la laisser allumée, fermée, au chaud ou dans le sac |
 | « Alimentation trop faible » | câble plus court, autre port de la batterie |
 | Mauvaise heure | fermer puis rouvrir la page |
 | Mot de passe refusé | sur l'iPad, copier le fichier `aurion-reset-wifi.txt` (gardé d'avance dans *Fichiers*) à la racine de la clé, la remettre, rallumer : le mot de passe redevient `aurora2024` |
@@ -51,6 +52,7 @@ Une fois par sortie, après une heure dehors boîtier fermé : revérifier la mi
 | ZWO muette | réinitialise sa liaison USB toutes les 3 photos ratées ; après 30 minutes, redémarre le Raspberry une fois |
 | Clé débranchée | réessaie toutes les 30 secondes ; au bout de 30 minutes, s'éteint pour garder la batterie |
 | Clé presque pleine | garde la place pour les aurores en RAW, le reste passe en JPEG ; à la toute fin, tout en JPEG |
+| Boîtier trop chaud | capteur à 55 °C : une photo par minute ; à 60 °C : s'arrête proprement pour protéger l'objectif |
 | Batterie vide | coupure nette : au plus la photo en cours est perdue, les autres restent lisibles |
 | Programme bloqué | se relance et reprend la nuit |
 | Réglages abîmés | remet ceux du dernier démarrage, mot de passe compris |

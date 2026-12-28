@@ -21,6 +21,7 @@ use crate::core::night::{
 use crate::core::session_logger::SessionLogger;
 use crate::core::state_machine::StateMachine;
 use crate::core::foreground;
+use crate::core::heat::{self, HeatChange, HeatWatch};
 use crate::core::orientation::Orientation;
 use crate::ports::camera::{CameraPort, Pace};
 use crate::ports::clock::ClockPort;
@@ -229,6 +230,7 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
             jpeg_bytes: 0,
             jpeg_only: false,
             daylight: false,
+            heat: HeatWatch::default(),
             foreground: ForegroundState {
                 // Taken before the power cut
                 done: files.path.as_deref().is_some_and(|d| std::fs::read_dir(d.join(layout::FOREGROUND_DIR))
@@ -984,6 +986,9 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
                 info!("Orchestrator: shutdown signal received");
                 return StopReason::Interrupted;
             }
+            if night.heat.stop() {
+                return StopReason::TooHot;
+            }
             let pause = config.capture.watch_interval_secs.max(config.capture.capture_interval_secs as u64);
             self.expect_step(config, Duration::from_secs(pause.max(300)));
             if night.report_saved_at.elapsed() >= Duration::from_secs(night_report::SAVE_EVERY_SECS) {
@@ -1052,9 +1057,12 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
                 live_capture_interval = live_capture_interval.max(DAYLIGHT_INTERVAL_SECS);
             }
 
-            let calm = calm_secs(&config.capture, night.last_aurora_at.clone(), self.now());
+            // Too hot: at least a minute between two photos, aurora or not
+            let cooling = night.heat.interval_secs();
+            let regular_secs = config.capture.regular_secs.map(|n| n.max(cooling));
+            let calm = calm_secs(&config.capture, night.last_aurora_at.clone(), self.now()).max(cooling);
             let wants_raw = captures_raw_now(current_phase, config.capture.output_format);
-            self.camera.set_pace(night_pace(current_phase, config.capture.regular_secs.unwrap_or(live_capture_interval.max(calm)), &config.capture)).await;
+            self.camera.set_pace(night_pace(current_phase, regular_secs.unwrap_or(live_capture_interval.max(calm)), &config.capture)).await;
             let capture_started = tokio::time::Instant::now();
             if current_phase == Phase::Run {
                 night.beat.start(capture_started);
@@ -1068,6 +1076,8 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
             night.photo_at = tokio::time::Instant::now();
             night.photographed = true;
             let capture_ms = capture_started.elapsed().as_millis() as u64;
+            let cpu_temp_c = self.system.temperature_c();
+            self.watch_heat(config, files, night, analysis_frame.metadata.sensor_temp_c, cpu_temp_c).await;
 
             let sky = self.update_gate(config, files, night).await;
             // Morning of a night that ends around sunrise: no aurora can be
@@ -1106,6 +1116,7 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
                 event.moon_alt_deg = Some(round2(s.moon_alt_deg));
                 event.moon_illumination = Some(round2(s.moon_illumination));
             }
+            event.cpu_temp_c = cpu_temp_c.map(round2);
             event.watch_thumb = watch_thumb;
             event.shutter_ceiling_us = program.ceiling_us;
             event.shutter_ceiling_target_us = program.target_us;
@@ -1131,7 +1142,7 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
                 Phase::Watch => {
                     night.report.watched += 1;
                     night.pretrigger.push(analysis_frame, self.now(), det_result.detected, event, &exposure);
-                    self.watch_step(config, files, night, &det_result, live_watch_interval).await
+                    self.watch_step(config, files, night, &det_result, live_watch_interval.max(cooling as u64)).await
                 }
                 Phase::Run => {
                     night.report.add_timing(capture_ms, exposure.shutter_us);
@@ -1140,14 +1151,17 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
                     if watches_again(config, night.last_aurora_at.clone(), self.now()) {
                         self.watch_again(config, files, night).await;
                     }
-                    if let Some(n) = config.capture.regular_secs {
+                    if night.heat.stop() {
+                        continue; // this photo was the last one
+                    }
+                    if let Some(n) = regular_secs {
                         let missed = night.beat.wait(n).await;
                         if missed > 0 {
                             files.text(&format!("Timelapse régulier: photo trop longue, {} image(s) manquante(s)", missed));
                         }
                     } else {
                         // Read again: this photo may be the first of an aurora
-                        let calm = calm_secs(&config.capture, night.last_aurora_at.clone(), self.now());
+                        let calm = calm_secs(&config.capture, night.last_aurora_at.clone(), self.now()).max(night.heat.interval_secs());
                         let spent = capture_started.elapsed();
                         // Configured pause (hot-reloadable)
                         let pause = run_pause(live_capture_interval, spent).unwrap_or_default();
@@ -1160,6 +1174,24 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
                 }
             }
         }
+    }
+
+    /// Heat of the enclosure, read at every photo (`core::heat`).
+    async fn watch_heat(&self, config: &AppConfig, files: &mut NightFiles, night: &mut NightLoop, sensor_c: Option<f64>, processor_c: Option<f64>) {
+        crate::web::api::note_sensor_temp(&self.state, heat::plausible(sensor_c, processor_c)).await;
+        let Some(change) = night.heat.observe(tokio::time::Instant::now(), sensor_c, processor_c, &config.heat) else { return };
+        let msg = match change {
+            HeatChange::Warm(t) => format!("La caméra chauffe : capteur à {:.0} °C", t),
+            HeatChange::Slowed(t) => {
+                night.report.heat_slowed = true;
+                format!("Capteur à {:.0} °C depuis 5 min : une photo par minute, le temps de refroidir", t)
+            }
+            HeatChange::Released(t) => format!("Capteur redescendu à {:.0} °C : rythme normal", t),
+            HeatChange::Stop(t) => format!("Capteur à {:.0} °C : fin de la nuit pour protéger l'objectif", t),
+        };
+        warn!("Orchestrator: heat: {:?}", change);
+        self.log(&msg).await;
+        files.text(&msg);
     }
 
     /// The long exposure of the landscape, once per night, when its moment
@@ -1502,7 +1534,7 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
         // Sensor temperature from the camera metadata, processor as fallback
         let sensor = shot.raw.map(|r| &r.metadata).unwrap_or(&shot.frame.metadata).sensor_temp_c;
         night.stats.add_frame(shot.exposure.iso, shot.exposure.shutter_us, shot.detected, sensor, self.system.temperature_c());
-        if let Some(t) = sensor {
+        if let Some(t) = heat::plausible(sensor, self.system.temperature_c()) {
             let before = night.report.sensor_max_c.unwrap_or(f64::MIN);
             night.report.sensor_max_c = Some(before.max(t));
             let limit = crate::core::night_report::SENSOR_HOT_C;
@@ -2095,6 +2127,7 @@ struct NightLoop {
     /// Sun above -6° in the morning of a night ending around sunrise.
     daylight: bool,
     foreground: ForegroundState,
+    heat: HeatWatch,
 }
 
 /// Long exposure of the landscape of this night.
@@ -2989,6 +3022,7 @@ mod tests {
             jpeg_only: false,
             daylight: false,
             foreground: Default::default(),
+            heat: HeatWatch::default(),
         };
 
         // Not settled yet (calibration did not converge): the lock waits

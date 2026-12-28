@@ -1852,3 +1852,41 @@ async fn the_pace_of_the_night_is_kept_for_the_other_key() {
     assert!(NightPace::load(&night.state.paths.night_pace, OutputFormat::RawDng).is_none(), "another format");
     assert!(night.capture.join(aurion::core::config::USB_SETTINGS_FILE).exists(), "settings on the key");
 }
+
+/// A night with a sensor at this temperature; returns its report and photos.
+async fn night_at(sensor_c: f64, processor_c: f64) -> (Night, NightReport, usize) {
+    let (mut night, _) = setup(|c| c.time_range.duration_hours = Some(0.5));
+    night.system = SystemMock::new().with_temperature(processor_c);
+    let storage = StorageMock::new(night.capture.clone());
+    run_night(&night, CameraMock::with_pattern(SkyPattern::Aurora).with_reported_metadata(sensor_c), storage, clock()).await;
+    let report = NightReport::load(&night.state.paths.night_report).expect("night report");
+    let n = images(&night.capture).len();
+    (night, report, n)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_hot_enclosure_spaces_the_photos_out_even_during_an_aurora() {
+    let (_, normal, all) = night_at(30.0, 60.0).await;
+    let (night, report, spaced) = night_at(57.0, 80.0).await;
+    assert_eq!((normal.stop, normal.heat_slowed), (StopReason::TimeUp, false));
+    assert_eq!((report.stop, report.heat_slowed), (StopReason::TimeUp, true));
+    // 5 min at the usual pace, then one a minute
+    assert!(spaced < all / 2 && spaced > all / 6 + 20, "{} against {}", spaced, all);
+    assert!(session_events(&night.capture).iter().all(|e| e["sensor_temp_c"] == 57.0 && e["cpu_temp_c"] == 80.0));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_burning_sensor_ends_the_night_cleanly_and_for_good() {
+    let (night, report, photos) = night_at(61.0, 85.0).await;
+    assert_eq!((report.stop, photos), (StopReason::TooHot, 3), "the last photo is kept");
+    assert_eq!(night.system.shutdown_count(), 1);
+    assert!(!night.state.paths.night_marker.exists(), "not resumed at the next power-on");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_wrong_thermometer_never_ends_a_night() {
+    // Hotter than the processor that heats the box
+    let (_, report, photos) = night_at(90.0, 40.0).await;
+    assert_eq!((report.stop, report.heat_slowed, report.sensor_max_c), (StopReason::TimeUp, false, None));
+    assert!(photos > 100, "{}", photos);
+}

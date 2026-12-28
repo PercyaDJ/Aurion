@@ -564,6 +564,8 @@ pub async fn get_preflight(State(state): State<AppState>) -> Json<Preflight> {
         }
     }
 
+    checks.extend(heat_check(*state.sensor_temp.read().await, &config.heat));
+
     // Place, Sun and Moon of the coming night
     checks.push(sky_check(&config, &crate::core::time::now_local()));
 
@@ -655,7 +657,25 @@ pub async fn get_preview_full(State(state): State<AppState>) -> impl IntoRespons
     }
 }
 
+/// Remember what the sensor said, for the heat warning of the home page.
+pub async fn note_sensor_temp(state: &AppState, sensor_c: Option<f64>) {
+    if let Some(t) = sensor_c {
+        *state.sensor_temp.write().await = Some((tokio::time::Instant::now(), t));
+    }
+}
+
+/// Warn before the lens suffers: at home the closed enclosure warms up
+/// quickly. An old reading says nothing any more.
+pub fn heat_check(last: Option<(tokio::time::Instant, f64)>, limits: &crate::core::config::HeatConfig) -> Option<Check> {
+    let (at, t) = last?;
+    (at.elapsed() < Duration::from_secs(600) && t >= limits.warn_c).then(|| {
+        check("heat", "warn", format!("La caméra chauffe ({:.0} °C)", t),
+            format!("Ouvrez le couvercle ou sortez-la : l'objectif craint la chaleur du boîtier fermé. À {:.0} °C, la nuit s'arrête d'elle-même.", limits.stop_c))
+    })
+}
+
 async fn rpicam_still(
+    state: &AppState,
     output: &FsPath,
     settings: &crate::core::models::ExposureSettings,
     awb: &str,
@@ -663,14 +683,20 @@ async fn rpicam_still(
     let shutter = settings.shutter_us.to_string();
     let gain = crate::core::exposure::rpicam_gain(settings.iso);
     let out = output.to_string_lossy().to_string();
+    let meta = output.with_extension("json");
+    let _ = std::fs::remove_file(&meta); // never the reading of an earlier photo
+    let meta_arg = meta.to_string_lossy().to_string();
     let timeout = Duration::from_secs(settings.shutter_us.div_ceil(1_000_000) * 3 + 20);
     crate::camera::still(
         // Small EXIF thumbnail: the auto-exposure meters it, not the 12 MP image
         &["--nopreview", "-o", &out, "-t", "100", "--shutter", &shutter, "--gain", &gain, "--awb", awb,
-          "--thumb", "320:240:90"],
+          "--thumb", "320:240:90", "--metadata", &meta_arg, "--metadata-format", "json"],
         timeout,
     )
     .await?;
+    let sensor_c = crate::core::rpicam_metadata::read(&meta).sensor_temp_c;
+    let _ = std::fs::remove_file(&meta);
+    note_sensor_temp(state, crate::core::heat::plausible(sensor_c, crate::sys::cpu_temperature())).await;
     tokio::fs::read(output).await.map_err(|e| format!("Lecture échouée: {}", e))
 }
 
@@ -696,7 +722,7 @@ pub async fn capture_preview(State(state): State<AppState>) -> Response {
     let mut last: Option<(Vec<u8>, crate::core::models::ExposureSettings)> = None;
     for i in 0..4 {
         let settings = expo.current();
-        let data = match rpicam_still(&tmp_path, &settings, &config.capture.awb).await {
+        let data = match rpicam_still(&state, &tmp_path, &settings, &config.capture.awb).await {
             Ok(mut d) => {
                 orientation.tag(&mut d);
                 d
@@ -1947,6 +1973,18 @@ pub(crate) fn schedule_restart(state: &AppState) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_warm_camera_is_told_before_the_night() {
+        let (now, limits) = (tokio::time::Instant::now(), crate::core::config::HeatConfig::default());
+        assert!(heat_check(None, &limits).is_none());
+        assert!(heat_check(Some((now, 49.0)), &limits).is_none());
+        let c = heat_check(Some((now, 52.0)), &limits).unwrap();
+        assert_eq!((c.level, c.title.as_str()), ("warn", "La caméra chauffe (52 °C)"));
+        // An old reading: the camera has cooled down since, or not
+        let old = now.checked_sub(Duration::from_secs(3600));
+        assert!(old.is_none_or(|t| heat_check(Some((t, 52.0)), &limits).is_none()));
+    }
 
     #[test]
     fn wifi_scan_parsing() {

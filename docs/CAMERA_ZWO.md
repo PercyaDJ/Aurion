@@ -71,6 +71,23 @@ Champ sur ce capteur : 104° × 82° (calcul). Dans *Réglages photo* : 7,5 mm e
   ([mesures sur images calculées](GUIDE_PHOTO.md#levier-4--combiner-plusieurs-photos)). La focale choisie est écrite dans
   chaque DNG : choisissez-la avant la première nuit. Dans la caméra, *Réduire le bruit* ne suit pas les étoiles.
 
+## Chaleur du boîtier et objectif
+
+Le Raspberry chauffe le boîtier fermé, et l'objectif avec. L'objectif n'a pas de thermomètre : Aurion lit celui du capteur,
+juste derrière lui, à chaque photo. D'après le calcul du boîtier, l'objectif est 6 à 8 °C plus frais.
+
+| Capteur | Ce que fait Aurion |
+|---|---|
+| 50 °C | l'accueil prévient (d'après la dernière photo, *Preview* comprise), le journal le note |
+| 55 °C pendant 5 minutes | une photo par minute, aurore ou pas, jusqu'à redescendre sous 52 °C |
+| 60 °C pendant 2 minutes, ou 3 photos de suite | la nuit s'arrête proprement, clé démontée, et ne reprend pas seule |
+
+- Seuils réglables dans *Réglages photo* (`heat` dans les réglages). Ils viennent d'un calcul, pas d'une mesure.
+- Une lecture absente, hors de -50 à 95 °C, ou plus chaude de 10 °C que le processeur est ignorée : un thermomètre en panne
+  n'arrête pas une nuit, mais il ne protège plus non plus.
+- `event.jsonl` garde les deux températures de chaque photo : `sensor_temp_c` et `cpu_temp_c`.
+- À vérifier sur la vraie ASI294MC : que le modèle non refroidi donne bien sa température.
+
 ## Limites actuelles
 
 - Caméras **monochromes** : refusées avec un message clair.
