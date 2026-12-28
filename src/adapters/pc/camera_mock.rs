@@ -136,6 +136,8 @@ impl CameraMock {
             iso: exif.iso,
             color_matrix: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
             neutral: [1.0; 3],
+            focal_mm: None,
+            pixel_um: None,
         };
         let mut dng = Vec::new();
         crate::core::dng::write_dng(&mut dng, w, h, &px, &crate::core::dng::DngLayout::default(), Some(&camera)).expect("write to memory");

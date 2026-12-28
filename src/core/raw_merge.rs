@@ -13,9 +13,12 @@
 //! - a single pixel far from the reference (star that turned, satellite,
 //!   cosmic ray) is refused.
 //!
-//! So nothing needs aligning: landscape, quiet sky and slow glow are averaged,
-//! stars and fast rays stay as they are in the reference. Following the rays
-//! from one photo to the next was tried and left out: it softened them.
+//! So nothing has to be aligned: landscape, quiet sky and slow glow are
+//! averaged, stars and fast rays stay as they are in the reference. Following
+//! the rays from one photo to the next was tried and left out: it softened
+//! them. A computer that knows the focal length first turns the sky of the
+//! neighbours onto the reference (`core::sky_align`), so that the stars are
+//! averaged too.
 //!
 //! Nothing here is tied to one sensor: the noise is measured on the photos
 //! themselves (difference of two of them, neighbouring pixels subtracted, so
@@ -35,6 +38,7 @@ use crate::core::dng::{DngInfo, DngReader};
 use crate::core::layout::{self, CLEAN_DIR, CLEAN_TAG, RAW_DIR};
 use crate::core::models::SessionEvent;
 use crate::core::raw_denoise::{self, box_mean, Noise, Planes};
+use crate::core::sky_align::{self, SkyStats};
 
 /// Neighbours merged at most, and how far in time (each side).
 pub const MAX_NEIGHBOURS: usize = 8;
@@ -63,12 +67,22 @@ const PIXEL_NONE: f32 = 4.5;
 /// Brightness difference always tolerated (gain steps, lamp flicker).
 const LEVEL_TOLERANCE: f32 = 0.005;
 
+/// A star keeps its merged values where the noise left (variance, share of
+/// that of one photo) is below the first, none above the second.
+const STAR_FULL: f32 = 0.2;
+const STAR_NONE: f32 = 0.4;
+
 /// How a merge runs.
 #[derive(Debug, Clone, Copy)]
 pub struct Options {
     pub threads: usize,
     /// Share of the remaining noise removed afterwards (0 to 1), none: merge only.
     pub denoise: Option<f32>,
+    /// Follow the stars from one photo to the next, when the focal length is
+    /// known (photos in memory only).
+    follow_stars: bool,
+    /// Focal length of the lens (mm), otherwise the one written in the DNG.
+    focal_mm: Option<f64>,
     /// Bayer cells (2 × 2 pixels) processed at a time by each thread.
     band_cells: usize,
 }
@@ -76,12 +90,18 @@ pub struct Options {
 impl Options {
     /// On the camera: little memory, merge only.
     pub fn camera() -> Self {
-        Self { threads: 1, denoise: None, band_cells: 32 }
+        Self { threads: 1, denoise: None, follow_stars: false, focal_mm: None, band_cells: 32 }
     }
 
     /// On a computer, the day after.
     pub fn computer(threads: usize, denoise: f32) -> Self {
-        Self { threads: threads.max(1), denoise: Some(denoise.clamp(0.0, 1.0)), band_cells: 128 }
+        Self { threads: threads.max(1), denoise: Some(denoise.clamp(0.0, 1.0)), follow_stars: true, focal_mm: None, band_cells: 128 }
+    }
+
+    /// Focal length of the lens (mm), for photos that do not say it.
+    pub fn with_focal(mut self, mm: Option<f64>) -> Self {
+        self.focal_mm = mm;
+        self
     }
 }
 
@@ -91,6 +111,8 @@ impl Options {
 pub struct Neighbour {
     pub path: PathBuf,
     pub scale: f32,
+    /// Time after the reference (negative: before).
+    pub seconds: f64,
 }
 
 /// What is known of a RAW of the night, from `event.jsonl`.
@@ -119,7 +141,7 @@ pub fn neighbours(shots: &[Shot], index: usize) -> Vec<Neighbour> {
     let light = |s: &Shot| s.iso as f64 * s.shutter_us as f64;
     near.iter()
         .take(MAX_NEIGHBOURS)
-        .map(|&(_, i)| Neighbour { path: shots[i].path.clone(), scale: (light(r) / light(&shots[i])) as f32 })
+        .map(|&(_, i)| Neighbour { path: shots[i].path.clone(), scale: (light(r) / light(&shots[i])) as f32, seconds: (shots[i].at - r.at) as f64 })
         .collect()
 }
 
@@ -136,6 +158,8 @@ pub struct MergeStats {
     pub kept_percent: f64,
     /// Factor applied to the thermal pattern of the master dark.
     pub dark_factor: Option<f32>,
+    /// None: the sky was not aligned.
+    pub sky: Option<SkyStats>,
 }
 
 /// Master dark of a photo: raw values, rows from the top.
@@ -209,6 +233,8 @@ struct Source {
     black: [f32; 4],
     scale: f32,
     name: String,
+    /// Whole photo after the alignment: replaces what [`Source::cells`] reads.
+    aligned: Option<Arc<Planes>>,
 }
 
 impl Source {
@@ -223,7 +249,7 @@ impl Source {
             Pixels::Memory(f) => f.info.clone(),
         };
         let black = black_levels(&info);
-        Ok(Self { pixels, info, black, scale, name })
+        Ok(Self { pixels, info, black, scale, name, aligned: None })
     }
 
     /// Pixel rows, as in the file.
@@ -243,6 +269,9 @@ impl Source {
     /// black level and dark removed.
     fn cells(&mut self, from: usize, to: usize, dark: Option<ScaledDark>) -> Result<Planes, String> {
         let w = self.info.width as usize;
+        if let Some(a) = &self.aligned {
+            return Ok(std::array::from_fn(|p| a[p][from * (w / 2)..to * (w / 2)].to_vec()));
+        }
         let px = self.rows(from * 2, (to - from) * 2)?;
         let cw = w / 2;
         Ok(std::array::from_fn(|p| {
@@ -445,6 +474,9 @@ struct Job<'a> {
     dark: Option<ScaledDark<'a>>,
     denoise: Option<f32>,
     white: f32,
+    /// Per cell, 1 on a star found by the alignment: only merged, a faint one
+    /// would be taken for noise.
+    stars: Option<Vec<f32>>,
 }
 
 fn band(sources: &mut [Source], top: usize, bottom: usize, job: &Job) -> Result<Band, String> {
@@ -463,8 +495,10 @@ fn band(sources: &mut [Source], top: usize, bottom: usize, job: &Job) -> Result<
         let one = Noise { base: job.noise.base / 2.0, slope: job.noise.slope / 2.0 };
         let clean = raw_denoise::denoise(&m.planes, cw, rows, &relative, one);
         for (v, c) in m.planes.iter_mut().zip(&clean) {
-            for (v, c) in v.iter_mut().zip(c) {
-                *v += share * (c - *v);
+            for (i, (v, c)) in v.iter_mut().zip(c).enumerate() {
+                // Where the photos could not be merged, its noise is still there
+                let star = job.stars.as_ref().map_or(0.0, |s| s[from * cw + i] * ramp(relative[i], STAR_FULL, STAR_NONE));
+                *v += share * (1.0 - star) * (c - *v);
             }
         }
     }
@@ -532,10 +566,24 @@ pub fn merge(
     let (first, rest) = sources.split_at_mut(1);
     let noise = measure_noise(&mut first[0], rest.first_mut(), ch, dark)?;
     let white = info.white_level.unwrap_or(u16::MAX as u32).min(u16::MAX as u32) as f32;
-    let job = Job { noise, dark, denoise: options.denoise, white };
+    let focal = sky_align::focal_px(reference, options.focal_mm).filter(|_| options.follow_stars && frames.is_some() && !neighbours.is_empty());
+    let (mut aligned, mut sky, mut stars) = (Vec::new(), None, None);
+    if let Some(focal) = focal {
+        let base = sources[0].cells(0, ch, dark)?;
+        let mut others = sources[1..].iter_mut().map(|s| s.cells(0, ch, dark)).collect::<Result<Vec<_>, _>>()?;
+        let seconds: Vec<f64> = neighbours.iter().map(|n| n.seconds).collect();
+        if let Some(a) = sky_align::align(&base, &mut others, &seconds, (cw, ch), focal, noise, options.threads) {
+            (sky, stars) = (Some(a.stats), Some(a.stars));
+            aligned = others.into_iter().map(Arc::new).collect();
+        }
+    }
+    let job = Job { noise, dark, denoise: options.denoise, white, stars };
     let mut workers = vec![sources];
     while workers.len() < options.threads {
         workers.push(open()?);
+    }
+    for sources in &mut workers {
+        sources[1..].iter_mut().zip(&aligned).for_each(|(s, a)| s.aligned = Some(a.clone()));
     }
 
     // Same temporary name as the other files of a night: a power cut leaves
@@ -575,7 +623,7 @@ pub fn merge(
         drop(file);
         std::fs::rename(&tmp, out).map_err(|e| e.to_string())?;
         let cells = (cw * ch) as f64;
-        Ok(MergeStats { frames: neighbours.len() + 1, gain: gain / cells, kept_percent: kept as f64 / cells * 100.0, dark_factor: dark.map(|d| d.factor) })
+        Ok(MergeStats { frames: neighbours.len() + 1, gain: gain / cells, kept_percent: kept as f64 / cells * 100.0, dark_factor: dark.map(|d| d.factor), sky })
     })();
     if written.is_err() {
         let _ = std::fs::remove_file(&tmp);
@@ -803,7 +851,7 @@ mod tests {
                     .collect();
                 let path = dir.path().join(format!("{}.dng", k));
                 std::fs::write(&path, test_dng_bytes(W, H, &px, opt)).unwrap();
-                Neighbour { path, scale: 1.0 }
+                Neighbour { path, scale: 1.0, seconds: t as f64 * 10.0 }
             })
             .collect();
         Night { dir, shots }

@@ -2607,6 +2607,7 @@ fn night_pace(phase: Phase, interval_secs: u32, capture: &crate::core::config::C
     Pace {
         back_to_back: phase == Phase::Run && interval_secs == 0,
         small_jpg: phase == Phase::Run && !capture.output_format.saves_jpg() && capture.denoise.stack_frames < 2,
+        focal_um: capture.chosen_focal_um(),
     }
 }
 
@@ -2898,9 +2899,11 @@ mod tests {
         let mut c = AppConfig::default().capture;
         c.output_format = OutputFormat::RawDng;
         c.denoise.stack_frames = 0;
-        assert_eq!(night_pace(Phase::Run, 0, &c), Pace { back_to_back: true, small_jpg: true });
-        assert_eq!(night_pace(Phase::Run, 10, &c), Pace { back_to_back: false, small_jpg: true });
+        assert_eq!(night_pace(Phase::Run, 0, &c), Pace { back_to_back: true, small_jpg: true, focal_um: None });
+        assert_eq!(night_pace(Phase::Run, 10, &c), Pace { back_to_back: false, small_jpg: true, focal_um: None });
         assert_eq!(night_pace(Phase::Watch, 0, &c), Pace::default());
+        c.focal_length_mm = 7.5;
+        assert_eq!(night_pace(Phase::Run, 0, &c).focal_um, Some(7_500), "a lens really chosen is written in the RAW");
         c.denoise.stack_frames = 4;
         assert!(!night_pace(Phase::Run, 0, &c).small_jpg, "stacks are made of full photos");
         c.denoise.stack_frames = 0;

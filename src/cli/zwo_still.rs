@@ -38,6 +38,8 @@ struct Options {
     /// report of `aurion-asi`.
     frame: Option<PathBuf>,
     report: Option<PathBuf>,
+    /// Focal length of the lens, written in the DNG.
+    focal_um: Option<u32>,
 }
 
 impl Options {
@@ -62,6 +64,7 @@ impl Options {
                 "--awb" => o.awb = v.clone(),
                 "--frame" => o.frame = Some(v.into()),
                 "--report" => o.report = Some(v.into()),
+                "--focal-um" => o.focal_um = Some(v.parse().map_err(|_| bad())?),
                 "--roi" => o.roi = Some(v.clone()),
                 "--width" => o.width = v.parse().map_err(|_| bad())?,
                 "--thumb" if v == "none" => o.thumb = None,
@@ -293,6 +296,8 @@ pub fn run(args: &[String]) -> Result<(), String> {
             iso,
             color_matrix,
             neutral,
+            focal_mm: o.focal_um.map(|um| um as f64 / 1000.0),
+            pixel_um: Some(cam.pixel_um),
         };
         let layout = dng::DngLayout {
             cfa_pattern: raw.cfa,
@@ -340,10 +345,11 @@ mod tests {
     fn accepts_the_options_aurion_gives_to_rpicam_still() {
         let o = Options::parse(&args(
             "--nopreview -o /tmp/a.jpg --metadata /tmp/a.json --metadata-format json --shutter 4000000 --gain 8.0 \
-             --awb cloudy --ev 0 --denoise cdn_hq --thumb 320:240:90 --raw -t 100 --immediate",
+             --awb cloudy --ev 0 --denoise cdn_hq --thumb 320:240:90 --raw -t 100 --immediate --focal-um 7500",
         ))
         .unwrap();
         assert_eq!((o.shutter_us, o.gain, o.awb.as_str(), o.raw, o.thumb), (4_000_000, 8.0, "cloudy", true, Some((320, 240))));
+        assert_eq!(o.focal_um, Some(7_500));
         let focus = crate::core::focus::rpicam_args(crate::camera::sensor(), "/tmp/f.jpg", "daylight", 2_000_000, 16.0);
         assert_eq!(Options::parse(&focus).unwrap().roi.as_deref(), Some("0.4,0.4,0.2,0.2"));
         for bad in ["-o a.jpg", "--shutter 5", "-o a.jpg --shutter x", "-o a.jpg --shutter 5 --gain nan", "-o a.jpg --shutter 5 --zoom 2", "-o"] {

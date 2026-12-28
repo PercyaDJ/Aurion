@@ -184,6 +184,9 @@ impl CameraRpi {
         if pace.small_jpg {
             args.extend(["--width".into(), "1920".into()]);
         }
+        if let Some(um) = pace.focal_um {
+            args.extend(["--focal-um".into(), um.to_string()]);
+        }
         Ok(args)
     }
 

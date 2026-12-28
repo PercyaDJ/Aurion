@@ -322,6 +322,9 @@ pub struct CaptureConfig {
     pub small_watch: bool,
 }
 
+/// Lens of the first Aurion, value of new settings.
+pub const DEFAULT_FOCAL_MM: f64 = 2.7;
+
 /// Time kept free in each period of the regular timelapse for the camera
 /// start, the read-out and the writing. Assumed (about 2 s for the camera,
 /// never measured on the HQ Camera): to adjust with the real `capture_ms`.
@@ -335,6 +338,12 @@ fn is_default_foreground(n: &u32) -> bool { *n == default_foreground_secs() }
 fn is_default_calm(n: &u32) -> bool { *n == default_calm_secs() }
 
 impl CaptureConfig {
+    /// Focal length really chosen (µm): the M12 lens of the first camera is
+    /// only the value of new settings, no ZWO camera has it.
+    pub fn chosen_focal_um(&self) -> Option<u32> {
+        (self.focal_length_mm != DEFAULT_FOCAL_MM).then(|| (self.focal_length_mm * 1000.0).round() as u32)
+    }
+
     /// Same as [`CaptureConfig::period_secs`] while nothing happens in the sky.
     pub fn calm_period_secs(&self, photo_secs: f64) -> f64 {
         let busy = self.period_secs(photo_secs);
@@ -835,7 +844,7 @@ impl Default for AppConfig {
                 watch_interval_secs: 60,
                 preview_interval_secs: 30,
                 output_format: OutputFormat::RawDng,
-                focal_length_mm: 2.7,
+                focal_length_mm: DEFAULT_FOCAL_MM,
                 aperture: None,
                 capture_interval_secs: 0,
                 regular_secs: None,

@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use crate::core::layout::{COMPUTER_DIR, COMPUTER_TAG, RAW_DIR};
 use crate::core::raw_merge::{clean_raw, Cache, DarkShelf, Options, Places};
+use crate::core::sky_align::focal_px;
 
 #[derive(Debug, Clone, clap::Parser)]
 #[command(name = "aurion-photo", version = crate::VERSION, about = "Réduit le bruit des RAW choisis, sans toucher aux originaux")]
@@ -23,6 +24,9 @@ pub struct Args {
     /// Part du bruit restant à retirer, de 0 (photos combinées seulement) à 100
     #[arg(long, default_value_t = 100, value_parser = clap::value_parser!(u8).range(0..=100))]
     pub force: u8,
+    /// Focale de l'objectif en mm, pour suivre les étoiles d'une photo à l'autre (sinon : celle écrite dans le DNG)
+    #[arg(long, value_parser = focal)]
+    pub focale: Option<f64>,
     /// Dossier des master darks (sinon : darks/master de la clé, s'il a été copié avec les nuits)
     #[arg(long)]
     pub darks: Option<PathBuf>,
@@ -41,6 +45,10 @@ fn existing_dir(s: &str) -> Result<PathBuf, String> {
     Some(PathBuf::from(s)).filter(|p| p.is_dir()).ok_or_else(|| "ce dossier n'existe pas".into())
 }
 
+fn focal(s: &str) -> Result<f64, String> {
+    s.replace(',', ".").parse().ok().filter(|mm| (1.0..=400.0).contains(mm)).ok_or_else(|| "focale en mm attendue, par exemple 7.5".into())
+}
+
 /// Folder of a night: above `RAW/`, or the folder of the photo.
 fn night_of(photo: &Path) -> PathBuf {
     let dir = photo.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
@@ -50,7 +58,7 @@ fn night_of(photo: &Path) -> PathBuf {
 /// Entry point. Returns how many photos failed.
 pub fn run(args: &Args) -> usize {
     let threads = args.processeurs.unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get().saturating_sub(1)));
-    let options = Options::computer(threads, args.force as f32 / 100.0);
+    let options = Options::computer(threads, args.force as f32 / 100.0).with_focal(args.focale);
     let (mut shelf, mut cache) = (DarkShelf::default(), Cache::default());
     let mut failed = 0;
     for photo in &args.photos {
@@ -74,7 +82,12 @@ pub fn run(args: &Args) -> usize {
             Ok(p) if p.stats.is_none() => println!("{} : déjà fait", out_dir.join(p.filename).display()),
             Ok(p) => {
                 let dark = p.dark.map_or("sans master dark, les pixels chauds restent".into(), |d| format!("avec {d}"));
-                println!("{} ({} photo(s), {dark}, {seconds:.1} s)", out_dir.join(p.filename).display(), p.stats.map_or(1, |s| s.frames));
+                let sky = match p.stats.and_then(|s| s.sky) {
+                    Some(s) => format!("étoiles suivies à {:.1} pixel près sur {} photo(s)", s.residual_px, s.photos),
+                    None if focal_px(photo, args.focale).is_none() => "étoiles non suivies, focale ou capteur inconnu".into(),
+                    None => "étoiles non suivies".into(),
+                };
+                println!("{} ({} photo(s), {dark}, {sky}, {seconds:.1} s)", out_dir.join(p.filename).display(), p.stats.map_or(1, |s| s.frames));
             }
             Err(e) => println!("{} : {e}", photo.display()),
         }
@@ -95,7 +108,7 @@ mod tests {
     fn folder(dir: &Path) -> Vec<PathBuf> {
         std::fs::create_dir_all(dir).unwrap();
         let mut rng = crate::core::denoise::XorShift::new(4);
-        let camera = DngCamera { make: "ZWO".into(), model: "ASI294MC".into(), date_time: "2027:03:20 21:30:00".into(), utc_offset: "+01:00".into(), exposure_us: 4_000_000, iso: 800, color_matrix: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0], neutral: [0.5, 1.0, 0.6] };
+        let camera = DngCamera { make: "ZWO".into(), model: "ASI294MC".into(), date_time: "2027:03:20 21:30:00".into(), utc_offset: "+01:00".into(), exposure_us: 4_000_000, iso: 800, color_matrix: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0], neutral: [0.5, 1.0, 0.6], focal_mm: None, pixel_um: None };
         [0, 12, 24, 36]
             .iter()
             .enumerate()
@@ -153,6 +166,20 @@ mod tests {
         assert_eq!(run(&args(&moved(&photos[1]), &["--voisines", photos[0].parent().unwrap().to_str().unwrap()])), 0);
         assert!(chosen.join("DEBRUITE/aurora_20270320_213012_00001_DEBRUITE3.dng").exists());
         assert!(Args::try_parse_from(["aurion-photo", "a.dng", "--voisines", "/nowhere"]).is_err());
+    }
+
+    #[test]
+    fn the_focal_length_is_given_or_read() {
+        let t = tempfile::tempdir().unwrap();
+        let photos = folder(&t.path().join("RAW"));
+        let close = |f: Option<f64>, px: f64| (f.unwrap() - px).abs() < 0.5;
+        // The camera is known by its name, the lens is not
+        assert_eq!(focal_px(&photos[0], None), None);
+        assert!(close(focal_px(&photos[0], args(&photos[0], &["--focale", "7,5"]).focale), 1620.0));
+        let camera = DngCamera { make: "x".into(), model: "unknown".into(), date_time: String::new(), utc_offset: String::new(), exposure_us: 1, iso: 1, color_matrix: [1.0; 9], neutral: [1.0; 3], focal_mm: Some(12.0), pixel_um: Some(2.4) };
+        write_dng(&mut std::fs::File::create(&photos[0]).unwrap(), W, H, &vec![0; (W * H) as usize], &DngLayout::default(), Some(&camera)).unwrap();
+        assert!(close(focal_px(&photos[0], None), 5000.0) && close(focal_px(&photos[0], Some(6.0)), 2500.0));
+        assert!(Args::try_parse_from(["aurion-photo", "a.dng", "--focale", "0"]).is_err());
     }
 
     #[test]
