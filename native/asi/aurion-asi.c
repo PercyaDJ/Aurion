@@ -365,6 +365,11 @@ static void open_camera(const struct request *q)
 	 * lose frames at full speed */
 	set_if_present(id, ASI_HIGH_SPEED_MODE, 0);
 	set_if_present(id, ASI_BANDWIDTHOVERLOAD, 40);
+	/* The camera multiplies the red and blue pixels itself, even in RAW: 50 is
+	 * x1. Its own default (95) nearly doubles the blue of the ASI294MC, black
+	 * level included. White balance belongs to the development of the RAW. */
+	set_if_present(id, ASI_WB_R, 50);
+	set_if_present(id, ASI_WB_B, 50);
 }
 
 /* Exposure started ahead by --next */

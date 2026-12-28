@@ -329,7 +329,7 @@ pub fn capacity_hours(config: &AppConfig, free_bytes: u64, bytes_per_frame: u64,
 
 pub async fn camera_detected(state: &AppState) -> bool {
     if !cfg!(feature = "rpi") {
-        return true; // simulated camera on PC
+        return state.camera_check.read().await.is_none_or(|(_, ok)| ok); // simulated camera on PC
     }
     if let Some((at, ok)) = *state.camera_check.read().await {
         if at.elapsed() < Duration::from_secs(30) || capture_in_progress(state.current_phase().await) {

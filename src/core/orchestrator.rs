@@ -1699,11 +1699,12 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
 
     /// ARM phase: wait for "Lancer la nuit". In expedition mode the night
     /// also starts on its own once nobody has used the interface for
-    /// [`AUTO_START_IDLE_SECS`], provided the clock is reliable and the key
-    /// is present.
+    /// [`AUTO_START_IDLE_SECS`], provided the clock is reliable, the key
+    /// is present and the camera answers.
     async fn wait_for_start(&self) {
         let idle_needed = Duration::from_secs(AUTO_START_IDLE_SECS);
         let mut announced = false;
+        let mut camera_missing = false;
         let mut hotspot_tried = tokio::time::Instant::now();
         loop {
             self.retry_hotspot(&mut hotspot_tried).await;
@@ -1727,16 +1728,24 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
                 AutoStart::Blocked(busy)
             } else {
                 let left = idle_needed.saturating_sub(self.state.idle_for());
-                if left.is_zero() {
+                if left.is_zero() && !crate::web::api::camera_detected(&self.state).await {
+                    // Wi-Fi kept: the person can still come back and see why
+                    if !camera_missing {
+                        self.log("Expédition : caméra absente, la nuit ne démarre pas. Vérifiez son câble").await;
+                    }
+                    camera_missing = true;
+                    AutoStart::Blocked("caméra absente : vérifiez son câble")
+                } else if left.is_zero() {
                     self.log("Expédition : démarrage automatique de la nuit").await;
                     self.set_phase(Phase::Disconnect).await;
                     break;
+                } else {
+                    if !announced {
+                        self.log("Expédition : la nuit démarrera seule 5 min après la dernière utilisation de l'interface").await;
+                        announced = true;
+                    }
+                    AutoStart::At(tokio::time::Instant::now() + left)
                 }
-                if !announced {
-                    self.log("Expédition : la nuit démarrera seule 5 min après la dernière utilisation de l'interface").await;
-                    announced = true;
-                }
-                AutoStart::At(tokio::time::Instant::now() + left)
             };
             *self.state.auto_start.write().await = next;
             if self.idle_power_off().await {

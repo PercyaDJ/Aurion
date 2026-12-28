@@ -53,6 +53,14 @@
 - Donne un DNG en plus dans `DEBRUITE/`, sans modèle appris ni carte graphique. Mode d'emploi, mesures et limites :
   [GUIDE_PHOTO.md](docs/GUIDE_PHOTO.md), levier 4.
 
+**Caméra ZWO : couleurs du RAW**
+- L'ASI294MC multiplie d'origine le bleu par 1,9 dans la caméra, même en RAW. Aurion remet le rouge et le bleu à 1.
+  Trouvé en faisant tourner le vrai logiciel de ZWO sans caméra (`native/asi/verifier-sdk.sh`).
+
+**Départ automatique refusé sans caméra**
+- Si la caméra ne répond pas, la nuit ne part pas, le Wi-Fi reste allumé et l'accueil dit pourquoi. Elle part dès que la
+  caméra revient. Avant, seules l'heure et la clé étaient contrôlées.
+
 **Deux clés USB en alternance**
 - L'accueil prévient si la place ne suffit pas pour la nuit, même sur une clé qui n'a encore jamais servi : le rythme de la
   dernière nuit est gardé sur la carte SD.

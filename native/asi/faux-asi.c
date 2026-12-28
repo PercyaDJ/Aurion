@@ -24,6 +24,8 @@
 #define BITS (flag("imx294") ? 14 : 12)
 static long gain, exposure = 10000, w = 3840, h = 2160, org_x, org_y;
 static double end;
+/* Red and blue multiplied by the camera, defaults of the real library */
+static long wb_r = 52, wb_b = 95;
 #define SENSOR_W (flag("imx294") ? 4144 : flag("carree") ? 3552 : 3840)
 #define SENSOR_H (flag("imx294") ? 2822 : flag("carree") ? 3552 : 2160)
 
@@ -65,6 +67,7 @@ ASI_ERROR_CODE ASICloseCamera(int id) { (void)id; return ASI_SUCCESS; }
 static const struct { ASI_CONTROL_TYPE t; long min, max; } CAPS[] = {
 	{ASI_GAIN, 0, 600}, {ASI_EXPOSURE, 32, 2000000000}, {ASI_OFFSET, 0, 80},
 	{ASI_BANDWIDTHOVERLOAD, 40, 100}, {ASI_TEMPERATURE, -500, 1000}, {ASI_HIGH_SPEED_MODE, 0, 1},
+	{ASI_WB_R, 1, 99}, {ASI_WB_B, 1, 99},
 };
 ASI_ERROR_CODE ASIGetNumOfControls(int id, int *n) { (void)id; *n = sizeof CAPS / sizeof *CAPS; return ASI_SUCCESS; }
 ASI_ERROR_CODE ASIGetControlCaps(int id, int i, ASI_CONTROL_CAPS *c)
@@ -73,7 +76,7 @@ ASI_ERROR_CODE ASIGetControlCaps(int id, int i, ASI_CONTROL_CAPS *c)
 	memset(c, 0, sizeof *c);
 	c->ControlType = CAPS[i].t;
 	c->MinValue = CAPS[i].min;
-	c->MaxValue = CAPS[i].max;
+	c->MaxValue = CAPS[i].t == ASI_GAIN && flag("imx294") ? 570 : CAPS[i].max;
 	c->IsWritable = CAPS[i].t == ASI_TEMPERATURE ? ASI_FALSE : ASI_TRUE;
 	return ASI_SUCCESS;
 }
@@ -97,6 +100,10 @@ ASI_ERROR_CODE ASISetControlValue(int id, ASI_CONTROL_TYPE t, long v, ASI_BOOL a
 		gain = v;
 	if (t == ASI_EXPOSURE)
 		exposure = v;
+	if (t == ASI_WB_R)
+		wb_r = v;
+	if (t == ASI_WB_B)
+		wb_b = v;
 	return ASI_SUCCESS;
 }
 ASI_ERROR_CODE ASISetROIFormat(int id, int ww, int hh, int bin, ASI_IMG_TYPE t)
@@ -163,6 +170,7 @@ ASI_ERROR_CODE ASIGetDataAfterExp(int id, unsigned char *buf, long size)
 			v += 900 * exp(-(double)(cx * cx + cy * cy) / 4.5);
 			r = r * 1664525u + 1013904223u;
 			v = finer * (black + v * light) + (double)(r >> 29) - 3.5;
+			v *= c == 0 ? (double)wb_r / 50 : c == 2 ? (double)wb_b / 50 : 1;
 			p[y * w + x] = (uint16_t)((int)(v < 0 ? 0 : v > top ? top : v) << (16 - bits));
 			if (full && v >= top)
 				p[y * w + x] = 65535;

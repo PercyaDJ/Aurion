@@ -685,6 +685,26 @@ async fn expedition_never_starts_alone_with_an_unknown_clock() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn expedition_waits_for_the_camera() {
+    let (night, _) = setup(|c| c.expedition.enabled = true);
+    night.state.time_synced.store(true, std::sync::atomic::Ordering::Relaxed);
+    *night.state.camera_check.write().await = Some((std::time::Instant::now(), false));
+    let storage = StorageMock::new(night.capture.clone());
+    storage.mount().await.unwrap();
+    let orch = Orchestrator::new(night.state.clone(), CameraMock::with_pattern(SkyPattern::Dark), storage, night.system.clone())
+        .with_clock(clock());
+    let run = tokio::spawn(async move { orch.run().await });
+    tokio::time::sleep(std::time::Duration::from_secs(1800)).await;
+    assert_eq!(night.state.current_phase().await, Phase::Arm, "no camera: no night, the Wi-Fi stays on");
+    assert!(matches!(*night.state.auto_start.read().await, aurion::web::AutoStart::Blocked(_)));
+    // Cable pushed back in
+    *night.state.camera_check.write().await = Some((std::time::Instant::now(), true));
+    tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+    assert_ne!(night.state.current_phase().await, Phase::Arm);
+    run.abort();
+}
+
+#[tokio::test(start_paused = true)]
 async fn pi5_expedition_programs_its_wake_up_for_the_next_night() {
     let clock = clock();
     let (start, end) = range_from(&clock, 0, 30);
