@@ -411,25 +411,28 @@ try {
     await page.check('#nauticalStart');
     await page.check('#sunriseEnd');
     await page.fill('#nightWatts', '5.5');
+    await page.fill('#heatStop', '58');
     await page.evaluate(() => saveSettings());
     await page.waitForSelector('.toast.success');
     let saved = JSON.parse(fs.readFileSync(path.join(configDir, 'aurion.json'), 'utf8'));
     assert(saved.time_range.sunrise_end === true && saved.power.night_watts === 5.5 && saved.power.battery_wh === 69, JSON.stringify(saved.power));
+    assert(saved.heat.warn_c === 50 && saved.heat.slow_c === 55 && saved.heat.stop_c === 58, JSON.stringify(saved.heat));
     assert(saved.exposure.aurora_priority === false && saved.time_range.nautical_start === true,
       JSON.stringify([saved.exposure, saved.time_range]));
     await page.reload();
     await page.waitForLoadState('networkidle');
     assert(!(await page.isChecked('#auroraPriority')) && await page.isChecked('#nauticalStart')
-      && await page.isChecked('#sunriseEnd') && await page.inputValue('#nightWatts') === '5.5', 'shown again');
+      && await page.isChecked('#sunriseEnd') && await page.inputValue('#nightWatts') === '5.5' && await page.inputValue('#heatStop') === '58', 'shown again');
     await page.check('#auroraPriority');
     await page.uncheck('#nauticalStart');
     await page.uncheck('#sunriseEnd');
     await page.fill('#nightWatts', '7');
+    await page.fill('#heatStop', '60');
     await page.evaluate(() => saveSettings());
     await page.waitForSelector('.toast.success');
     // Default values are not written: same file format as before 1.20.0
     saved = JSON.parse(fs.readFileSync(path.join(configDir, 'aurion.json'), 'utf8'));
-    assert(!('aurora_priority' in saved.exposure) && !('nautical_start' in saved.time_range),
+    assert(!('heat' in saved) && !('aurora_priority' in saved.exposure) && !('nautical_start' in saved.time_range),
       JSON.stringify([saved.exposure, saved.time_range]));
   });
 

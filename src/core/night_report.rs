@@ -31,6 +31,8 @@ pub enum StopReason {
     /// The board restarts because the camera no longer answers; the night
     /// then resumes.
     Restart,
+    /// The sensor, and the lens with it, was getting too hot.
+    TooHot,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -66,6 +68,8 @@ pub struct NightReport {
     pub exposure_ms_sum: u64,
     /// Hottest the sensor has been (cameras that tell it).
     pub sensor_max_c: Option<f64>,
+    /// The photos were spaced out for a while, against the heat.
+    pub heat_slowed: bool,
 }
 
 /// Above this the person is told in the morning: the noise of the sensor
@@ -150,6 +154,7 @@ impl NightReport {
             StopReason::KeyFull => p.push("La clé USB est pleine : la nuit s'est arrêtée plus tôt. Videz-la avant la prochaine.".into()),
             StopReason::KeyLost => p.push("Plus aucune photo ne pouvait être écrite sur la clé USB : Aurion s'est arrêté pour économiser la batterie. Vérifiez la clé et son branchement.".into()),
             StopReason::Restart => p.push("La caméra ne répondait plus : Aurion a redémarré, et la nuit n'a pas repris.".into()),
+            StopReason::TooHot => p.push("La caméra chauffait trop : Aurion s'est arrêté pour protéger l'objectif. Laissez-la refroidir et aérez le boîtier avant de la rallumer.".into()),
             StopReason::TimeUp => {}
         }
         if let Some(at) = self.raw_for_auroras_epoch_ms.and_then(|ms| crate::core::time::Timestamp::from_millisecond(ms).ok()) {
@@ -162,6 +167,9 @@ impl NightReport {
         }
         if let Some(t) = self.sensor_max_c.filter(|t| *t > SENSOR_HOT_C) {
             p.push(format!("Capteur monté à {:.0} °C : photos plus bruitées. Laissez le boîtier respirer.", t));
+        }
+        if self.heat_slowed {
+            p.push("La caméra chauffait : les photos ont été espacées d'une minute le temps qu'elle refroidisse.".into());
         }
         if self.resumes > 0 {
             p.push(format!("{} coupure{} de courant, la nuit a repris seule.", self.resumes, plural(self.resumes as u64)));
@@ -184,7 +192,7 @@ impl NightReport {
         let problems = self.problems();
         let title = match self.stop {
             StopReason::Running | StopReason::Interrupted | StopReason::Restart => "Nuit interrompue",
-            StopReason::KeyFull | StopReason::KeyLost => "Nuit écourtée",
+            StopReason::KeyFull | StopReason::KeyLost | StopReason::TooHot => "Nuit écourtée",
             StopReason::TimeUp if problems.is_empty() => "La nuit s'est bien passée",
             StopReason::TimeUp => "Nuit terminée",
         };
@@ -245,6 +253,13 @@ mod tests {
         assert!(v.summary.starts_with("1 photo enregistrée,"));
         // Written while running, never closed: power cut
         assert_eq!(NightReport::default().view().title, "Nuit interrompue");
+    }
+
+    #[test]
+    fn a_night_stopped_by_the_heat_says_so() {
+        let v = NightReport { stop: StopReason::TooHot, photos: 40, sensor_max_c: Some(61.0), heat_slowed: true, ..Default::default() }.view();
+        assert_eq!((v.level, v.title.as_str(), v.problems.len()), ("warn", "Nuit écourtée", 3));
+        assert!(v.problems[0].contains("protéger l'objectif"));
     }
 
     #[test]

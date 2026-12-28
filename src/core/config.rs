@@ -69,6 +69,32 @@ pub struct AppConfig {
     /// Battery savings outside the night. Written only when changed.
     #[serde(default, skip_serializing_if = "PowerConfig::is_default")]
     pub power: PowerConfig,
+    /// Heat of the closed enclosure. Written only when changed.
+    #[serde(default, skip_serializing_if = "HeatConfig::is_default")]
+    pub heat: HeatConfig,
+}
+
+/// Sensor temperatures (°C) from which Aurion warns, spaces the photos out,
+/// then ends the night (see [`crate::core::heat`]). They come from a
+/// calculation of the enclosure, to correct after the first real nights.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct HeatConfig {
+    pub warn_c: f64,
+    pub slow_c: f64,
+    pub stop_c: f64,
+}
+
+impl Default for HeatConfig {
+    fn default() -> Self {
+        Self { warn_c: 50.0, slow_c: 55.0, stop_c: 60.0 }
+    }
+}
+
+impl HeatConfig {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// Battery savings outside the night.
@@ -543,6 +569,7 @@ impl AppConfig {
             online_update: self.online_update.clone(),
             location: self.location.clone(),
             power: self.power.clone(),
+            heat: self.heat.clone(),
         }
     }
 
@@ -655,6 +682,12 @@ impl AppConfig {
         if !(5.0..=500.0).contains(&self.power.battery_wh) || !(1.0..=30.0).contains(&self.power.night_watts) {
             return Err(ConfigError::ValidationError(
                 "La batterie doit être entre 5 et 500 Wh, la consommation entre 1 et 30 W".into(),
+            ));
+        }
+        let h = &self.heat;
+        if !(30.0..=80.0).contains(&h.warn_c) || !(30.0..=80.0).contains(&h.stop_c) || h.warn_c > h.slow_c || h.slow_c > h.stop_c {
+            return Err(ConfigError::ValidationError(
+                "Les températures du capteur doivent être entre 30 et 80 °C, dans l'ordre : prévenir, ralentir, arrêter".into(),
             ));
         }
         if let Some(ref l) = self.location {
@@ -880,6 +913,7 @@ impl Default for AppConfig {
             online_update: OnlineUpdateConfig::default(),
             location: None,
             power: PowerConfig::default(),
+            heat: HeatConfig::default(),
         }
     }
 }

@@ -296,6 +296,9 @@ pub struct SessionEvent {
     pub digital_gain: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sensor_temp_c: Option<f64>,
+    /// Processor temperature (°C) just after this photo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_temp_c: Option<f64>,
     /// Share of the cells in excess over the sky background (%), and that
     /// background (dominant colour), see `core::detection`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
