@@ -113,6 +113,7 @@ regler() { # <heures> [format] : poses d'une seconde, JPEG par défaut
 }
 lancer_nuit() {
   attendre 40 "nuit lancée depuis le téléphone" "curl -fsS -X POST http://127.0.0.1:8080/api/disconnect"
+  attendre 40 "première photo sur la clé : on peut partir" "curl -fsS http://127.0.0.1:8080/api/status | jq -e '.departure.state == \"saved\"'"
   attendre 90 "premières photos" 'test $(find /mnt/capture/sessions -name "*.jpg" -path "*/JPG/*" | wc -l) -ge 5'
   verifier "Wi-Fi coupé pendant la nuit" "! test -e /run/faux-ap"
 }
