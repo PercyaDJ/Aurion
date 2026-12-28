@@ -1,7 +1,8 @@
 # Caméra USB ZWO (ASI294MC, ASI585MC et caméras couleur de la même marque)
 
 > **Jamais essayée sur une vraie caméra.** Le code est testé avec une fausse bibliothèque ZWO. La vraie bibliothèque
-> arm64 se charge, mais aucune photo réelle n'a encore été prise. Essais prévus : [ESSAIS_JANVIER_2027.md](ESSAIS_JANVIER_2027.md).
+> arm64 a pris des photos devant une fausse prise USB (nom, taille, gains, poses enchaînées), mais aucune photo réelle
+> n'a encore été prise. Essais prévus : [ESSAIS_JANVIER_2027.md](ESSAIS_JANVIER_2027.md).
 
 ## S'en servir
 
@@ -27,6 +28,7 @@ même sens : ISO 100 = gain 0 de la caméra, ISO 800 = gain 181 (unités de 0,1 
 | Couleurs du JPEG | développées par Aurion, avec des valeurs mesurées sur **un autre module** équipé du capteur de l'ASI585MC ([libcamera de will127534](https://github.com/will127534/libcamera)). Pour les autres modèles, dont l'ASI294MC, ces mêmes valeurs sont **provisoires** et l'accueil le dit. Le RAW reste la référence : seule sa balance de départ est à reprendre |
 | Balance des blancs *Auto* | identique à *Lumière du jour* : un calcul automatique rendrait grise une aurore verte |
 | Réduction de bruit du processeur d'image | sans effet : il ne voit pas les caméras USB. Celle d'Aurion fonctionne |
+| Rouge et bleu | laissés tels que le capteur les voit. D'origine, l'ASI294MC multiplie elle-même le bleu par 1,9, **même en RAW** : étoiles et reflets bleus coupés trop tôt. Aurion remet ce réglage à 1 avant chaque photo |
 | Niveau de noir | mesuré par une pose très courte, au plus toutes les 20 minutes pour chaque gain |
 | Taille d'un RAW | compressé sans perte : environ 12 Mo au lieu de 23 pour l'ASI294MC (calcul, voir plus bas) |
 
