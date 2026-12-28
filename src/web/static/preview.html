@@ -41,6 +41,11 @@
                     <span id="previewExposure">ISO -- / -- µs</span>
                 </div>
             </div>
+            <div class="field-row" style="margin-top:0.75rem;">
+                <label class="field-label" for="orientation">Caméra (vue de l'arrière)</label>
+                <select id="orientation" class="form-select aurion-orientation"></select>
+            </div>
+            <span class="form-hint">Le sol doit être en bas de l'image. Le choix est gardé pour les soirs suivants.</span>
         </div>
 
         <div class="card fade-in">
@@ -96,6 +101,7 @@
                 De nuit, caméra face à des étoiles. La caméra photographie le centre du ciel toutes les quelques
                 secondes et mesure la taille des étoiles. Tournez la bague de l'objectif lentement : plus le chiffre
                 est petit, plus c'est net. Arrêtez quand il ne baisse plus.
+                <br><b>À revérifier après une heure dehors, boîtier fermé</b> : le froid peut déplacer le point.
             </span>
             <button class="btn btn-outline btn-block" id="focusBtn" onclick="toggleFocus()">Démarrer la mise au point</button>
             <div id="focusResult" hidden style="margin-top:0.75rem;">
@@ -198,6 +204,8 @@
         }
 
         // Load last preview if available (no auto-capture)
+        aurionOrientation(() => refreshPreview()).catch(() => {});
+
         async function loadExisting() {
             try {
                 const res = await fetch('/api/preview');

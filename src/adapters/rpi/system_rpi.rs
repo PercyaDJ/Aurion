@@ -52,6 +52,13 @@ impl SystemPort for SystemRpi {
             .map_err(SystemError::ShutdownFailed)
     }
 
+    async fn set_light(&self, light: crate::ports::system::Light) -> Result<(), SystemError> {
+        crate::sys::helper(&["light", light.as_str()], None, Duration::from_secs(5))
+            .await
+            .map(|_| ())
+            .map_err(SystemError::ShutdownFailed)
+    }
+
     fn can_wake(&self) -> bool {
         crate::sys::rtc_info().wake_capable
     }

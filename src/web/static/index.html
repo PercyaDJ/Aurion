@@ -43,6 +43,11 @@
         </section>
 
         <div id="armView">
+            <section id="departureFailed" class="card resume-card" hidden>
+                <h2>La nuit n'est pas partie</h2>
+                <p id="departureWhy"></p>
+            </section>
+
             <!-- Nuit interrompue par une coupure de courant -->
             <section id="resumeCard" class="card resume-card" hidden>
                 <h2>Nuit interrompue</h2>
@@ -166,6 +171,10 @@
                         <option value="Jpg">JPG seulement (plus léger)</option>
                     </select>
                 </div>
+                <div class="field-row">
+                    <label class="field-label" for="orientation">Caméra (vue de l'arrière)</label>
+                    <select id="orientation" class="form-select aurion-orientation"></select>
+                </div>
                 <label class="switch-row">
                     <input type="checkbox" id="expeditionToggle" onchange="toggleExpedition(this.checked)">
                     <span><b>Départ automatique</b><small>Rangez le téléphone : la nuit démarre seule 5 minutes
@@ -177,7 +186,7 @@
             <button class="btn btn-hero btn-block" id="startNightBtn" onclick="startNight()" disabled>
                 Lancer la nuit
             </button>
-            <p class="muted small center" id="startHint" style="margin:0.5rem 0 1.25rem;">Le Wi-Fi se coupe 15 s après, pour économiser la batterie.</p>
+            <p class="muted small center" id="startHint" style="margin:0.5rem 0 1.25rem;">Aurion prend une première photo, vous le confirme, puis coupe le Wi-Fi.</p>
             <p class="muted small center" id="idleOffHint" hidden></p>
 
             <!-- Dernière nuit -->
@@ -208,7 +217,7 @@
         let phase = null;
 
         const RUNNING_TEXT = {
-            'DISCONNECT': ['C\'est parti', 'Le Wi-Fi se coupe dans quelques secondes. Vous pouvez partir.'],
+            'DISCONNECT': ['Départ en cours', 'Aurion prend une première photo et l\'enregistre sur la clé. Restez à côté, moins d\'une minute.'],
             'CALIBRATION': ['Nuit en cours', 'Aurion ajuste l\'exposition au ciel.'],
             'WATCH': ['Nuit en cours', 'Aurion surveille le ciel.'],
             'RUN': ['Nuit en cours', 'Aurion photographie le ciel.'],
@@ -231,6 +240,33 @@
                 const [title, text] = RUNNING_TEXT[p] || ['Nuit en cours', ''];
                 document.getElementById('runningTitle').textContent = title;
                 document.getElementById('runningText').textContent = text;
+            }
+        }
+
+        // Première photo de la nuit : le téléphone confirme avant que le Wi-Fi se coupe
+        let departureTimer = null;
+        function followDeparture() {
+            clearInterval(departureTimer);
+            departureTimer = setInterval(async () => {
+                let st;
+                try { st = await (await apiFetch('/api/status')).json(); } catch (_) { return; }
+                renderDeparture(st);
+                if (st.phase !== 'DISCONNECT' || st.departure.state === 'saved') clearInterval(departureTimer);
+            }, 1500);
+        }
+        function renderDeparture(st) {
+            const failed = st.departure.state === 'failed' && st.phase === 'ARM';
+            document.getElementById('departureFailed').hidden = !failed;
+            if (failed) {
+                document.getElementById('departureWhy').textContent = 'Première photo : ' + st.departure.why + '.';
+                showPhase('ARM');
+                const btn = document.getElementById('startNightBtn');
+                btn.disabled = false;
+                btn.textContent = 'Lancer la nuit';
+            }
+            if (st.phase === 'DISCONNECT' && st.departure.state === 'saved') {
+                document.getElementById('runningTitle').textContent = 'Première photo enregistrée';
+                document.getElementById('runningText').textContent = 'Elle est sur la clé : vous pouvez partir. Le voyant rouge clignote, puis reste éteint toute la nuit. Le Wi-Fi se coupe dans quelques secondes.';
             }
         }
 
@@ -268,7 +304,7 @@
             const btn = document.getElementById('startNightBtn');
             if (!btn.dataset.pending) btn.disabled = !pf.ready || phase !== 'ARM';
             document.getElementById('startHint').textContent = pf.ready
-                ? 'Le Wi-Fi se coupe 15 s après, pour économiser la batterie.'
+                ? 'Aurion prend une première photo, vous le confirme, puis coupe le Wi-Fi.'
                 : 'Corrigez les points en rouge pour pouvoir lancer la nuit.';
             renderCapacity();
         }
@@ -280,13 +316,14 @@
                 ? `Place sur la clé : environ ${fmtHours(preflight.capacity_hours)} de photos avec ces réglages`
                 : '';
             if (text && preflight.nights_capacity != null) text += `, soit environ ${Math.floor(preflight.nights_capacity)} nuit(s)`;
+            if (text && preflight.busy_hours != null) text += `. Si l'aurore dure toute la nuit : ${fmtHours(preflight.busy_hours)}`;
             line.textContent = text ? text + '.' : '';
         }
 
         function fillNightForm(cfg) {
             document.getElementById(cfg.detection.detection_capture_enabled ? 'modeFilter' : 'modeSafe').checked = true;
             const pause = cfg.capture.capture_interval_secs;
-            document.getElementById('intervalLabel').textContent = cfg.capture.regular_secs ? `Une photo toutes les ${cfg.capture.regular_secs} s` : pause > 0 ? `Une photo, puis ${pause} s de pause` : 'Photos à la suite';
+            document.getElementById('intervalLabel').textContent = cfg.capture.regular_secs ? `Une photo toutes les ${cfg.capture.regular_secs} s` : cfg.capture.calm_secs !== 0 ? `Une photo toutes les ${cfg.capture.calm_secs ?? 20} s, rapprochées dès qu'une aurore apparaît` : pause > 0 ? `Une photo, puis ${pause} s de pause` : 'Photos à la suite';
             const sel = document.getElementById('nightLength');
             const start = cfg.time_range.start.substring(0, 5), end = cfg.time_range.end.substring(0, 5);
             // Le lieu est connu : la nuit peut suivre le Soleil
@@ -391,6 +428,7 @@
                     clockRetry = true;
                     aurionSyncClock();
                 }
+                if (preflight.phase === 'DISCONNECT') followDeparture();
                 renderResume(preflight.resume_in_secs);
                 renderAutoStart(preflight);
                 renderIdleOff(preflight.idle_off_minutes);
@@ -582,7 +620,9 @@
                     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cfg),
                 });
                 await apiFetch('/api/disconnect', { method: 'POST' });
+                document.getElementById('departureFailed').hidden = true;
                 showPhase('DISCONNECT');
+                followDeparture();
             } catch (e) {
                 showToast('Impossible de lancer la nuit : ' + e.message, 'error');
                 btn.disabled = false;
@@ -707,6 +747,7 @@
         });
 
         document.addEventListener('aurion-clock', loadPreflight);
+        aurionOrientation().catch(() => {});
         loadConfig();
         loadPreflight().then(loadSelftest);
         loadLastNight();

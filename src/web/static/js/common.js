@@ -11,6 +11,29 @@ async function apiFetch(url, options = {}) {
     return res;
 }
 
+// Caméra couchée ou debout : choix fait le soir, gardé pour les suivants.
+// Remplit les listes de la page et enregistre dès qu'on change.
+async function aurionOrientation(onChange) {
+    const lists = document.querySelectorAll('select.aurion-orientation');
+    const cfg = await (await apiFetch('/api/config')).json();
+    for (const sel of lists) {
+        sel.innerHTML = '<option value="couchee">Couchée</option>' +
+            '<option value="debout_droite">Debout, posée sur son côté droit</option>' +
+            '<option value="debout_gauche">Debout, posée sur son côté gauche</option>';
+        sel.value = cfg.capture.orientation || 'couchee';
+        sel.addEventListener('change', async () => {
+            try {
+                const now = await (await apiFetch('/api/config')).json();
+                now.capture.orientation = sel.value;
+                await apiFetch('/api/config', {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(now),
+                });
+                if (onChange) onChange();
+            } catch (e) { showToast(e.message, 'error'); }
+        });
+    }
+}
+
 // Échappe un texte avant insertion dans du HTML.
 function aurionEscape(text) {
     const div = document.createElement('div');

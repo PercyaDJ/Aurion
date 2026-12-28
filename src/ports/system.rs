@@ -33,9 +33,35 @@ pub trait SystemPort: Send + Sync {
         None
     }
 
+    /// Red light at the back of the enclosure (optional).
+    async fn set_light(&self, _light: Light) -> Result<(), SystemError> {
+        Ok(())
+    }
+
     /// Program the power-on time used after the next shutdown.
     async fn schedule_wake(&self, _at: crate::core::time::Timestamp) -> Result<(), SystemError> {
         Err(SystemError::WakeUnsupported)
+    }
+}
+
+/// The light of the USB key: dark all night, it would show from far away.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Light {
+    Off,
+    /// The first photo of the night is on the key.
+    Blink,
+    /// The key is being written for the last time: wait. The kernel switches
+    /// it off once the key is unmounted.
+    On,
+}
+
+impl Light {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Light::Off => "off",
+            Light::Blink => "blink",
+            Light::On => "on",
+        }
     }
 }
 

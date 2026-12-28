@@ -5,6 +5,7 @@
 //!     JPG/aurora_20260115_213000_00000.jpg
 //!     RAW/aurora_20260115_213000_00000.dng
 //!     PROPRE/aurora_20260115_213000_00000_PROPRE9.dng   (several photos merged, on demand)
+//!     PREMIER_PLAN/premier_plan_20260115_231500.dng (.jpg)   (one long exposure of the landscape)
 //!     thumbs/aurora_20260115_213000_00000.jpg
 //!     watch/watch_20260115_213000.jpg   (watch thumbnails, 1.18)
 //!     event.jsonl  session.log  aurores.csv  labels.csv
@@ -31,6 +32,10 @@ pub const THUMBS_DIR: &str = "thumbs";
 pub const CLEAN_DIR: &str = "PROPRE";
 /// In the name of these files, followed by the number of photos.
 pub const CLEAN_TAG: &str = "_PROPRE";
+/// The long exposure of the landscape, one per night (`core::foreground`).
+/// Apart from the others: it belongs to no sequence.
+pub const FOREGROUND_DIR: &str = "PREMIER_PLAN";
+pub const FOREGROUND_PREFIX: &str = "premier_plan_";
 /// Same, made on a computer the day after, with the remaining noise removed
 /// (`cli::denoise_photos`). Never on the camera.
 pub const COMPUTER_DIR: &str = "DEBRUITE";
@@ -63,6 +68,14 @@ impl NightLayout {
         match &self.dir {
             Some(d) => format!("{}/{}/{}", d, if is_raw(filename) { RAW_DIR } else { JPG_DIR }, filename),
             None => filename.to_string(),
+        }
+    }
+
+    /// Relative path of the long exposure of the landscape.
+    pub fn foreground(&self, filename: &str) -> String {
+        match &self.dir {
+            Some(d) => format!("{}/{}/{}", d, FOREGROUND_DIR, filename),
+            None => format!("{}/{}", FOREGROUND_DIR, filename),
         }
     }
 

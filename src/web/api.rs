@@ -62,6 +62,8 @@ pub struct StatusResponse {
     pub detection_gate: Option<String>,
     /// Aurora priority or twilight ramp in force (night in progress).
     pub exposure_program: Option<String>,
+    /// First photo of the night, see [`crate::web::Departure`].
+    pub departure: crate::web::Departure,
 }
 
 pub async fn get_status(State(state): State<AppState>) -> Json<StatusResponse> {
@@ -112,6 +114,7 @@ pub async fn get_status(State(state): State<AppState>) -> Json<StatusResponse> {
         resume_in_secs: resume_in_secs(&state).await,
         detection_gate: state.detection_gate.read().await.clone(),
         exposure_program: state.exposure_program.read().await.clone(),
+        departure: state.departure.read().await.clone(),
     })
 }
 
@@ -235,6 +238,9 @@ pub struct Preflight {
     pub checks: Vec<Check>,
     /// Capture time the free space allows with the current settings.
     pub capacity_hours: Option<f64>,
+    /// Same, with a strong aurora from start to end (short exposures, no
+    /// pause): the least the key can hold.
+    pub busy_hours: Option<f64>,
     /// Planned duration of the night.
     pub planned_hours: f64,
     /// Seconds before an interrupted night resumes on its own.
@@ -322,7 +328,7 @@ const CAPTURE_OVERHEAD_SECS: f64 = 2.0;
 /// exposure + [`CAPTURE_OVERHEAD_SECS`].
 pub fn capacity_hours(config: &AppConfig, free_bytes: u64, bytes_per_frame: u64, capture_secs: Option<f64>) -> f64 {
     let photo = capture_secs.unwrap_or(config.longest_shutter_us() as f64 / 1e6 + CAPTURE_OVERHEAD_SECS);
-    let period = config.capture.period_secs(photo);
+    let period = config.capture.calm_period_secs(photo);
     let frames = free_bytes as f64 / bytes_per_frame.max(1) as f64;
     round1(frames * period / 3600.0)
 }
@@ -462,6 +468,7 @@ pub async fn get_preflight(State(state): State<AppState>) -> Json<Preflight> {
         .map(|(a, b)| crate::core::time::secs_between(&a, &b) as f64 / 3600.0)
         .unwrap_or_else(|| planned_hours(&config));
     let mut capacity = None;
+    let mut busy: Option<f64> = None;
     if !usb_ok {
         let plugged = crate::sys::usb_disks();
         if let Some(disk) = plugged.first() {
@@ -489,6 +496,9 @@ pub async fn get_preflight(State(state): State<AppState>) -> Json<Preflight> {
             _ => capacity_hours(&config, usable, bytes_per_capture(&config, &images), measured_capture_secs(&state, &config)),
         };
         capacity = Some(hours);
+        // 4 s exposures and the camera overhead
+        let shortest = config.capture.period_secs(4.0 + CAPTURE_OVERHEAD_SECS);
+        busy = Some(round1(usable as f64 / bytes_per_capture(&config, &images).max(1) as f64 * shortest / 3600.0).min(hours));
         let free_gb = free as f64 / 1e9;
         if usable == 0 {
             checks.push(check("usb", "error", "Clé USB pleine",
@@ -501,7 +511,7 @@ pub async fn get_preflight(State(state): State<AppState>) -> Json<Preflight> {
                     } else { "" })));
         } else {
             checks.push(check("usb", "ok", format!("Clé USB : {:.0} Go libres", free_gb),
-                format!("Environ {} de capture possibles.", fmt_hours(hours))));
+                format!("Environ {} de capture possibles, {} si l'aurore dure toute la nuit.", fmt_hours(hours), fmt_hours(busy.unwrap_or(hours)))));
         }
     }
 
@@ -593,6 +603,7 @@ pub async fn get_preflight(State(state): State<AppState>) -> Json<Preflight> {
         phase: phase.to_string(),
         checks,
         capacity_hours: capacity,
+        busy_hours: busy,
         planned_hours: round1(planned),
         resume_in_secs: resume_in_secs(&state).await,
         expedition: config.expedition.enabled,
@@ -676,6 +687,7 @@ pub async fn capture_preview(State(state): State<AppState>) -> Response {
 
     let config = state.config.read().await.clone();
     let tmp_path = state.paths.tmp_dir.join("aurion_preview.jpg");
+    let orientation = config.capture.orientation;
 
     // Same starting point as the night calibration (middle of the range)
     let mut expo = crate::core::exposure::ExposureController::from_config(&config.night_exposure());
@@ -685,7 +697,10 @@ pub async fn capture_preview(State(state): State<AppState>) -> Response {
     for i in 0..4 {
         let settings = expo.current();
         let data = match rpicam_still(&tmp_path, &settings, &config.capture.awb).await {
-            Ok(d) => d,
+            Ok(mut d) => {
+                orientation.tag(&mut d);
+                d
+            }
             Err(e) => {
                 tracing::warn!("Preview capture {}/4 failed: {}", i + 1, e);
                 return err(StatusCode::INTERNAL_SERVER_ERROR, format!("Caméra indisponible : {}", crate::core::camera_info::explain(&e))).into_response();
@@ -697,6 +712,7 @@ pub async fn capture_preview(State(state): State<AppState>) -> Response {
         let jpeg = data.clone();
         let hist = tokio::task::spawn_blocking(move || {
             crate::core::jpeg::decode_for_analysis(&jpeg, 640).map(|(rgb, w, h, _)| {
+                let (rgb, w, h) = orientation.upright(rgb, w, h);
                 crate::core::exposure::compute_histogram(crate::core::orchestrator::crop_roi(&rgb, w, h, roi_top))
             })
         })
@@ -720,7 +736,11 @@ pub async fn capture_preview(State(state): State<AppState>) -> Response {
     let full = data.clone();
     let reduced = tokio::task::spawn_blocking(move || {
         let size = image::load_from_memory_with_format(&full, image::ImageFormat::Jpeg).ok().map(|i| (i.width(), i.height()));
-        (reduce_preview(&full, PREVIEW_DISPLAY_WIDTH), size)
+        let small = reduce_preview(&full, PREVIEW_DISPLAY_WIDTH).map(|mut s| {
+            orientation.tag(&mut s);
+            s
+        });
+        (small, size)
     })
     .await
     .unwrap_or((None, None));
@@ -859,6 +879,24 @@ pub async fn wifi_qr(State(state): State<AppState>, Json(req): Json<WifiQrReques
 /// Current configuration. The Wi-Fi password is never sent back.
 pub async fn get_config(State(state): State<AppState>) -> Json<AppConfig> {
     Json(state.config.read().await.masked())
+}
+
+/// Photo settings as they were on the first day: exposure, thresholds, pace,
+/// format. What describes the camera (lens, how it stands) and the rest
+/// (Wi-Fi, place, night hours, battery) is kept.
+pub async fn photo_defaults(State(state): State<AppState>) -> Result<Json<AppConfig>, ApiError> {
+    let mut config = state.config.read().await.clone();
+    let factory = AppConfig::default();
+    let was = config.capture.clone();
+    config.exposure = factory.exposure;
+    config.detection = factory.detection;
+    config.capture = crate::core::config::CaptureConfig {
+        focal_length_mm: was.focal_length_mm,
+        aperture: was.aperture,
+        orientation: was.orientation,
+        ..factory.capture
+    };
+    update_config(State(state), Json(config)).await
 }
 
 pub async fn update_config(
@@ -1341,6 +1379,10 @@ pub(crate) async fn night_blocker(state: &AppState) -> Option<&'static str> {
     None
 }
 
+/// Nothing on the first photo. Launched again as is, the night starts: only
+/// the person can tell whether the lens is covered.
+pub const BLACK_PHOTO: &str = "photo toute noire : le bouchon est-il encore sur l'objectif ? Sinon, relancez, la nuit partira";
+
 pub async fn disconnect(State(state): State<AppState>) -> Result<StatusCode, ApiError> {
     let mut phase = state.phase.write().await;
     if *phase != Phase::Arm {
@@ -1350,9 +1392,11 @@ pub async fn disconnect(State(state): State<AppState>) -> Result<StatusCode, Api
     if let Some(busy) = night_blocker(&state).await {
         return Err(err(StatusCode::CONFLICT, busy));
     }
+    let again = matches!(&*state.departure.read().await, crate::web::Departure::Failed(why) if why == BLACK_PHOTO);
+    *state.departure.write().await = if again { crate::web::Departure::None } else { crate::web::Departure::Taking };
     *phase = Phase::Disconnect;
     drop(phase);
-    state.add_log("Déconnexion demandée : capture dans 15 s".into()).await;
+    state.add_log("Nuit lancée depuis le téléphone".into()).await;
     Ok(StatusCode::OK)
 }
 
@@ -1949,6 +1993,7 @@ mod tests {
         let mut c = AppConfig::default();
         c.capture.output_format = crate::core::models::OutputFormat::RawDng;
         c.capture.capture_interval_secs = 0;
+        c.capture.calm_secs = 0;
         c.exposure.shutter_max_us = 28_000_000;
         // No image yet: typical night DNG (14 MB); back to back, 28 s + 2 s overhead
         let per = bytes_per_capture(&c, &[]);

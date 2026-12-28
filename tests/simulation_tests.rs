@@ -8,11 +8,12 @@ use std::sync::Arc;
 use aurion::adapters::pc::{CameraMock, NetworkMock, SkyPattern, StorageMock, SystemMock, TokioClock};
 use aurion::core::config::AppConfig;
 use aurion::core::models::{OutputFormat, Phase};
-use aurion::core::orchestrator::Orchestrator;
+use aurion::core::orchestrator::{Orchestrator, FIRST_PHOTO_FILE};
+use aurion::ports::system::Light;
 use aurion::ports::clock::ClockPort;
 use aurion::ports::network::NetworkApPort;
 use aurion::ports::storage::StoragePort;
-use aurion::web::{AppState, Paths};
+use aurion::web::{AppState, Departure, Paths};
 use aurion::core::time::{plus_secs, secs_between, utc, CivilDateTime, Time};
 
 struct Night {
@@ -30,6 +31,7 @@ fn setup(configure: impl FnOnce(&mut AppConfig)) -> (Night, AppConfig) {
     config.storage.mount_point = capture.to_string_lossy().to_string();
     config.capture.output_format = OutputFormat::Jpg;
     config.capture.capture_interval_secs = 10;
+    config.capture.calm_secs = 0;
     config.capture.watch_interval_secs = 60;
     config.time_range.duration_hours = Some(0.5);
     configure(&mut config);
@@ -1498,6 +1500,7 @@ async fn regular_timelapse_keeps_its_beat_through_an_aurora() {
     use aurion::core::exposure::AURORA_CEILING_WEAK_US;
     let (night, _) = setup(|c| {
         c.capture.regular_secs = Some(12);
+        c.capture.foreground_secs = 0;
         c.time_range.duration_hours = Some(0.5);
     });
     let calib = aurion::core::exposure::CALIBRATION_MAX_FRAMES as usize;
@@ -1521,6 +1524,143 @@ async fn regular_timelapse_keeps_its_beat_through_an_aurora() {
         let gap = (w[1] - w[0]).rem_euclid(86_400.0);
         assert!((gap - 12.0).abs() <= 1.01, "{} s between two photos", gap); // whole seconds in the log
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn photos_come_closer_during_an_aurora_and_spread_out_after_it() {
+    let (night, _) = setup(|c| {
+        c.capture.capture_interval_secs = 0;
+        c.capture.calm_secs = 20;
+        c.exposure.shutter_max_us = 10_000_000;
+        c.time_range.duration_hours = Some(1.0);
+    });
+    let calib = aurion::core::exposure::CALIBRATION_MAX_FRAMES as usize;
+    let camera = CameraMock::with_pattern(SkyPattern::Burst { from: calib + 30, to: calib + 70 }).with_real_exposure();
+    run_night(&night, camera, StorageMock::new(night.capture.clone()), clock()).await;
+
+    let events = session_events(&night.capture);
+    let run: Vec<&serde_json::Value> = events.iter().filter(|e| e["phase"] == "Run").collect();
+    // An event is dated at the end of its photo: take the exposure off
+    let start = |e: &serde_json::Value| {
+        let t = CivilDateTime::strptime("%Y-%m-%dT%H:%M:%S", e["timestamp"].as_str().unwrap()).unwrap();
+        (t.hour() as f64 * 60.0 + t.minute() as f64) * 60.0 + t.second() as f64 - e["exposure_us"].as_u64().unwrap() as f64 / 1e6
+    };
+    let gaps: Vec<f64> = run.windows(2).map(|w| start(w[1]) - start(w[0])).collect();
+    let aurora = |e: &&serde_json::Value| e["aurora_detected"] == true;
+    let first = run.iter().position(&aurora).expect("aurora detected");
+    let last = run.iter().rposition(aurora).unwrap();
+    assert!(gaps[..first].iter().all(|g| (g - 20.0).abs() <= 1.01), "calm: {:?}", &gaps[..first]);
+    assert!(gaps[first..last].iter().all(|g| *g < 12.0), "from the first photo of the aurora: {:?}", &gaps[first..last]);
+    assert!((gaps[gaps.len() - 5] - 20.0).abs() <= 1.01, "calm again: {:?}", &gaps[last..]);
+}
+
+/// Files of the long exposure of the landscape.
+fn foregrounds(capture: &Path) -> Vec<String> {
+    let night = std::fs::read_dir(capture.join("sessions")).unwrap().next().unwrap().unwrap().path();
+    let mut v: Vec<String> = std::fs::read_dir(night.join("PREMIER_PLAN")).map(|rd| rd.flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect()).unwrap_or_default();
+    v.sort();
+    v
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_landscape_gets_one_long_exposure_apart_from_the_night() {
+    let calib = aurion::core::exposure::CALIBRATION_MAX_FRAMES as usize;
+    for (pattern, fail) in [
+        (SkyPattern::Dark, false),
+        (SkyPattern::Burst { from: calib + 30, to: calib + 150 }, false),
+        (SkyPattern::Aurora, false),
+        (SkyPattern::Dark, true),
+    ] {
+        let (night, _) = setup(|c| {
+            c.capture.output_format = OutputFormat::RawDng;
+            c.time_range.duration_hours = Some(2.0);
+            c.capture.foreground_secs = if fail { 0 } else { 60 };
+        });
+        run_night(&night, CameraMock::with_pattern(pattern).with_dng_output(), StorageMock::new(night.capture.clone()), clock()).await;
+        let f = foregrounds(&night.capture);
+        if fail {
+            assert!(f.is_empty(), "switched off");
+            continue;
+        }
+        assert_eq!(f.len(), 2, "one RAW and its JPEG: {:?}", f);
+        assert!(f.iter().all(|n| n.starts_with("premier_plan_20260115_2") && !n.contains("AURORA")));
+        let hour: u32 = f[0][22..26].parse().unwrap();
+        let expected = match pattern {
+            SkyPattern::Dark => 2120..=2122,
+            SkyPattern::Aurora => 2215..=2216, // never stops: three quarters of an hour before the end
+            _ => 2134..=2138,                  // ten minutes after the aurora
+        };
+        assert!(expected.contains(&hour), "{:?} at {}", pattern, hour);
+        assert!(images(&night.capture).iter().all(|n| n.starts_with("aurora_")), "no sequence holds it");
+        let aurora = images(&night.capture).iter().filter(|n| n.contains("_AURORA")).count();
+        assert_eq!(aurora > 0, pattern != SkyPattern::Dark, "the auroras keep their mark, first to be sent in the morning");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn photos_of_a_standing_camera_come_out_upright() {
+    use aurion::core::orientation::Orientation;
+    let (night, _) = setup(|c| {
+        c.capture.output_format = OutputFormat::RawAndJpg;
+        c.capture.orientation = Orientation::DeboutGauche;
+        c.time_range.duration_hours = Some(0.1);
+    });
+    run_night(&night, CameraMock::with_pattern(SkyPattern::Aurora).with_jpeg_output().with_dng_output(), StorageMock::new(night.capture.clone()), clock()).await;
+    let files = images(&night.capture);
+    assert!(files.iter().any(|f| f.contains("_AURORA")), "aurora still seen");
+    let orientation = |bytes: &[u8]| {
+        use image::ImageDecoder;
+        image::codecs::jpeg::JpegDecoder::new(std::io::Cursor::new(bytes)).unwrap().orientation().unwrap().to_exif()
+    };
+    for name in files.iter().filter(|f| f.ends_with(".jpg")) {
+        assert_eq!(orientation(&std::fs::read(image_path(&night.capture, name)).unwrap()), 8);
+        assert_eq!(orientation(&std::fs::read(thumb_path(&night.capture, name)).unwrap()), 8);
+    }
+    for name in files.iter().filter(|f| f.ends_with(".dng")) {
+        let dng = std::fs::read(image_path(&night.capture, name)).unwrap();
+        // Tag 274, SHORT, 1 value: 8 (little endian)
+        assert!(dng.windows(10).any(|w| w == [0x12, 0x01, 3, 0, 1, 0, 0, 0, 8, 0]), "{}", name);
+        assert!(aurion::core::dng::DngReader::new(std::io::Cursor::new(&dng[..])).is_ok());
+    }
+}
+
+// ─── Leaving: the first photo is proven before the Wi-Fi goes off ───
+
+async fn launch(night: &Night, camera: CameraMock, storage: StorageMock) -> tokio::task::JoinHandle<anyhow::Result<()>> {
+    storage.mount().await.unwrap();
+    *night.state.departure.write().await = Departure::Taking;
+    *night.state.phase.write().await = Phase::Disconnect;
+    let orch = Orchestrator::new(night.state.clone(), camera, storage, night.system.clone()).with_clock(clock());
+    tokio::spawn(async move { orch.run().await })
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_first_photo_is_on_the_key_before_the_person_leaves() {
+    let (night, _) = setup(|_| {});
+    let run = launch(&night, CameraMock::with_pattern(SkyPattern::Dark), StorageMock::new(night.capture.clone())).await;
+    tokio::time::sleep(std::time::Duration::from_secs(12)).await;
+    assert_eq!(*night.state.departure.read().await, Departure::Saved, "told while the phone is still connected");
+    assert_eq!(night.state.current_phase().await, Phase::Disconnect);
+    assert!(night.capture.join(FIRST_PHOTO_FILE).metadata().unwrap().len() > 100);
+    run.await.unwrap().unwrap();
+    assert_eq!(night.system.lights(), [Light::Blink, Light::Off, Light::On], "dark all night, lit while the key is closed");
+    assert!((170..=182).contains(&images(&night.capture).len()));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_night_that_would_photograph_nothing_does_not_start() {
+    let (night, _) = setup(|_| {});
+    let camera = CameraMock::with_pattern(SkyPattern::Dark).fail_next(4);
+    let run = launch(&night, camera, StorageMock::new(night.capture.clone())).await;
+    tokio::time::sleep(std::time::Duration::from_secs(120)).await;
+    assert_eq!(night.state.current_phase().await, Phase::Arm, "back to the home screen, Wi-Fi kept");
+    assert!(matches!(&*night.state.departure.read().await, Departure::Failed(w) if w.contains("caméra")));
+    assert!(night.system.lights().is_empty(), "the light only answers for a camera that works");
+    // Cable plugged back, launched again
+    *night.state.departure.write().await = Departure::Taking;
+    *night.state.phase.write().await = Phase::Disconnect;
+    run.await.unwrap().unwrap();
+    assert!((170..=182).contains(&images(&night.capture).len()));
 }
 
 // ─── The key plugged into an iPad between two nights ───────

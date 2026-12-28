@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use crate::core::orientation::Orientation;
 use crate::core::time::{hm, Time};
 use std::path::{Path, PathBuf};
 use crate::core::models::OutputFormat;
@@ -288,6 +289,20 @@ pub struct CaptureConfig {
     /// used. `None`: the exposure sets the pace. Written only when set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub regular_secs: Option<u32>,
+    /// Without aurora, one photo every this many seconds, from start to
+    /// start: a still sky needs no more, and the key and the battery last
+    /// longer. From the first detection the photos follow each other (see
+    /// [`crate::core::orchestrator::AURORA_PACE_HOLD_SECS`]). 0 = always back
+    /// to back. Not used with `regular_secs`. Written only when changed.
+    #[serde(default = "default_calm_secs", skip_serializing_if = "is_default_calm")]
+    pub calm_secs: u32,
+    /// Camera lying or standing on one side, chosen in the evening.
+    #[serde(default, skip_serializing_if = "Orientation::is_default")]
+    pub orientation: Orientation,
+    /// One long exposure per night for the landscape: seconds, 0 = none
+    /// (see `core::foreground`).
+    #[serde(default = "default_foreground_secs", skip_serializing_if = "is_default_foreground")]
+    pub foreground_secs: u32,
     /// Noise reduction applied to the saved JPEG images.
     #[serde(default)]
     pub denoise: DenoiseConfig,
@@ -312,7 +327,20 @@ pub struct CaptureConfig {
 /// never measured on the HQ Camera): to adjust with the real `capture_ms`.
 pub const REGULAR_MARGIN_SECS: u32 = 3;
 
+/// Close enough to notice an aurora at once and to keep a smooth timelapse
+/// (one hour of calm sky = 6 s of video at 30 images per second).
+fn default_calm_secs() -> u32 { 20 }
+fn default_foreground_secs() -> u32 { 60 }
+fn is_default_foreground(n: &u32) -> bool { *n == default_foreground_secs() }
+fn is_default_calm(n: &u32) -> bool { *n == default_calm_secs() }
+
 impl CaptureConfig {
+    /// Same as [`CaptureConfig::period_secs`] while nothing happens in the sky.
+    pub fn calm_period_secs(&self, photo_secs: f64) -> f64 {
+        let busy = self.period_secs(photo_secs);
+        if self.regular_secs.is_some() { busy } else { busy.max(self.calm_secs as f64) }
+    }
+
     /// Seconds between the starts of two photos that take `photo_secs` each.
     pub fn period_secs(&self, photo_secs: f64) -> f64 {
         match self.regular_secs {
@@ -642,6 +670,12 @@ impl AppConfig {
                 "L'intervalle de capture ne peut pas dépasser l'intervalle d'observation".into(),
             ));
         }
+        if self.capture.foreground_secs != 0 && !(15..=120).contains(&self.capture.foreground_secs) {
+            return Err(ConfigError::ValidationError("La pose longue du paysage doit durer entre 15 et 120 secondes (0 : aucune)".into()));
+        }
+        if self.capture.calm_secs > 60 {
+            return Err(ConfigError::ValidationError("Sans aurore, l'écart entre deux photos doit être de 60 secondes au plus".into()));
+        }
         if let Some(n) = self.capture.regular_secs {
             if !(8..=60).contains(&n) {
                 return Err(ConfigError::ValidationError("Le rythme régulier doit être entre 8 et 60 secondes".into()));
@@ -805,6 +839,9 @@ impl Default for AppConfig {
                 aperture: None,
                 capture_interval_secs: 0,
                 regular_secs: None,
+                calm_secs: default_calm_secs(),
+                orientation: Orientation::default(),
+                foreground_secs: default_foreground_secs(),
                 denoise: DenoiseConfig::default(),
                 awb: default_awb(),
                 immediate: false,

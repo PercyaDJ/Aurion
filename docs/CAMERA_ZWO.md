@@ -44,8 +44,9 @@ Chiffres du [manuel ZWO, version 2.2](https://i.zwoastro.com/zwo-website/manuals
 | Consommation | 1,85 W au plus, par l'USB | à mesurer avec le Pi |
 | Température | 40 °C au plus, stockage de -10 à 60 °C. Une [copie du manuel de la version Pro](https://www.manualslib.com/manual/1414452/Zwo-Asi294mc.html?page=6) annonce -5 à 45 °C en marche | le grand froid sort de ces limites : essai dehors nécessaire |
 
-**Place sur la clé** : environ 12 Mo par RAW au lieu de 23,5. Avec une photo toutes les 12 secondes, compter 3,6 Go par
-heure, soit 33 Go pour 9 heures : trois nuits sur une clé de 128 Go (RAW seul). Calculé sur quatre ciels simulés avec le
+**Place sur la clé** : environ 12 Mo par RAW au lieu de 23,5. Compter 2,2 Go par heure par ciel calme (une photo
+toutes les 20 secondes) et jusqu'à 10,8 Go par heure pendant une aurore forte (une toutes les 4 secondes). Une nuit très forte
+remplit presque une clé de 128 Go : la vider chaque matin (tableau dans [GUIDE_EXPEDITION.md](GUIDE_EXPEDITION.md)). Calculé sur quatre ciels simulés avec le
 bruit annoncé par ZWO ; la vraie taille dépend du bruit réel. Avant la première photo, l'accueil compte sans compression.
 
 La compression est celle du format DNG (JPEG sans perte) : chaque pixel revient à l'identique. Relu pixel par pixel avec
@@ -69,7 +70,7 @@ suivantes. Un noir trop bas n'est pas corrigé : il donne un voile clair, qui se
 
 ## Poses enchaînées
 
-Avec une pause de 0 seconde entre les photos (réglage d'origine), la caméra reste ouverte : la pose suivante commence
+Pendant les aurores, les photos s'enchaînent sans pause : la caméra reste ouverte : la pose suivante commence
 pendant qu'Aurion développe et enregistre la photo précédente. C'est un photographe qui déclenche pendant que son
 assistant range. Le ciel est donc photographié presque sans trou, ce qui rend un timelapse plus fluide.
 

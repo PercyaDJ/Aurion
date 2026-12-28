@@ -132,6 +132,23 @@ pub fn transplant_exif(original: &[u8], encoded: Vec<u8>) -> Vec<u8> {
     out
 }
 
+/// Change the TIFF block of the EXIF segment (a minimal one is added to a
+/// JPEG without EXIF). Left as is when the result does not fit a segment.
+pub fn edit_exif(jpeg: &mut Vec<u8>, edit: impl FnOnce(&mut Vec<u8>) -> bool) {
+    let found = segments(jpeg).find(|(m, s, e)| *m == 0xE1 && jpeg[s + 4..*e].starts_with(b"Exif\0\0"));
+    let (range, mut tiff) = match found {
+        Some((_, s, e)) => (s..e, jpeg[s + 10..e].to_vec()),
+        None if jpeg.len() > 2 => (2..2, b"II*\0\x08\0\0\0\0\0\0\0\0\0".to_vec()),
+        None => return,
+    };
+    if !edit(&mut tiff) || tiff.len() + 8 > u16::MAX as usize {
+        return;
+    }
+    let len = ((tiff.len() + 8) as u16).to_be_bytes();
+    let segment = [&[0xFF, 0xE1], &len[..], b"Exif\0\0", &tiff].concat();
+    jpeg.splice(range, segment);
+}
+
 /// Build an APP1 EXIF segment holding only a thumbnail (tests and mocks).
 pub fn build_exif_with_thumbnail(thumb: &[u8], little_endian: bool) -> Vec<u8> {
     let w16 = |v: u16| if little_endian { v.to_le_bytes() } else { v.to_be_bytes() };

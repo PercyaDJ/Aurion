@@ -105,6 +105,8 @@
                     <option value="3.2">3,2 mm</option>
                     <option value="4">4 mm</option>
                     <option value="6">6 mm (objectif officiel C/CS)</option>
+                    <option value="3.5">3,5 mm</option>
+                    <option value="7.5">7,5 mm (fisheye pour la ZWO)</option>
                     <option value="8">8 mm</option>
                     <option value="12">12 mm</option>
                     <option value="other" id="lensOther">Autre (réglage expert)</option>
@@ -228,19 +230,49 @@
         <!-- Regular timelapse -->
         <div class="card fade-in" id="timelapse">
             <div class="card-header">
-                <span class="card-title">Timelapse régulier</span>
+                <span class="card-title">Rythme des photos</span>
             </div>
             <div class="form-group">
                 <label class="form-label" for="regularSecs">Rythme</label>
                 <select class="form-select" id="regularSecs" onchange="showRegular()">
-                    <option value="">Non : la pose décide du rythme</option>
+                    <option value="">Selon le ciel : rapproché pendant une aurore (conseillé)</option>
+                    <option value="suite">Toujours à la suite</option>
                     <option value="10">Une photo toutes les 10 s</option>
-                    <option value="12">Une photo toutes les 12 s (conseillé)</option>
+                    <option value="12">Une photo toutes les 12 s</option>
                     <option value="15">Une photo toutes les 15 s</option>
                     <option value="20">Une photo toutes les 20 s</option>
                     <option value="30">Une photo toutes les 30 s</option>
                 </select>
                 <span class="form-hint" id="regularHint"></span>
+            </div>
+            <div class="form-group" id="calmGroup">
+                <label class="form-label" for="calmSecs">Sans aurore, une photo toutes les</label>
+                <select class="form-select" id="calmSecs">
+                    <option value="10">10 s</option>
+                    <option value="15">15 s</option>
+                    <option value="20">20 s (conseillé)</option>
+                    <option value="30">30 s</option>
+                    <option value="60">1 minute</option>
+                </select>
+            </div>
+        </div>
+
+        <!-- Long exposure of the landscape -->
+        <div class="card fade-in">
+            <div class="card-header">
+                <span class="card-title">Pose longue du paysage</span>
+            </div>
+            <div class="form-group">
+                <label class="form-label" for="foregroundSecs">Une fois par nuit</label>
+                <select class="form-select" id="foregroundSecs">
+                    <option value="30">30 s</option>
+                    <option value="60">1 minute (conseillé)</option>
+                    <option value="120">2 minutes</option>
+                    <option value="0">Aucune</option>
+                </select>
+                <span class="form-hint">Un premier plan lumineux et propre, à assembler avec les photos du ciel. Prise
+                    seule, sans aurore au-dessus, et rangée à part dans <b>PREMIER_PLAN</b> : elle ne gêne ni la détection
+                    ni les timelapses.</span>
             </div>
         </div>
 
@@ -347,6 +379,12 @@
             💾 Sauvegarder
         </button>
 
+        <button class="btn btn-outline btn-block" id="photoDefaultsBtn" style="margin-top:0.75rem;" onclick="photoDefaults()">
+            Revenir aux réglages d'origine
+        </button>
+        <p class="form-hint" style="margin-top:0.5rem;">Pose, ISO, seuils, rythme et format. L'objectif, le lieu, les
+            horaires, la batterie et le Wi-Fi ne changent pas. Seuils de détection : <a href="/settings_advanced.html">Réglages experts</a>.</p>
+
         <div id="saveStatus"
             style="text-align:center; margin-top: 0.75rem; font-size: 0.85rem; color: var(--green); display: none;">
             ✅ Configuration sauvegardée
@@ -449,10 +487,11 @@
         // Regular timelapse: says the exposure it leaves, and turns the pause off
         function showRegular() {
             const n = parseInt(document.getElementById('regularSecs').value) || 0;
+            document.getElementById('calmGroup').hidden = document.getElementById('regularSecs').value !== '';
             document.getElementById('captureInterval').disabled = n > 0;
             document.getElementById('regularHint').textContent = n
                 ? `Pose de ${n - 3} s au plus, environ ${Math.round(3600 / n)} photos par heure. La pause ci-dessous ne sert plus.`
-                : 'Pour une vidéo fluide, choisissez un rythme fixe. Les poses sont alors plus courtes : un peu plus de bruit quand le ciel est noir.';
+                : 'Dès la première aurore, les photos s\'enchaînent, jusqu\'à 5 minutes après la dernière. Un rythme fixe raccourcit les poses : un peu plus de bruit quand le ciel est noir.';
         }
 
         function updateVal(id, val) {
@@ -524,7 +563,13 @@
                 document.getElementById('intervalVal').textContent = cfg.capture.watch_interval_secs + 's';
 
                 const regular = document.getElementById('regularSecs');
-                const rv = cfg.capture.regular_secs ? String(cfg.capture.regular_secs) : '';
+                const rv = cfg.capture.regular_secs ? String(cfg.capture.regular_secs) : cfg.capture.calm_secs === 0 ? 'suite' : '';
+                const calm = document.getElementById('calmSecs'), cv = String(cfg.capture.calm_secs || 20);
+                if (![...calm.options].some(o => o.value === cv)) calm.add(new Option(`${cv} s`, cv));
+                calm.value = cv;
+                const fg = document.getElementById('foregroundSecs'), fv = String(cfg.capture.foreground_secs ?? 60);
+                if (![...fg.options].some(o => o.value === fv)) fg.add(new Option(`${fv} s`, fv));
+                fg.value = fv;
                 if (![...regular.options].some(o => o.value === rv)) regular.add(new Option(`Une photo toutes les ${rv} s`, rv));
                 regular.value = rv;
                 showRegular();
@@ -576,6 +621,17 @@
             sel.value = String(minutes);
         }
 
+        async function photoDefaults() {
+            if (!confirm("Remettre les réglages photo d'origine ?")) return;
+            try {
+                await apiFetch('/api/config/photo-defaults', { method: 'POST' });
+                await loadConfig();
+                showToast("Réglages photo d'origine remis", 'success');
+            } catch (e) {
+                showToast(e.message, 'error');
+            }
+        }
+
         async function saveSettings() {
             try {
                 const res = await fetch('/api/config');
@@ -597,7 +653,9 @@
                 cfg.capture.watch_interval_secs = parseInt(document.getElementById('watchInterval').value);
                 cfg.capture.capture_interval_secs = parseInt(document.getElementById('captureInterval').value);
                 const rs = document.getElementById('regularSecs').value;
-                cfg.capture.regular_secs = rs ? parseInt(rs) : null;
+                cfg.capture.regular_secs = parseInt(rs) || null;
+                cfg.capture.foreground_secs = parseInt(document.getElementById('foregroundSecs').value);
+                cfg.capture.calm_secs = rs === 'suite' ? 0 : parseInt(document.getElementById('calmSecs').value);
                 cfg.time_range.start = document.getElementById('timeStart').value + ':00';
                 cfg.time_range.end = document.getElementById('timeEnd').value + ':00';
                 cfg.time_range.auto_twilight = document.getElementById('autoTwilight').checked;
