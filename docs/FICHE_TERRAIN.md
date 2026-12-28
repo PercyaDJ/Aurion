@@ -11,19 +11,23 @@ puis la nuit reprend seule dans le même dossier. Aucune photo déjà prise n'es
 
 | Ce que tu vois | Pourquoi |
 |---|---|
-| Pas de Wi-Fi Aurion pendant la nuit | il se coupe 15 secondes après le lancement |
-| Aucun voyant sur le Raspberry, à part le témoin de la clé | éteints exprès, pour ne pas éclairer la photo |
+| Pas de Wi-Fi Aurion pendant la nuit | il se coupe 15 secondes après la première photo |
+| Aucune lumière pendant la nuit, témoin rouge compris | éteints exprès, pour ne pas éclairer la photo |
+| Une photo toutes les 20 secondes, puis à la suite | ciel calme, puis aurore : le rythme suit le ciel |
 | Le Wi-Fi revient seul au milieu de la nuit | Aurion a redémarré : il reprend dans les 5 minutes, ne touche à rien |
 | Aurion éteint le matin | nuit finie, ou batterie vide : le bilan le dira |
 
 ## Chaque soir
 
-1. Clé USB branchée, puis batterie. Le témoin de la clé doit s'allumer.
+1. Clé USB branchée, puis batterie. Le témoin rouge s'allume.
 2. Ouvrir la page : l'heure se règle toute seule sur celle du téléphone.
 3. Aucun point rouge dans *Prêt pour la nuit ?*, et assez de place sur la clé.
-4. Vérifier le cadrage, puis ranger le téléphone : la nuit démarre seule 5 minutes après. **Départ automatique** doit être
-   coché (une fois pour toutes).
-5. Téléphone rangé trop tôt : rouvrir la page dans les 5 minutes. Après : débrancher, rebrancher, ouvrir la page.
+4. Vérifier le cadrage (*Preview*), et le sens de la caméra : couchée ou debout. Le sol doit être en bas de l'image.
+5. **Lancer la nuit**. Aurion prend une vraie photo et l'écrit sur la clé. Attendre **« C'est parti »** sur le téléphone, ou le
+   **témoin rouge qui clignote** : tu peux partir. Le témoin s'éteint ensuite pour toute la nuit.
+6. Rien ne clignote : lire le message sur la page. La nuit n'est pas lancée tant que cette photo n'est pas sur la clé.
+
+Une fois par sortie, après une heure dehors boîtier fermé : revérifier la mise au point sur les étoiles (*Preview*).
 
 ## Quelque chose cloche avant de partir
 
@@ -53,11 +57,12 @@ puis la nuit reprend seule dans le même dossier. Aucune photo déjà prise n'es
 
 ## Le matin
 
-1. Ouvrir la trappe. **Témoin éteint** : retirer la clé pleine, mettre l'autre, refermer. **Témoin allumé** : la nuit n'est pas finie, attendre.
-2. Pas de témoin, ou toujours allumé 10 minutes après la fin prévue : couper le courant, le remettre, ouvrir la page,
+1. Attendre l'**heure de fin annoncée le soir** par la page. Avant, un témoin éteint veut dire « je photographie ».
+2. Heure passée et **témoin éteint** : retirer la clé pleine, mettre l'autre, refermer. **Témoin allumé** : elle finit d'écrire, attendre.
+3. Toujours allumé 10 minutes après la fin prévue, ou clé à retirer avant l'heure : couper le courant, le remettre, ouvrir la page,
    **Éteindre Aurion**, attendre 20 secondes, retirer la clé.
-3. Clé sur l'iPad, copier le dossier de la nuit sur le SSD, vérifier qu'une photo s'ouvre **depuis le SSD**.
-4. Envoyer la nuit sur le NAS. Supprimer la nuit de la clé **seulement quand elle est sur le SSD et visible sur le NAS**. Pas encore visible : garder la clé telle quelle, l'autre sert ce soir. Recharger la batterie. Le bilan de la nuit s'affiche le soir, sur la page.
+4. Clé sur l'iPad, copier le dossier de la nuit sur le SSD, vérifier qu'une photo s'ouvre **depuis le SSD**.
+5. Envoyer la nuit sur le NAS. Supprimer la nuit de la clé **seulement quand elle est sur le SSD et visible sur le NAS**. Pas encore visible : garder la clé telle quelle, l'autre sert ce soir. Recharger la batterie. Le bilan de la nuit s'affiche le soir, sur la page.
 
 ## La ZWO est morte : passer à l'IMX477
 

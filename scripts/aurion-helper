@@ -53,7 +53,7 @@ CLIENT_CON=aurion-client
 NM_CON_DIR=/etc/NetworkManager/system-connections
 [[ "$DRYRUN" == "1" ]] && NM_CON_DIR="$RUN_DIR"
 # Bumped when commands change: the application checks it (Diagnostics).
-HELPER_VERSION=7
+HELPER_VERSION=8
 RTC_DIR=/sys/class/rtc/rtc0
 # Dry-run (tests): a fake RTC folder, never the real /sys
 [[ "$DRYRUN" == "1" ]] && RTC_DIR="${AURION_FAKE_RTC:-/nonexistent/aurion-rtc}"
@@ -389,7 +389,28 @@ cmd_set_timezone() {
 
 # ─── Power ───────────────────────────────────────────────────
 
+# ─── Red light at the back (optional LED on GPIO 17) ─────────
+# "blink": the first photo is saved; "off": all night; "on": the key is being
+# written, wait. The kernel switches it off at the very end of the shutdown.
+LIGHT_DIR=/sys/class/leds/aurion-cle
+[[ "$DRYRUN" == "1" ]] && LIGHT_DIR="${AURION_FAKE_LIGHT:-/nonexistent/aurion-cle}"
+
+cmd_light() {
+  local trigger
+  case "${1:-}" in
+    off)   trigger=none ;;
+    blink) trigger=timer ;;
+    on)    trigger=default-on ;;
+    *) die "voyant : off, blink ou on" ;;
+  esac
+  [[ -w "$LIGHT_DIR/trigger" ]] || { echo "pas de voyant"; return 0; }
+  echo "$trigger" >"$LIGHT_DIR/trigger"
+  [[ "$trigger" != none ]] || echo 0 >"$LIGHT_DIR/brightness"
+  echo "voyant $1"
+}
+
 cmd_shutdown() {
+  cmd_light on >/dev/null || true
   run sync
   run systemctl poweroff
 }
@@ -849,6 +870,7 @@ case "$cmd" in
   camera)        cmd_camera "$@" ;;
   rtc-wake)      cmd_rtc_wake "$@" ;;
   power-profile) cmd_power_profile "$@" ;;
+  light)         cmd_light "$@" ;;
   version)       echo "$HELPER_VERSION" ;;
   usb-add)       cmd_usb_add "$@" ;;
   mount-usb)     cmd_mount_usb ;;

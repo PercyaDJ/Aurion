@@ -14,6 +14,7 @@ pub struct SystemMock {
     wake: bool,
     wakes: Arc<std::sync::Mutex<Vec<crate::core::time::Timestamp>>>,
     profiles: Arc<std::sync::Mutex<Vec<crate::ports::system::PowerProfile>>>,
+    lights: Arc<std::sync::Mutex<Vec<crate::ports::system::Light>>>,
     reboots: Arc<AtomicUsize>,
     clocks: Arc<std::sync::Mutex<Vec<crate::core::time::Timestamp>>>,
     /// Simulated processor temperature (°C).
@@ -56,6 +57,11 @@ impl SystemMock {
         self.profiles.lock().unwrap().clone()
     }
 
+    /// States of the red light so far.
+    pub fn lights(&self) -> Vec<crate::ports::system::Light> {
+        self.lights.lock().unwrap().clone()
+    }
+
     /// Number of shutdown requests received.
     pub fn shutdown_count(&self) -> usize {
         self.shutdowns.load(Ordering::SeqCst)
@@ -82,6 +88,11 @@ impl SystemPort for SystemMock {
 
     async fn set_power_profile(&self, profile: crate::ports::system::PowerProfile) -> Result<(), SystemError> {
         self.profiles.lock().unwrap().push(profile);
+        Ok(())
+    }
+
+    async fn set_light(&self, light: crate::ports::system::Light) -> Result<(), SystemError> {
+        self.lights.lock().unwrap().push(light);
         Ok(())
     }
 

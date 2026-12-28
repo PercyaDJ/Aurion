@@ -2,6 +2,24 @@
 
 ## Non publié
 
+**Le soir : une vraie photo avant de partir**
+- **Lancer la nuit** prend d'abord une photo et l'écrit sur la clé. « C'est parti » s'affiche seulement ensuite, et le témoin
+  rouge clignote. Photo noire (bouchon) ou panne : la nuit ne part pas, et la page dit pourquoi.
+- Le témoin s'éteint pour la nuit, se rallume pendant l'arrêt, puis s'éteint quand la clé peut être retirée.
+- Caméra couchée ou debout (*Preview* ou accueil), gardé d'un soir à l'autre : photos dans le bon sens, pixels du RAW
+  inchangés.
+- *Réglages photo* : **Revenir aux réglages d'origine** (objectif, lieu, horaires et Wi-Fi gardés).
+
+**Un rythme qui suit le ciel** (*Réglages photo*, **Rythme des photos**)
+- Une photo toutes les 20 secondes sans aurore, à la suite dès la première détection et jusqu'à 5 minutes après la dernière.
+
+**Une pose longue du paysage par nuit**
+- Un premier plan lumineux pour l'assemblage, pris hors aurore, rangé dans `PREMIER_PLAN/`.
+
+**Bilan de la nuit** : température la plus haute du capteur, signalée au-dessus de 40 °C.
+
+**Fisheye** : focales 3,5 et 7,5 mm ajoutées ; les coins noirs ne cachent ni n'inventent une aurore (images calculées).
+
 **Des aurores nettes dès leur apparition**
 - La pose passe à 8 s ou moins **dès la photo qui suit la détection** (4 s pour une aurore forte). Avant, elle descendait
   par petits pas : de 6 à 26 photos pour passer de 30 s à 8 s, selon l'ISO de départ (calcul, pas mesure).

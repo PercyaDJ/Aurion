@@ -158,8 +158,24 @@ pub struct AppState {
     /// What the exposure program does during the night (aurora priority,
     /// twilight ramp), in plain words; `None` when nothing special.
     pub exposure_program: Arc<RwLock<Option<String>>>,
+    /// First photo of the night, taken while the phone is still connected.
+    pub departure: Arc<RwLock<Departure>>,
     /// The night must show progress before this instant (`None`: no night).
     pub progress_deadline: Arc<std::sync::Mutex<Option<tokio::time::Instant>>>,
+}
+
+/// Proof given before leaving: one photo taken and written on the key.
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize)]
+#[serde(tag = "state", content = "why", rename_all = "lowercase")]
+pub enum Departure {
+    #[default]
+    None,
+    /// The photo is being taken.
+    Taking,
+    /// It is on the key: the person can leave.
+    Saved,
+    /// The night has not started (reason shown on the phone).
+    Failed(String),
 }
 
 /// Automatic start of the night (expedition mode), shown on the home screen.
@@ -240,6 +256,7 @@ impl AppState {
             hotspot_error: Arc::new(std::sync::Mutex::new(None)),
             detection_gate: Arc::new(RwLock::new(None)),
             exposure_program: Arc::new(RwLock::new(None)),
+            departure: Default::default(),
             progress_deadline: Arc::new(std::sync::Mutex::new(None)),
         }
     }
@@ -322,6 +339,7 @@ pub fn build_router(state: AppState) -> Router<()> {
         .route("/api/network/wifi-qr", post(api::wifi_qr))
         .route("/api/config", get(api::get_config).post(api::update_config))
         .route("/api/config/is-default-password", get(api::is_default_password))
+        .route("/api/config/photo-defaults", post(api::photo_defaults))
         .route("/api/presets", get(api::get_presets).post(api::save_preset))
         .route("/api/presets/:name/apply", post(api::apply_preset))
         .route("/api/presets/:name", delete(api::delete_preset))

@@ -126,7 +126,7 @@ const ON_TARGET_LOG_ERR: f64 = 0.15;
 const BLOWN_SHARE: f64 = 0.5;
 
 /// sRGB 8-bit value to linear light (0..1).
-fn srgb_to_linear(v: f64) -> f64 {
+pub(crate) fn srgb_to_linear(v: f64) -> f64 {
     let c = (v / 255.0).clamp(0.0, 1.0);
     if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
 }

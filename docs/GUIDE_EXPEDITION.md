@@ -64,9 +64,23 @@ active).
 
 ## 3. Stockage : RAW seul, photos à la suite
 
-Par défaut, Aurion enregistre **uniquement le RAW** (DNG) et prend les photos **à la suite** : chaque pose dure le
-temps choisi par l'exposition automatique, puis la suivante démarre (pas de rafale, pas de pause). La cadence dépend
-donc de la lumière : poses courtes pendant une aurore forte, longues par ciel sombre.
+Par défaut, Aurion enregistre **uniquement le RAW** (DNG). Le rythme suit le ciel (*Réglages photo*, **Rythme des
+photos**) :
+- **sans aurore : une photo toutes les 20 secondes**, de début à début. Un ciel calme change peu, et 20 secondes laissent
+  la place d'une pose longue et propre ;
+- **dès qu'une aurore est vue, et jusqu'à 5 minutes après la dernière : photos à la suite**, sans pause.
+
+Place prise avec la ZWO, 12 Mo par RAW et une nuit de 9 h 48 (**calculé**, à mesurer dehors) :
+
+| Nuit | Rythme | Par nuit | Clé de 128 Go | Clé de 64 Go |
+|---|---|---|---|---|
+| calme | 20 s toute la nuit | 21 Go | 5 nuits | 2 nuits |
+| moyenne | 3 h d'aurore, une photo toutes les 8 s | 31 Go | 3 nuits | 1 nuit |
+| très forte | une photo toutes les 4 s toute la nuit | 106 Go | 1 nuit | 5 h 30 en RAW, puis JPEG |
+
+La clé se vide donc **chaque matin** : c'est la règle, pas une précaution.
+
+Le tableau suivant vaut pour l'IMX477, photos à la suite.
 
 Correction : dans la version 1.7, j'avais annoncé environ 100 Go par nuit. C'était faux. J'étais parti d'un DNG
 de 24 Mo, d'un JPEG en plus et d'une photo toutes les 10 s sans compter le temps de pose. Avec votre mesure (DNG de
@@ -88,7 +102,14 @@ Dès la première nuit, l'accueil calcule l'autonomie de la clé **sur le débit
 cadence mesurées), en heures et en nuits. Quand la clé se remplit, Aurion garde la place de 3 heures d'aurore en RAW et passe les autres photos en JPEG. Quand il ne reste que 2 heures de JPEG, tout passe en JPEG. Quand elle est vraiment pleine, la nuit s'arrête proprement : aucune photo n'est
 jamais effacée automatiquement.
 
-Pour espacer les photos (moins de fichiers), *Réglages photo*, **Pause entre deux photos**. D'autres formats
+### Pose longue du paysage
+
+Une fois par nuit, sans aurore au-dessus, Aurion prend une pose d'une minute pour un premier plan lumineux et propre, à
+assembler avec les photos du ciel. Elle va dans `sessions/<nuit>/PREMIER_PLAN/` (`premier_plan_AAAAMMJJ_HHMMSS.dng`), hors
+des photos de la nuit : le timelapse garde seulement un trou d'environ une minute. Au moins 20 minutes après le départ et
+10 minutes après la dernière aurore ; si le ciel ne se calme jamais, dans les 45 dernières minutes.
+
+D'autres formats
 restent disponibles (*Réglages photo*) : RAW + JPG, JPG seul, JPG + RAW des aurores.
 
 ## 4. Récupérer les photos : le workflow
@@ -99,6 +120,7 @@ Sur la clé USB (ou dans le ZIP d'une nuit), chaque nuit a son dossier :
 sessions/2026-01-15_21-00/
     RAW/        les DNG (import Lightroom, LRTimelapse, Darktable)
     JPG/        les JPEG, si un format avec JPEG est choisi
+    PREMIER_PLAN/  la pose longue du paysage, une par nuit
     thumbs/     miniatures de la galerie
     aurores.csv les images avec aurore, de la plus forte à la plus faible
     event.jsonl un événement par image : heure, ISO, pose, score
@@ -107,6 +129,7 @@ sessions/2026-01-15_21-00/
 
 - **Toutes les nuits, sans Wi-Fi** : éteindre Aurion, brancher la clé sur l'ordinateur, copier `sessions/`.
   C'est la voie la plus rapide pour des dizaines de Go (le Wi-Fi du Pi est fait pour le contrôle et quelques images).
+- **Caméra debout** : les photos portent la balise EXIF d'orientation (6 ou 8), les pixels du RAW ne sont pas tournés.
 - **Les plus belles images** : ouvrir `aurores.csv` dans un tableur, la première ligne est l'image la plus forte ;
   les colonnes `jpg` et `raw` donnent les noms des fichiers.
 - **Timelapse rapide depuis les JPEG** (formats avec JPEG ; les noms commencent par la date et l'heure, l'ordre
@@ -121,14 +144,23 @@ sessions/2026-01-15_21-00/
 
 ### Retirer la clé sans téléphone : le témoin
 
-À la fin de la nuit, Aurion finit d'écrire, démonte la clé et s'éteint seul. Une petite LED dit quand c'est fait :
-**allumée, on attend ; éteinte, on retire la clé.** C'est le noyau qui l'éteint, tout à la fin de l'arrêt, après le démontage
+Une petite LED rouge dit où en est Aurion :
+
+| Témoin | Sens |
+|---|---|
+| allumé, le soir | sous tension, la nuit n'est pas lancée |
+| clignote une quinzaine de secondes | la première photo est sur la clé : on peut partir |
+| éteint, la nuit | Aurion photographie, sans lumière près du capteur |
+| allumé, à la fin | dernières écritures : on attend |
+| éteint, après l'heure de fin annoncée | on retire la clé |
+
+ C'est le noyau qui l'éteint, tout à la fin de l'arrêt, après le démontage
 de la clé : elle ne peut pas s'éteindre trop tôt.
 
 - Câblage : LED rouge, patte longue sur la **broche 11** (GPIO 17) avec une résistance de **1 kΩ** en série, patte courte
   sur la **broche 14** (masse). Environ 1,3 mA. Rien à régler, et sans LED rien ne change.
-- Elle reste allumée toute la nuit : la placer derrière une trappe opaque, loin du capteur. À contrôler avec un RAW bouchon
-  en place, LED branchée puis débranchée.
+- Éteinte ne veut donc dire « clé libre » qu'après l'heure de fin. Un doute : couper le courant, le remettre, puis
+  **Éteindre Aurion** depuis la page.
 - Le soir, vérifier qu'elle s'allume : une LED grillée ressemble à une LED éteinte.
 - Toujours allumée 10 minutes après la fin prévue : ouvrir la page et choisir **Éteindre Aurion**.
 - Clé retirée trop tôt : les photos déjà écrites restent. La nuit reprend si une clé revient dans les 30 minutes.

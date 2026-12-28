@@ -108,7 +108,7 @@ demarrer() { # <paquet> ; CLE : taille de la clé
   attendre 40 "clé montée" "mountpoint -q /mnt/capture"
 }
 regler() { # <heures> [format] : poses d'une seconde, JPEG par défaut
-  dans "curl -fsS http://127.0.0.1:8080/api/config | jq '.exposure.shutter_min_us=1000000 | .exposure.shutter_max_us=1000000 | .capture.output_format=\"${2:-Jpg}\" | .time_range.duration_hours=$1' >/tmp/c.json
+  dans "curl -fsS http://127.0.0.1:8080/api/config | jq '.exposure.shutter_min_us=1000000 | .exposure.shutter_max_us=1000000 | .capture.output_format=\"${2:-Jpg}\" | .capture.calm_secs=0 | .capture.foreground_secs=0 | .time_range.duration_hours=$1' >/tmp/c.json
         curl -fsS -X POST -H 'Content-Type: application/json' -d @/tmp/c.json http://127.0.0.1:8080/api/config" >/dev/null || rate "réglages enregistrés"
 }
 lancer_nuit() {

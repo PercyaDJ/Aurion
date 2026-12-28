@@ -47,7 +47,7 @@ ko    "$HELPER" set-time 0
 ko    "$HELPER" set-time "1767225600; reboot"
 ko    "$HELPER" set-time 9999999999
 # version (checked by the application)
-has   "7" "$HELPER" version
+has   "8" "$HELPER" version
 
 # app-rollback: a trial version that keeps failing is replaced by the previous one
 APP=$(mktemp -d)
@@ -210,6 +210,18 @@ has   "eth0 up" env AURION_FAKE_CPUFREQ="$CPU_FAKE" AURION_FAKE_NET="$NET_FAKE" 
 ko    "$HELPER" power-profile turbo
 ko    "$HELPER" power-profile "watch; reboot"
 rm -rf "$CPU_FAKE" "$NET_FAKE"
+
+# light (optional red LED)
+LIGHT=$(mktemp -d); touch "$LIGHT/trigger" "$LIGHT/brightness"
+ok    env AURION_FAKE_LIGHT="$LIGHT" "$HELPER" light blink
+ok    test "$(cat "$LIGHT/trigger")" = timer
+ok    env AURION_FAKE_LIGHT="$LIGHT" "$HELPER" light off
+ok    test "$(cat "$LIGHT/trigger")$(cat "$LIGHT/brightness")" = none0
+ok    env AURION_FAKE_LIGHT="$LIGHT" "$HELPER" shutdown
+ok    test "$(cat "$LIGHT/trigger")" = default-on   # lit until the key is unmounted
+has   "pas de voyant" "$HELPER" light blink
+ko    "$HELPER" light "on; reboot"
+rm -rf "$LIGHT"
 
 # rtc-wake (Raspberry Pi 5 power-on alarm)
 RTC_FAKE=$(mktemp -d); : >"$RTC_FAKE/wakealarm"
