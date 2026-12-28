@@ -61,6 +61,10 @@ const TAG_DATE_TIME_ORIGINAL: u16 = 36867;
 const TAG_OFFSET_TIME: u16 = 36880;
 const TAG_OFFSET_TIME_ORIGINAL: u16 = 36881;
 const TAG_ISO: u16 = 34855;
+const TAG_FOCAL_LENGTH: u16 = 37386;
+const TAG_FOCAL_PLANE_X_RESOLUTION: u16 = 41486;
+const TAG_FOCAL_PLANE_Y_RESOLUTION: u16 = 41487;
+const TAG_FOCAL_PLANE_UNIT: u16 = 41488;
 const TAG_DNG_VERSION: u16 = 50706;
 const TAG_DNG_BACKWARD_VERSION: u16 = 50707;
 const TAG_UNIQUE_CAMERA_MODEL: u16 = 50708;
@@ -496,6 +500,9 @@ fn cfa_info(ifd: &Ifd, little_endian: bool) -> Result<DngInfo, DngError> {
 pub struct DngCamera {
     pub make: String,
     pub model: String,
+    /// Focal length of the lens and size of a pixel, when known.
+    pub focal_mm: Option<f64>,
+    pub pixel_um: Option<f64>,
     /// `YYYY:MM:DD HH:MM:SS`, local time.
     pub date_time: String,
     /// Offset of that time from UTC, `+01:00`.
@@ -563,7 +570,7 @@ pub fn write_dng<W: Write>(
     let ifd_len = |entries: u32| 2 + entries * 12 + 4;
     let ifd0_entries = if camera.is_some() { 25u32 } else { 11 };
     let raw_entries = if tiles.is_some() { 16u32 } else { 15 };
-    let exif_entries = if camera.is_some() { 6u32 } else { 0 };
+    let exif_entries = camera.map_or(0u32, |c| 6 + c.focal_mm.is_some() as u32 + 3 * c.pixel_um.is_some() as u32);
     let ifd0_off = 8u32;
     let raw_ifd_off = ifd0_off + ifd_len(ifd0_entries);
     let exif_off = raw_ifd_off + ifd_len(raw_entries);
@@ -639,6 +646,17 @@ pub fn write_dng<W: Write>(
             text(TAG_OFFSET_TIME, &c.utc_offset),
             text(TAG_OFFSET_TIME_ORIGINAL, &c.utc_offset),
         ]);
+        if let Some(mm) = c.focal_mm {
+            exif.push((TAG_FOCAL_LENGTH, 5, 1, rational(mm)));
+        }
+        if let Some(um) = c.pixel_um {
+            // Pixels per centimetre
+            exif.extend([
+                (TAG_FOCAL_PLANE_X_RESOLUTION, 5, 1, rational(10_000.0 / um)),
+                (TAG_FOCAL_PLANE_Y_RESOLUTION, 5, 1, rational(10_000.0 / um)),
+                (TAG_FOCAL_PLANE_UNIT, 3, 1, short(3)),
+            ]);
+        }
         let signed = |v: f64| [p32((v * 10_000.0).round() as i32 as u32), p32(10_000)].concat();
         ifd0.extend([
             text(TAG_MAKE, &c.make),
@@ -759,20 +777,73 @@ fn compress_tiles(pixels: &[u16], width: usize) -> Vec<Vec<u8>> {
     })
 }
 
-/// ISO and exposure (µs) written in a DNG, in its first directory or in its
-/// EXIF directory.
-pub fn exposure_settings(path: &Path) -> Option<(u32, u64)> {
-    let mut r = BufReader::new(File::open(path).ok()?);
+/// First directory of a DNG, and its EXIF directory.
+fn photo_tags(r: &mut (impl Read + Seek)) -> Option<(Ifd, Option<Ifd>)> {
     let mut head = [0; 8];
     r.read_exact(&mut head).ok()?;
     let le = &head[..2] == b"II";
     let at = [head[4], head[5], head[6], head[7]];
     let first = if le { u32::from_le_bytes(at) } else { u32::from_be_bytes(at) };
-    let mut tiff = Tiff { r: &mut r, le };
+    let mut tiff = Tiff { r, le };
     let ifd = tiff.read_ifd(first).ok()?;
     let exif = ifd.first(TAG_EXIF_IFD).and_then(|o| tiff.read_ifd(o as u32).ok());
+    Some((ifd, exif))
+}
+
+/// ISO and exposure (µs) written in a DNG, in its first directory or in its
+/// EXIF directory.
+pub fn exposure_settings(path: &Path) -> Option<(u32, u64)> {
+    let (ifd, exif) = photo_tags(&mut BufReader::new(File::open(path).ok()?))?;
     let get = |tag| ifd.first(tag).or_else(|| exif.as_ref()?.first(tag)).filter(|v| *v > 0.0);
     Some((get(TAG_ISO)? as u32, (get(TAG_EXPOSURE_TIME)? * 1e6).round() as u64))
+}
+
+/// What a DNG says of the lens and of the sensor behind it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LensSettings {
+    pub focal_mm: Option<f64>,
+    pub pixel_um: Option<f64>,
+    /// Name of the camera, empty when unknown.
+    pub model: String,
+}
+
+pub fn lens_settings(path: &Path) -> Option<LensSettings> {
+    let mut r = BufReader::new(File::open(path).ok()?);
+    let (_, exif) = photo_tags(&mut r)?;
+    let get = |tag| exif.as_ref()?.first(tag).filter(|v| v.is_finite() && *v > 0.0);
+    // Lengths of the units of TIFF (inch, centimetre) and of EXIF (mm, µm)
+    let unit_um = match get(TAG_FOCAL_PLANE_UNIT).unwrap_or(2.0) as u32 {
+        3 => 10_000.0,
+        4 => 1_000.0,
+        5 => 1.0,
+        _ => 25_400.0,
+    };
+    Some(LensSettings {
+        focal_mm: get(TAG_FOCAL_LENGTH),
+        pixel_um: get(TAG_FOCAL_PLANE_X_RESOLUTION).map(|v| unit_um / v),
+        model: camera_model(&mut r).unwrap_or_default(),
+    })
+}
+
+/// `Model` of the first directory (texts are not kept by [`Tiff::read_ifd`]).
+fn camera_model(r: &mut (impl Read + Seek)) -> Option<String> {
+    r.seek(SeekFrom::Start(0)).ok()?;
+    let mut head = [0; 8];
+    r.read_exact(&mut head).ok()?;
+    let mut t = Tiff { le: &head[..2] == b"II", r };
+    t.r.seek(SeekFrom::Start(4)).ok()?;
+    let first = t.u32().ok()?;
+    t.r.seek(SeekFrom::Start(first as u64)).ok()?;
+    for _ in 0..t.u16().ok()? {
+        let (tag, _, count, at) = (t.u16().ok()?, t.u16().ok()?, t.u32().ok()?, t.u32().ok()?);
+        if tag == TAG_MODEL && (5..256).contains(&count) {
+            t.r.seek(SeekFrom::Start(at as u64)).ok()?;
+            let mut text = vec![0; count as usize];
+            t.r.read_exact(&mut text).ok()?;
+            return Some(String::from_utf8_lossy(&text).trim_end_matches('\0').trim().to_string());
+        }
+    }
+    None
 }
 
 /// Copy a DNG so that [`DngInfo::write_rows`] can change its rows. Same
@@ -894,6 +965,7 @@ mod tests {
             let camera = DngCamera {
                 make: "ZWO".into(), model: "ZWO ASI294MC".into(), date_time: "2027:03:20 23:00:00".into(), utc_offset: "+01:00".into(),
                 exposure_us: 8_000_000, iso: 800, color_matrix: [0.5; 9], neutral: [0.6, 1.0, 0.5],
+                focal_mm: (h != 48).then_some(7.5), pixel_um: Some(4.63),
             };
             let opt = DngLayout { white_level: 16_383, black_level: [800.0; 4], compressed: true, ..Default::default() };
             let mut small = Vec::new();
@@ -919,7 +991,13 @@ mod tests {
             // The copy to change: same image, same tags, rows that can be written
             let (a, b) = (dir.path().join("a.dng"), dir.path().join("b.dng"));
             std::fs::write(&a, &small).unwrap();
+            assert_eq!(exposure_settings(&a), Some((800, 8_000_000)));
             let info = copy_editable(&a, &b).unwrap();
+            for path in [&a, &b] {
+                let lens = lens_settings(path).unwrap();
+                assert_eq!((lens.focal_mm, lens.model.as_str()), ((h != 48).then_some(7.5), "ZWO ASI294MC"));
+                assert!((lens.pixel_um.unwrap() - 4.63).abs() < 1e-4, "{:?}", lens);
+            }
             let mut file = std::fs::OpenOptions::new().write(true).open(&b).unwrap();
             info.write_rows(&mut file, 5, &vec![1234; w as usize]).unwrap();
             let mut r = DngReader::open(&b).unwrap();

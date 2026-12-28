@@ -11,6 +11,9 @@ pub struct Pace {
     pub back_to_back: bool,
     /// The JPEG is only looked at by the program: it may be smaller.
     pub small_jpg: bool,
+    /// Focal length of the lens (µm), to be written in the RAW files. None
+    /// while the settings do not say it.
+    pub focal_um: Option<u32>,
 }
 
 /// Port for camera operations.

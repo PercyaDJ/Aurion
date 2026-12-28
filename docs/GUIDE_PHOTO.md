@@ -119,7 +119,7 @@ Deux façons, à utiliser après le tri, sur les seules photos choisies. Les RAW
 | | Dans la caméra | Sur l'ordinateur |
 |---|---|---|
 | Lancement | *Photos*, puis **Réduire le bruit** (ou les 10 premières de *Meilleures aurores*) | commande `aurion-photo` |
-| Ce qu'elle fait | combine jusqu'à 9 photos voisines | la même chose, puis nettoie ce qui a bougé |
+| Ce qu'elle fait | combine jusqu'à 9 photos voisines | superpose d'abord les étoiles, combine, puis nettoie ce qui a bougé |
 | Où le bruit baisse | paysage et ciel immobile | partout |
 | Résultat | `PROPRE/…_PROPRE9.dng` | `DEBRUITE/…_DEBRUITE9.dng` |
 
@@ -142,19 +142,44 @@ Pour les vrais mouvements, la mesure est la netteté des rayons. Ils viennent de
 ([trex-imager-readfile](https://github.com/ucalgary-srs/trex-imager-readfile)). **Le bruit, lui, est simulé** : rien n'a encore
 été essayé sur un vrai RAW d'Aurion.
 
+**Les étoiles, jusqu'aux bords.** Entre deux photos le ciel tourne. Avec un très grand-angle, faire tourner l'image ne suffit
+pas : comme sur une carte du monde, les bords sont étirés. Pour 92 secondes d'écart avec le 7,5 mm, la meilleure rotation
+laisse encore de 5 à 16 pixels au bord selon le cadrage (calcul). `aurion-photo` replace donc chaque pixel sur la voûte du
+ciel, la fait tourner à sa vitesse connue, puis revient à l'image. Le pôle, la focale exacte, la déformation et le type
+d'objectif (droit ou fisheye) sont retrouvés sur les étoiles des photos. Le sol et l'aurore, qui ne tournent pas avec le
+ciel, restent en place.
+
+Images entièrement calculées, 3 nuits avec la ZWO et le 7,5 mm, 2 avec l'IMX477, 9 photos à 11,5 s d'écart, nettoyage complet :
+
+| Mesure | Sans suivre les étoiles | En les suivant |
+|---|---|---|
+| ZWO, bord : éclat gardé, étoiles moyennes | 49 % | 96 % |
+| ZWO, bord : étoiles faibles encore visibles | 12 % | 71 % |
+| ZWO, bord : largeur d'une étoile (2,9 px en vrai) | 4,1 px | 3,2 px |
+| ZWO, centre : éclat gardé, étoiles moyennes | 95 % | 96 % |
+| ZWO, centre : étoiles faibles encore visibles | 85 % | 96 % |
+| IMX477, bord : étoiles faibles encore visibles | 56 % | 96 % |
+| IMX477, centre : étoiles faibles encore visibles | 95 % | 98 % |
+
+« Visible » : au moins la moitié de l'éclat gardée. Le détail des rayons (98 à 99 %) et leur bruit ne changent pas. Les
+étoiles les plus faibles, à peine au-dessus du bruit, disparaissent encore souvent au bord : `--force 0` les garde.
+
 Sur un petit capteur dans le noir, le nettoyage complet emporte une partie du détail. Baisser alors `--force`.
 
 **La commande** (Windows, Linux ou Mac, sans carte graphique) :
 
 ```
-aurion-photo RAW\aurora_….dng [autres photos] [--voisines DOSSIER] [--sortie DOSSIER] [--force 0..100] [--darks DOSSIER] [--refaire] [--json]
+aurion-photo RAW\aurora_….dng [autres photos] [--voisines DOSSIER] [--sortie DOSSIER] [--force 0..100] [--focale MM] [--darks DOSSIER] [--refaire] [--json]
 ```
 
 - Les photos voisines sont cherchées dans le même dossier, et dans celui de `--voisines` si le tri a déplacé les photos
   choisies. Elles gardent leur nom d'origine : 90 secondes d'écart au plus, mêmes réglages à 15 % près. Une photo seule est nettoyée aussi, avec un résultat moins bon.
 - `--force` : 100 par défaut, 70 garde plus de grain et de détail, 0 combine seulement.
+- `--focale` : focale de l'objectif en mm (7.5 ou 7,5). Inutile avec la ZWO si l'objectif est choisi dans *Réglages photo* :
+  elle est écrite dans chaque DNG. À donner pour l'IMX477, dont les DNG ne la contiennent pas. Sans elle, ou avec
+  trop peu d'étoiles (nuages), les étoiles ne sont pas suivies : résultat comme avant, et la commande le dit.
 - `--json` : une ligne par photo, pour un autre logiciel. Code de sortie 1 si une photo a échoué.
-- Pour une image de l'ASI294MC : environ 40 secondes et 600 Mo de mémoire avec 4 cœurs (machine de test, pas un PC réel).
+- Pour une image de l'ASI294MC : environ 40 secondes avec 4 cœurs, et 2 Go de mémoire quand les étoiles sont suivies (machine de test, pas un PC réel).
 - DNG à matrice de Bayer seulement. Les CR3 du Canon R6 ne sont pas lus.
 
 **Dans les deux cas** :

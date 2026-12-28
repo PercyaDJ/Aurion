@@ -2,6 +2,12 @@
 
 ## Non publié
 
+**Des étoiles nettes jusqu'aux bords** (`aurion-photo`, sur ordinateur)
+- Les étoiles des photos voisines sont superposées en tenant compte de l'objectif, droit ou fisheye. Avant, le nettoyage
+  effaçait beaucoup d'étoiles faibles au bord : 12 % restaient visibles, 71 % maintenant (images calculées, ZWO et 7,5 mm).
+- Les rayons d'aurore et le paysage ne changent pas. Trop peu d'étoiles : résultat comme avant.
+- La focale choisie dans *Réglages photo* est écrite dans les DNG de la ZWO. Sinon, option `--focale`.
+
 **Le soir : une vraie photo avant de partir**
 - **Lancer la nuit** prend d'abord une photo et l'écrit sur la clé. « C'est parti » s'affiche seulement ensuite, et le témoin
   rouge clignote. Photo noire (bouchon) ou panne : la nuit ne part pas, et la page dit pourquoi.
