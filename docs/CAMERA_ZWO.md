@@ -60,6 +60,16 @@ sous 3 secondes, surtout entre les gains 120 et 150. ZWO n'en parle pas dans son
 donc aux zones les plus sombres de chaque photo. S'il est au-dessus, il prend leur valeur et la garde pour les photos
 suivantes. Un noir trop bas n'est pas corrigé : il donne un voile clair, qui se rattrape à la retouche.
 
+## Objectif de 7,5 mm f/2 (très grand-angle, sans déformation)
+
+Champ sur ce capteur : 104° × 82° (calcul). Dans *Réglages photo* : 7,5 mm et f/2. **Calculé, à vérifier sur de vraies étoiles** :
+- pose maximale sans filé au centre : 28 s (règle NPF). Au bord large de l'image, un objectif qui garde les lignes droites
+  étire le ciel, jusqu'à 2,6 fois : les étoiles y filent plus tôt ;
+- coins sombres : essayés sur des ciels calculés avec dix fois moins de lumière dans les coins, couché et debout. Une aurore
+  y reste vue, et ils n'en inventent pas ;
+- réduction du bruit sur les voisines : l'étirement du ciel au bord empêche un alignement parfait. Avec 92 s d'écart, il reste
+  jusqu'à une dizaine de pixels au bord : ces zones gardent la photo choisie, avec son bruit.
+
 ## Limites actuelles
 
 - Caméras **monochromes** : refusées avec un message clair.

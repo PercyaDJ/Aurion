@@ -1556,8 +1556,7 @@ async fn photos_come_closer_during_an_aurora_and_spread_out_after_it() {
 
 /// Files of the long exposure of the landscape.
 fn foregrounds(capture: &Path) -> Vec<String> {
-    let night = std::fs::read_dir(capture.join("sessions")).unwrap().next().unwrap().unwrap().path();
-    let mut v: Vec<String> = std::fs::read_dir(night.join("PREMIER_PLAN")).map(|rd| rd.flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect()).unwrap_or_default();
+    let mut v: Vec<String> = std::fs::read_dir(night_dir(capture).join("PREMIER_PLAN")).map(|rd| rd.flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect()).unwrap_or_default();
     v.sort();
     v
 }
@@ -1594,6 +1593,35 @@ async fn the_landscape_gets_one_long_exposure_apart_from_the_night() {
         assert!(images(&night.capture).iter().all(|n| n.starts_with("aurora_")), "no sequence holds it");
         let aurora = images(&night.capture).iter().filter(|n| n.contains("_AURORA")).count();
         assert_eq!(aurora > 0, pattern != SkyPattern::Dark, "the auroras keep their mark, first to be sent in the morning");
+    }
+}
+
+/// Maker and model as the camera wrote them.
+fn names_its_camera(file: &[u8]) -> bool {
+    [&b"ZWO\0"[..], b"ZWO ASI294MC\0"].iter().all(|t| file.windows(t.len()).any(|w| w == *t))
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_landscape_names_the_same_camera_as_the_other_photos() {
+    // Sorted by camera name once copied: a landscape without it would be lost
+    use aurion::core::orientation::Orientation;
+    for orientation in [Orientation::Couchee, Orientation::DeboutDroite] {
+        let (night, _) = setup(|c| {
+            c.capture.output_format = OutputFormat::RawAndJpg;
+            c.capture.orientation = orientation;
+            c.capture.foreground_secs = 60;
+            c.capture.calm_secs = 60;
+            c.time_range.duration_hours = Some(0.5);
+        });
+        run_night(&night, CameraMock::with_pattern(SkyPattern::Dark).with_jpeg_output().with_dng_output(), StorageMock::new(night.capture.clone()), clock()).await;
+        let f = foregrounds(&night.capture);
+        assert!(f.iter().any(|n| n.ends_with(".dng")) && f.iter().any(|n| n.ends_with(".jpg")), "{:?}", f);
+        for name in &f {
+            assert!(names_its_camera(&std::fs::read(night_dir(&night.capture).join("PREMIER_PLAN").join(name)).unwrap()), "{}", name);
+        }
+        for name in images(&night.capture) {
+            assert!(names_its_camera(&std::fs::read(image_path(&night.capture, &name)).unwrap()), "{}", name);
+        }
     }
 }
 
