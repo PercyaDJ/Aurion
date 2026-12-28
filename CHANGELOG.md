@@ -18,7 +18,8 @@
 
 **Bilan de la nuit** : température la plus haute du capteur, signalée au-dessus de 40 °C.
 
-**Fisheye** : focales 3,5 et 7,5 mm ajoutées ; les coins noirs ne cachent ni n'inventent une aurore (images calculées).
+**Objectifs très larges** : focales 3,5 et 7,5 mm ajoutées ; des coins sombres ou noirs ne cachent ni n'inventent une aurore
+(images calculées).
 
 **Des aurores nettes dès leur apparition**
 - La pose passe à 8 s ou moins **dès la photo qui suit la détection** (4 s pour une aurore forte). Avant, elle descendait

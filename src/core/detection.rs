@@ -1095,6 +1095,36 @@ mod tests {
         }
     }
 
+    /// Darker and darker towards the corners, like a very wide straight lens
+    /// (a tenth of the light in the corners).
+    fn vignetted(mut img: Vec<u8>, w: u32, h: u32) -> Vec<u8> {
+        let (cx, cy) = (w as f64 / 2.0, h as f64 / 2.0);
+        for (i, p) in img.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+            let (x, y) = ((i as u32 % w) as f64 - cx, (i as u32 / w) as f64 - cy);
+            let light = 1.0 - 0.9 * (x * x + y * y) / (cx * cx + cy * cy);
+            for v in p {
+                *v = (*v as f64 * light.powf(1.0 / 2.2)).round() as u8;
+            }
+        }
+        img
+    }
+
+    #[test]
+    fn dark_corners_of_a_wide_lens_neither_hide_nor_make_an_aurora() {
+        for (w, h) in [(320, 240), (240, 320)] {
+            for (from, to) in [(0.40, 0.60), (0.0, 0.15)] {
+                let band = vignetted(sky_with_band(w, h, (40, 40, 40), (30, 50, 30), from, to), w, h);
+                let r = default_detector().analyze(&band, w, h);
+                assert!(r.detected, "{}x{} {} {:?}", w, h, from, r);
+            }
+            for sky in [(20, 20, 20), (40, 40, 40), (40, 45, 40), (52, 44, 36), (36, 40, 60), (90, 80, 70)] {
+                let calm = vignetted(sky_with_band(w, h, sky, sky, 0.0, 0.0), w, h);
+                let r = default_detector().analyze(&calm, w, h);
+                assert!(!r.detected, "{}x{} {:?} {:?}", w, h, sky, r);
+            }
+        }
+    }
+
     #[test]
     fn a_colour_cast_is_removed_as_sky_background() {
         let (w, h) = (320, 240);

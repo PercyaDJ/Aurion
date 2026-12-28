@@ -86,6 +86,11 @@ fn night_photo_with_its_raw() {
     let px = full.get_pixel(1200, 700).0;
     assert!(px[1] > px[0] + 20 && px[1] > px[2] + 20, "{:?}", px);
 
+    // Same maker and model in both files: photos are sorted by camera name
+    let raw = std::fs::read(c.path("photo.dng")).unwrap();
+    for file in [&jpg, &raw] {
+        assert!(file.windows(4).any(|w| w == b"ZWO\0") && file.windows(12).any(|w| w == b"ZWO ASI585MC"));
+    }
     let mut dng = DngReader::open(&c.path("photo.dng")).unwrap();
     let i = dng.info().clone();
     assert_eq!((i.width, i.height, i.white_level), (3840, 2160, Some(4095)));
