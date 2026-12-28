@@ -65,7 +65,7 @@ ASI_ERROR_CODE ASIInitCamera(int id) { (void)id; return ASI_SUCCESS; }
 ASI_ERROR_CODE ASICloseCamera(int id) { (void)id; return ASI_SUCCESS; }
 
 static const struct { ASI_CONTROL_TYPE t; long min, max; } CAPS[] = {
-	{ASI_GAIN, 0, 570}, {ASI_EXPOSURE, 32, 2000000000}, {ASI_OFFSET, 0, 80},
+	{ASI_GAIN, 0, 600}, {ASI_EXPOSURE, 32, 2000000000}, {ASI_OFFSET, 0, 80},
 	{ASI_BANDWIDTHOVERLOAD, 40, 100}, {ASI_TEMPERATURE, -500, 1000}, {ASI_HIGH_SPEED_MODE, 0, 1},
 	{ASI_WB_R, 1, 99}, {ASI_WB_B, 1, 99},
 };
@@ -76,7 +76,7 @@ ASI_ERROR_CODE ASIGetControlCaps(int id, int i, ASI_CONTROL_CAPS *c)
 	memset(c, 0, sizeof *c);
 	c->ControlType = CAPS[i].t;
 	c->MinValue = CAPS[i].min;
-	c->MaxValue = CAPS[i].max;
+	c->MaxValue = CAPS[i].t == ASI_GAIN && flag("imx294") ? 570 : CAPS[i].max;
 	c->IsWritable = CAPS[i].t == ASI_TEMPERATURE ? ASI_FALSE : ASI_TRUE;
 	return ASI_SUCCESS;
 }
