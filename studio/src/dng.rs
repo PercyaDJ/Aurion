@@ -185,7 +185,7 @@ impl Dng {
     pub fn pixels(&self) -> Vec<u16> {
         let mut out = Vec::with_capacity(self.width * self.height);
         for &(at, n) in &self.strips {
-            let pairs = self.bytes[at..at + n].chunks_exact(2).map(|b| [b[0], b[1]]);
+            let pairs = self.bytes[at..at + n].as_chunks::<2>().0.iter().copied();
             if self.big_endian {
                 out.extend(pairs.map(u16::from_be_bytes));
             } else {
