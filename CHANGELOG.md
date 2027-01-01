@@ -8,6 +8,10 @@
 - Les rayons d'aurore et le paysage ne changent pas. Trop peu d'étoiles : résultat comme avant.
 - La focale choisie dans *Réglages photo* est écrite dans les DNG de la ZWO. Sinon, option `--focale`.
 
+**Une liaison USB capricieuse se voit** (ZWO)
+- Une pose perdue était déjà refaite aussitôt. Elle est maintenant notée, et le bilan signale un mauvais contact du câble
+  quand il y en a beaucoup.
+
 **L'objectif protégé de la chaleur du boîtier**
 - Le capteur, juste derrière l'objectif, est lu à chaque photo. À 50 °C l'accueil prévient ; après 5 minutes à 55 °C, une
   photo par minute ; à 60 °C (2 minutes ou 3 photos de suite), la nuit s'arrête proprement et le bilan le dit.

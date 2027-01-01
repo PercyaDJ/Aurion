@@ -1076,6 +1076,10 @@ impl<C: CameraPort, S: StoragePort, Sys: SystemPort> Orchestrator<C, S, Sys> {
             night.photo_at = tokio::time::Instant::now();
             night.photographed = true;
             let capture_ms = capture_started.elapsed().as_millis() as u64;
+            if let Some(n) = analysis_frame.metadata.retaken {
+                night.report.retaken += n as u64;
+                files.text(&format!("Pose perdue par la liaison USB de la caméra, refaite aussitôt ({} depuis le début)", night.report.retaken));
+            }
             let cpu_temp_c = self.system.temperature_c();
             self.watch_heat(config, files, night, analysis_frame.metadata.sensor_temp_c, cpu_temp_c).await;
 
@@ -2693,6 +2697,7 @@ fn night_event(i: NightEventInput) -> SessionEvent {
         analogue_gain: i.reported.analogue_gain,
         digital_gain: i.reported.digital_gain,
         sensor_temp_c: i.reported.sensor_temp_c,
+        retaken: i.reported.retaken,
         area_percent: Some(round2(i.detection.area_percent)),
         sky_background: Some(round2(i.detection.background)),
         gate_factor: (i.detection.gate_factor > 1.0).then_some(round2(i.detection.gate_factor)),
@@ -2976,6 +2981,7 @@ mod tests {
             analogue_gain: Some(8.0),
             digital_gain: Some(1.0),
             sensor_temp_c: Some(31.0),
+            retaken: None,
         });
         let run = event(Phase::Run, &reported);
         assert_eq!(run.exposure_applied_us, Some(1_999_980));

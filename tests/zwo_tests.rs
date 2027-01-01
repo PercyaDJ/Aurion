@@ -284,6 +284,21 @@ async fn exposures_run_while_the_photo_before_is_developed() {
     let (r, ..) = shoot(300, 8.0, false, Duration::from_millis(100)).await.unwrap();
     assert_eq!(r["chained"], false, "{}", r);
 
+    // One exposure lost on the USB link: taken again at once, and said
+    assert!(r.get("retaken").is_none(), "{}", r);
+    std::fs::write(c.path("faux/une-perdue"), "").unwrap();
+    let (r, _, text) = shoot(700, 8.0, false, fresh).await.unwrap();
+    assert_eq!(r["retaken"], 1, "{}", r);
+    std::fs::write(c.path("report.json"), text).unwrap();
+    ok(&c.shoot(&format!("--shutter 700000 --gain 8.0 --frame {} --report {}", frame.display(), c.path("report.json").display())));
+    assert_eq!(aurion::core::rpicam_metadata::read(&c.path("photo.json")).retaken, Some(1));
+    // A dead link loses everything until the camera is opened again
+    std::fs::write(c.path("faux/perdue"), "").unwrap();
+    assert!(shoot(300, 8.0, false, fresh).await.unwrap_err().starts_with("asi: exposure failed"));
+    std::fs::remove_file(c.path("faux/perdue")).unwrap();
+    let (r, ..) = shoot(300, 8.0, false, fresh).await.unwrap();
+    assert!(r["chained"] == false && r.get("retaken").is_none(), "new program: {}", r);
+
     // Unplugged, then plugged back in: a new program each time
     std::fs::write(c.path("faux/absente"), "").unwrap();
     let e = shoot(300, 8.0, false, fresh).await.unwrap_err();

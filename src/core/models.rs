@@ -101,6 +101,8 @@ pub struct FrameMetadata {
     pub digital_gain: Option<f64>,
     /// Sensor temperature (°C) from the camera module itself.
     pub sensor_temp_c: Option<f64>,
+    /// Exposures lost on the USB link, then taken again (ZWO).
+    pub retaken: Option<u32>,
 }
 
 impl FrameMetadata {
@@ -114,6 +116,7 @@ impl FrameMetadata {
             analogue_gain: None,
             digital_gain: None,
             sensor_temp_c: None,
+            retaken: None,
         }
     }
 
@@ -123,6 +126,7 @@ impl FrameMetadata {
         self.analogue_gain = m.analogue_gain;
         self.digital_gain = m.digital_gain;
         self.sensor_temp_c = m.sensor_temp_c;
+        self.retaken = m.retaken;
         self
     }
 }
@@ -299,6 +303,9 @@ pub struct SessionEvent {
     /// Processor temperature (°C) just after this photo.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cpu_temp_c: Option<f64>,
+    /// Exposures lost on the USB link, then taken again, before this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retaken: Option<u32>,
     /// Share of the cells in excess over the sky background (%), and that
     /// background (dominant colour), see `core::detection`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
