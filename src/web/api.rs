@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::core::dark_reminder::DarkReminder;
 use crate::core::config::{AppConfig, Preset, DEFAULT_WIFI_PASSWORD, PASSWORD_MASK};
 use crate::core::models::Phase;
-use crate::core::night_report::{NightReport, ReportView};
+use crate::core::night_report::{NightPace, NightReport, ReportView};
 use crate::core::validate;
 use crate::web::AppState;
 
@@ -62,6 +62,8 @@ pub struct StatusResponse {
     pub detection_gate: Option<String>,
     /// Aurora priority or twilight ramp in force (night in progress).
     pub exposure_program: Option<String>,
+    /// First photo of the night, see [`crate::web::Departure`].
+    pub departure: crate::web::Departure,
 }
 
 pub async fn get_status(State(state): State<AppState>) -> Json<StatusResponse> {
@@ -92,7 +94,7 @@ pub async fn get_status(State(state): State<AppState>) -> Json<StatusResponse> {
     if config.exposure.iso_max > 1600 {
         warnings.push("ISO élevé : risque de bruit capteur".into());
     }
-    if crate::core::lens::stars_trail(config.capture.focal_length_mm, config.capture.aperture, config.exposure.shutter_max_us) {
+    if crate::core::lens::stars_trail(config.capture.focal_length_mm, config.capture.aperture, config.longest_shutter_us()) {
         let n = config.capture.aperture.unwrap_or(crate::core::lens::DEFAULT_APERTURE);
         let max = crate::core::lens::npf_max_exposure_s(config.capture.focal_length_mm, n, crate::camera::pixel_um());
         warnings.push(format!("Pose maximale au-delà de la règle NPF ({:.0} s pour cet objectif) : risque d'étoiles filées", max));
@@ -112,6 +114,7 @@ pub async fn get_status(State(state): State<AppState>) -> Json<StatusResponse> {
         resume_in_secs: resume_in_secs(&state).await,
         detection_gate: state.detection_gate.read().await.clone(),
         exposure_program: state.exposure_program.read().await.clone(),
+        departure: state.departure.read().await.clone(),
     })
 }
 
@@ -138,7 +141,14 @@ pub fn sky_check(config: &AppConfig, now: &crate::core::time::ZonedDateTime) -> 
     let place = if loc.name.is_empty() { format!("{:.2}, {:.2}", loc.latitude, loc.longitude) } else { loc.name.clone() };
     let mut detail = format!("{}. Lieu : {}.", moon, place);
     if config.time_range.auto_twilight && config.time_range.duration_hours.is_none() {
-        detail.push_str(" La nuit suivra cette plage (du crépuscule à l'aube).");
+        let start = if config.time_range.nautical_start { crate::core::sky::NAUTICAL_START_DEG } else { crate::core::sky::TWILIGHT_GATE_DEG };
+        let end = crate::core::sky::night_between(now, loc.place(), start)
+            .and_then(|(dusk, _)| crate::core::night::morning_end(now, &dusk, config));
+        match end {
+            Some(m) => detail.push_str(&format!(" Lancée maintenant, la nuit s'arrêtera à {}, 30 min {} le lever du soleil.",
+                m.end.strftime("%H:%M"), if m.after_sunrise { "après" } else { "avant" })),
+            None => detail.push_str(" La nuit suivra cette plage (du crépuscule à l'aube)."),
+        }
     }
     let title = format!("Ce soir : {}", dark);
     check("sky", "ok", title, detail)
@@ -228,6 +238,9 @@ pub struct Preflight {
     pub checks: Vec<Check>,
     /// Capture time the free space allows with the current settings.
     pub capacity_hours: Option<f64>,
+    /// Same, with a strong aurora from start to end (short exposures, no
+    /// pause): the least the key can hold.
+    pub busy_hours: Option<f64>,
     /// Planned duration of the night.
     pub planned_hours: f64,
     /// Seconds before an interrupted night resumes on its own.
@@ -314,15 +327,15 @@ const CAPTURE_OVERHEAD_SECS: f64 = 2.0;
 /// built-in check (`selftest`), exposure included; without it, longest
 /// exposure + [`CAPTURE_OVERHEAD_SECS`].
 pub fn capacity_hours(config: &AppConfig, free_bytes: u64, bytes_per_frame: u64, capture_secs: Option<f64>) -> f64 {
-    let photo = capture_secs.unwrap_or(config.exposure.shutter_max_us as f64 / 1e6 + CAPTURE_OVERHEAD_SECS);
-    let period = config.capture.capture_interval_secs as f64 + photo;
+    let photo = capture_secs.unwrap_or(config.longest_shutter_us() as f64 / 1e6 + CAPTURE_OVERHEAD_SECS);
+    let period = config.capture.calm_period_secs(photo);
     let frames = free_bytes as f64 / bytes_per_frame.max(1) as f64;
     round1(frames * period / 3600.0)
 }
 
 pub async fn camera_detected(state: &AppState) -> bool {
     if !cfg!(feature = "rpi") {
-        return true; // simulated camera on PC
+        return state.camera_check.read().await.is_none_or(|(_, ok)| ok); // simulated camera on PC
     }
     if let Some((at, ok)) = *state.camera_check.read().await {
         if at.elapsed() < Duration::from_secs(30) || capture_in_progress(state.current_phase().await) {
@@ -341,8 +354,9 @@ pub async fn camera_detected(state: &AppState) -> bool {
     }
     let out = crate::sys::run("rpicam-hello", &["--list-cameras"], Duration::from_secs(15)).await;
     let ok = out.as_ref().map(|o| o.contains("Available cameras") && !o.contains("No cameras")).unwrap_or(false);
-    *state.camera_models.write().await =
-        out.map(|o| crate::core::camera_info::parse_camera_models(&o)).unwrap_or_default();
+    let models = out.map(|o| crate::core::camera_info::parse_camera_models(&o)).unwrap_or_default();
+    crate::camera::set_ribbon(&models);
+    *state.camera_models.write().await = models;
     *state.camera_check.write().await = Some((std::time::Instant::now(), ok));
     ok
 }
@@ -352,21 +366,23 @@ pub async fn camera_detected(state: &AppState) -> bool {
 pub fn measured_capture_secs(state: &AppState, config: &AppConfig) -> Option<f64> {
     let test = crate::web::selftest::load(&state.paths.selftest).test?;
     let m = test.night_capture?;
-    (m.shutter_us == config.exposure.shutter_max_us && m.raw == crate::web::selftest::night_frames_raw(config.capture.output_format))
+    (m.shutter_us == config.longest_shutter_us() && m.raw == crate::web::selftest::night_frames_raw(config.capture.output_format))
         .then_some(m.capture_ms as f64 / 1000.0)
 }
 
 /// Check of the camera for the home screen: detected, and which sensor.
 pub fn camera_check_for(detected: bool, models: &[String]) -> Check {
-    use crate::core::camera_info::is_hq_camera;
     if !detected {
         return check("camera", "error", "Caméra non détectée",
-            "Débranchez le Raspberry Pi, vérifiez la nappe (sens et loquet) des deux côtés, puis rallumez.");
+            "Éteignez. Caméra ZWO : rebranchez son câble sur un port bleu (USB 3). Caméra à nappe : vérifiez la nappe \
+             (sens et loquet) des deux côtés. Puis rallumez.");
     }
     match models.first() {
-        Some(m) if !is_hq_camera(m) => check("camera", "warn", format!("Caméra {} au lieu de la HQ Camera", m),
+        Some(m) if crate::camera::known_sensor(m).is_none() => check("camera", "warn", format!("Caméra {} au lieu de la HQ Camera", m),
             "Aurion est réglé pour la HQ Camera (capteur IMX477) : gain maximal, taille des RAW, règle NPF et \
              autonomie annoncée peuvent être faux avec cette caméra."),
+        Some(m) if m.to_ascii_lowercase().contains("imx283") => check("camera", "ok", "Caméra IMX283 détectée",
+            "Grand capteur, 20 millions de pixels. Un RAW pèse environ 40 Mo."),
         Some(m) => check("camera", "ok", "Caméra détectée", format!("Capteur {} (HQ Camera).", m)),
         None => check("camera", "ok", "Caméra détectée", ""),
     }
@@ -387,8 +403,11 @@ pub fn zwo_check(camera: Option<&crate::camera::ZwoCamera>) -> Check {
             "Elle est sur un port USB 2 : chaque photo met plus longtemps à arriver. Utilisez un port USB bleu (USB 3) \
              du Raspberry Pi, et le câble fourni avec la caméra.");
     }
-    check("camera", "ok", title, format!("Caméra USB, {} x {} pixels de {} µm.", z.sensor_width, z.sensor_height,
-        z.pixel_um.to_string().replace('.', ",")))
+    let colours = if crate::core::develop::colours_known(&z.name) { "" } else {
+        " Couleurs du JPEG provisoires : jamais mesurées pour ce capteur. Le RAW garde tout."
+    };
+    check("camera", "ok", title, format!("Caméra USB, {} x {} pixels de {} µm.{}", z.sensor_width, z.sensor_height,
+        z.pixel_um.to_string().replace('.', ","), colours))
 }
 
 /// Raspberry Pi the camera runs on: the accepted boards are those of
@@ -445,8 +464,11 @@ pub async fn get_preflight(State(state): State<AppState>) -> Json<Preflight> {
     // USB key and capacity
     let health = crate::sys::storage_health(&mount);
     let usb_ok = health.writable && (health.is_mountpoint || !cfg!(feature = "rpi"));
-    let planned = planned_hours(&config);
+    let planned = crate::core::night::sun_night(&crate::core::time::now_local(), &config)
+        .map(|(a, b)| crate::core::time::secs_between(&a, &b) as f64 / 3600.0)
+        .unwrap_or_else(|| planned_hours(&config));
     let mut capacity = None;
+    let mut busy: Option<f64> = None;
     if !usb_ok {
         let plugged = crate::sys::usb_disks();
         if let Some(disk) = plugged.first() {
@@ -466,22 +488,30 @@ pub async fn get_preflight(State(state): State<AppState>) -> Json<Preflight> {
         let (images, rate) = tokio::task::spawn_blocking(move || crate::web::gallery::capacity_inputs(&m))
             .await
             .unwrap_or_default();
-        // Measured throughput of the last night first, model otherwise
+        // Measured throughput of the last night first (on this key, else the
+        // one noted on the SD card: two keys used in turn), model otherwise
+        let rate = rate.or_else(|| NightPace::load(&state.paths.night_pace, config.capture.output_format));
         let hours = match rate {
             Some(bytes_per_hour) if bytes_per_hour > 0.0 => round1(usable as f64 / bytes_per_hour),
             _ => capacity_hours(&config, usable, bytes_per_capture(&config, &images), measured_capture_secs(&state, &config)),
         };
         capacity = Some(hours);
+        // 4 s exposures and the camera overhead
+        let shortest = config.capture.period_secs(4.0 + CAPTURE_OVERHEAD_SECS);
+        busy = Some(round1(usable as f64 / bytes_per_capture(&config, &images).max(1) as f64 * shortest / 3600.0).min(hours));
         let free_gb = free as f64 / 1e9;
         if usable == 0 {
             checks.push(check("usb", "error", "Clé USB pleine",
                 "La nuit s'arrêterait aussitôt. Videz la clé (Photos) ou branchez-en une autre."));
         } else if hours < planned {
             checks.push(check("usb", "warn", format!("Place limitée : environ {} de capture", fmt_hours(hours)),
-                format!("{:.0} Go libres pour une nuit prévue de {}. Libérez de la place (Photos) ou espacez les prises.", free_gb, fmt_hours(planned))));
+                format!("{:.0} Go libres pour une nuit prévue de {}. {}Mettez l'autre clé, ou supprimez une nuit déjà sauvegardée à deux endroits (Photos).", free_gb, fmt_hours(planned),
+                    if matches!(config.capture.output_format, crate::core::models::OutputFormat::RawDng | crate::core::models::OutputFormat::RawAndJpg) {
+                        "Vers la fin, seules les aurores seront gardées en RAW, le reste en JPEG. "
+                    } else { "" })));
         } else {
             checks.push(check("usb", "ok", format!("Clé USB : {:.0} Go libres", free_gb),
-                format!("Environ {} de capture possibles.", fmt_hours(hours))));
+                format!("Environ {} de capture possibles, {} si l'aurore dure toute la nuit.", fmt_hours(hours), fmt_hours(busy.unwrap_or(hours)))));
         }
     }
 
@@ -534,6 +564,8 @@ pub async fn get_preflight(State(state): State<AppState>) -> Json<Preflight> {
         }
     }
 
+    checks.extend(heat_check(*state.sensor_temp.read().await, &config.heat));
+
     // Place, Sun and Moon of the coming night
     checks.push(sky_check(&config, &crate::core::time::now_local()));
 
@@ -558,7 +590,7 @@ pub async fn get_preflight(State(state): State<AppState>) -> Json<Preflight> {
         } else {
             ""
         };
-        checks.push(check("expedition", "ok", format!("Mode expédition{}{}", if nights.is_empty() { "" } else { " : " }, nights),
+        checks.push(check("expedition", "ok", format!("Départ automatique{}{}", if nights.is_empty() { "" } else { " : " }, nights),
             format!("{}{}", how, raw_note)));
     }
 
@@ -573,6 +605,7 @@ pub async fn get_preflight(State(state): State<AppState>) -> Json<Preflight> {
         phase: phase.to_string(),
         checks,
         capacity_hours: capacity,
+        busy_hours: busy,
         planned_hours: round1(planned),
         resume_in_secs: resume_in_secs(&state).await,
         expedition: config.expedition.enabled,
@@ -624,7 +657,25 @@ pub async fn get_preview_full(State(state): State<AppState>) -> impl IntoRespons
     }
 }
 
+/// Remember what the sensor said, for the heat warning of the home page.
+pub async fn note_sensor_temp(state: &AppState, sensor_c: Option<f64>) {
+    if let Some(t) = sensor_c {
+        *state.sensor_temp.write().await = Some((tokio::time::Instant::now(), t));
+    }
+}
+
+/// Warn before the lens suffers: at home the closed enclosure warms up
+/// quickly. An old reading says nothing any more.
+pub fn heat_check(last: Option<(tokio::time::Instant, f64)>, limits: &crate::core::config::HeatConfig) -> Option<Check> {
+    let (at, t) = last?;
+    (at.elapsed() < Duration::from_secs(600) && t >= limits.warn_c).then(|| {
+        check("heat", "warn", format!("La caméra chauffe ({:.0} °C)", t),
+            format!("Ouvrez le couvercle ou sortez-la : l'objectif craint la chaleur du boîtier fermé. À {:.0} °C, la nuit s'arrête d'elle-même.", limits.stop_c))
+    })
+}
+
 async fn rpicam_still(
+    state: &AppState,
     output: &FsPath,
     settings: &crate::core::models::ExposureSettings,
     awb: &str,
@@ -632,14 +683,20 @@ async fn rpicam_still(
     let shutter = settings.shutter_us.to_string();
     let gain = crate::core::exposure::rpicam_gain(settings.iso);
     let out = output.to_string_lossy().to_string();
+    let meta = output.with_extension("json");
+    let _ = std::fs::remove_file(&meta); // never the reading of an earlier photo
+    let meta_arg = meta.to_string_lossy().to_string();
     let timeout = Duration::from_secs(settings.shutter_us.div_ceil(1_000_000) * 3 + 20);
     crate::camera::still(
         // Small EXIF thumbnail: the auto-exposure meters it, not the 12 MP image
         &["--nopreview", "-o", &out, "-t", "100", "--shutter", &shutter, "--gain", &gain, "--awb", awb,
-          "--thumb", "320:240:90"],
+          "--thumb", "320:240:90", "--metadata", &meta_arg, "--metadata-format", "json"],
         timeout,
     )
     .await?;
+    let sensor_c = crate::core::rpicam_metadata::read(&meta).sensor_temp_c;
+    let _ = std::fs::remove_file(&meta);
+    note_sensor_temp(state, crate::core::heat::plausible(sensor_c, crate::sys::cpu_temperature())).await;
     tokio::fs::read(output).await.map_err(|e| format!("Lecture échouée: {}", e))
 }
 
@@ -656,16 +713,20 @@ pub async fn capture_preview(State(state): State<AppState>) -> Response {
 
     let config = state.config.read().await.clone();
     let tmp_path = state.paths.tmp_dir.join("aurion_preview.jpg");
+    let orientation = config.capture.orientation;
 
     // Same starting point as the night calibration (middle of the range)
-    let mut expo = crate::core::exposure::ExposureController::from_config(&config.exposure);
+    let mut expo = crate::core::exposure::ExposureController::from_config(&config.night_exposure());
     expo.calibration_start();
 
     let mut last: Option<(Vec<u8>, crate::core::models::ExposureSettings)> = None;
     for i in 0..4 {
         let settings = expo.current();
-        let data = match rpicam_still(&tmp_path, &settings, &config.capture.awb).await {
-            Ok(d) => d,
+        let data = match rpicam_still(&state, &tmp_path, &settings, &config.capture.awb).await {
+            Ok(mut d) => {
+                orientation.tag(&mut d);
+                d
+            }
             Err(e) => {
                 tracing::warn!("Preview capture {}/4 failed: {}", i + 1, e);
                 return err(StatusCode::INTERNAL_SERVER_ERROR, format!("Caméra indisponible : {}", crate::core::camera_info::explain(&e))).into_response();
@@ -677,6 +738,7 @@ pub async fn capture_preview(State(state): State<AppState>) -> Response {
         let jpeg = data.clone();
         let hist = tokio::task::spawn_blocking(move || {
             crate::core::jpeg::decode_for_analysis(&jpeg, 640).map(|(rgb, w, h, _)| {
+                let (rgb, w, h) = orientation.upright(rgb, w, h);
                 crate::core::exposure::compute_histogram(crate::core::orchestrator::crop_roi(&rgb, w, h, roi_top))
             })
         })
@@ -700,7 +762,11 @@ pub async fn capture_preview(State(state): State<AppState>) -> Response {
     let full = data.clone();
     let reduced = tokio::task::spawn_blocking(move || {
         let size = image::load_from_memory_with_format(&full, image::ImageFormat::Jpeg).ok().map(|i| (i.width(), i.height()));
-        (reduce_preview(&full, PREVIEW_DISPLAY_WIDTH), size)
+        let small = reduce_preview(&full, PREVIEW_DISPLAY_WIDTH).map(|mut s| {
+            orientation.tag(&mut s);
+            s
+        });
+        (small, size)
     })
     .await
     .unwrap_or((None, None));
@@ -759,7 +825,7 @@ pub async fn focus_shot(State(state): State<AppState>, body: Option<Json<FocusRe
     let jpeg = if cfg!(feature = "rpi") {
         let tmp = state.paths.tmp_dir.join("aurion_focus.jpg");
         let _ = std::fs::remove_file(&tmp);
-        let args = focus::rpicam_args(&tmp.to_string_lossy(), &awb, shutter_us, gain);
+        let args = focus::rpicam_args(crate::camera::sensor(), &tmp.to_string_lossy(), &awb, shutter_us, gain);
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let timeout = Duration::from_secs(shutter_us.div_ceil(1_000_000) * 3 + 20);
         if let Err(e) = crate::camera::still(&args, timeout).await {
@@ -839,6 +905,24 @@ pub async fn wifi_qr(State(state): State<AppState>, Json(req): Json<WifiQrReques
 /// Current configuration. The Wi-Fi password is never sent back.
 pub async fn get_config(State(state): State<AppState>) -> Json<AppConfig> {
     Json(state.config.read().await.masked())
+}
+
+/// Photo settings as they were on the first day: exposure, thresholds, pace,
+/// format. What describes the camera (lens, how it stands) and the rest
+/// (Wi-Fi, place, night hours, battery) is kept.
+pub async fn photo_defaults(State(state): State<AppState>) -> Result<Json<AppConfig>, ApiError> {
+    let mut config = state.config.read().await.clone();
+    let factory = AppConfig::default();
+    let was = config.capture.clone();
+    config.exposure = factory.exposure;
+    config.detection = factory.detection;
+    config.capture = crate::core::config::CaptureConfig {
+        focal_length_mm: was.focal_length_mm,
+        aperture: was.aperture,
+        orientation: was.orientation,
+        ..factory.capture
+    };
+    update_config(State(state), Json(config)).await
 }
 
 pub async fn update_config(
@@ -1312,11 +1396,18 @@ pub(crate) async fn night_blocker(state: &AppState) -> Option<&'static str> {
     if state.online_update_running.load(std::sync::atomic::Ordering::SeqCst) {
         return Some("mise à jour du logiciel en cours");
     }
+    if crate::web::gallery::clean_running(state) {
+        return Some("réduction du bruit en cours dans la galerie : attendez la fin");
+    }
     if state.camera_lock.try_lock().is_err() {
         return Some("caméra occupée (aperçu en cours), réessayez dans quelques secondes");
     }
     None
 }
+
+/// Nothing on the first photo. Launched again as is, the night starts: only
+/// the person can tell whether the lens is covered.
+pub const BLACK_PHOTO: &str = "photo toute noire : le bouchon est-il encore sur l'objectif ? Sinon, relancez, la nuit partira";
 
 pub async fn disconnect(State(state): State<AppState>) -> Result<StatusCode, ApiError> {
     let mut phase = state.phase.write().await;
@@ -1327,9 +1418,11 @@ pub async fn disconnect(State(state): State<AppState>) -> Result<StatusCode, Api
     if let Some(busy) = night_blocker(&state).await {
         return Err(err(StatusCode::CONFLICT, busy));
     }
+    let again = matches!(&*state.departure.read().await, crate::web::Departure::Failed(why) if why == BLACK_PHOTO);
+    *state.departure.write().await = if again { crate::web::Departure::None } else { crate::web::Departure::Taking };
     *phase = Phase::Disconnect;
     drop(phase);
-    state.add_log("Déconnexion demandée : capture dans 15 s".into()).await;
+    state.add_log("Nuit lancée depuis le téléphone".into()).await;
     Ok(StatusCode::OK)
 }
 
@@ -1882,6 +1975,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_warm_camera_is_told_before_the_night() {
+        let (now, limits) = (tokio::time::Instant::now(), crate::core::config::HeatConfig::default());
+        assert!(heat_check(None, &limits).is_none());
+        assert!(heat_check(Some((now, 49.0)), &limits).is_none());
+        let c = heat_check(Some((now, 52.0)), &limits).unwrap();
+        assert_eq!((c.level, c.title.as_str()), ("warn", "La caméra chauffe (52 °C)"));
+        // An old reading: the camera has cooled down since, or not
+        let old = now.checked_sub(Duration::from_secs(3600));
+        assert!(old.is_none_or(|t| heat_check(Some((t, 52.0)), &limits).is_none()));
+    }
+
+    #[test]
     fn wifi_scan_parsing() {
         let out = "80\tWPA2\tMaison\n40\tWPA2\tMaison\n55\t--\tCafé Libre\nbad line\n70\tWPA1 WPA2\t\n30\tWPA2\tevil\u{7}ssid\n";
         let nets = parse_wifi_scan(out);
@@ -1926,6 +2031,7 @@ mod tests {
         let mut c = AppConfig::default();
         c.capture.output_format = crate::core::models::OutputFormat::RawDng;
         c.capture.capture_interval_secs = 0;
+        c.capture.calm_secs = 0;
         c.exposure.shutter_max_us = 28_000_000;
         // No image yet: typical night DNG (14 MB); back to back, 28 s + 2 s overhead
         let per = bytes_per_capture(&c, &[]);
@@ -2010,6 +2116,9 @@ mod tests {
             name: "ZWO ASI585MC".into(), sensor_width: 3840, sensor_height: 2160, color, bayer: 0, pixel_um: 2.9, bits: 12, usb3,
         };
         assert_eq!(zwo_check(Some(&z(true, true))).level, "ok");
+        assert!(!zwo_check(Some(&z(true, true))).detail.contains("provisoires"));
+        let big = crate::camera::ZwoCamera { name: "ZWO ASI294MC".into(), ..z(true, true) };
+        assert!(zwo_check(Some(&big)).detail.contains("provisoires"));
         assert_eq!(zwo_check(Some(&z(true, false))).level, "warn");
         assert_eq!(zwo_check(Some(&z(false, true))).level, "error");
         assert_eq!(zwo_check(None).level, "error");

@@ -55,7 +55,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
         with:
-          targets: aarch64-unknown-linux-musl
+          targets: aarch64-unknown-linux-musl,x86_64-unknown-linux-musl,x86_64-pc-windows-gnu
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: aurion-release
@@ -68,7 +68,7 @@ jobs:
           CARGO_PROFILE_DEV_OPT_LEVEL: 1
           CARGO_PROFILE_DEV_DEBUG: 0
         run: |
-          cargo test --locked
+          cargo test --locked --workspace
           # The root helper and the installer ship in the release too
           bash tests/helper_test.sh
           shellcheck -S warning scripts/*.sh scripts/aurion-helper tests/*.sh install.sh deploy/*.sh
@@ -93,6 +93,10 @@ jobs:
           fi
           (cd dist && sha256sum aurion-arm64 > aurion-arm64.sha256 && sha256sum aurion-update.tar.gz > aurion-update.tar.gz.sha256)
           echo "build=$build" >> "$GITHUB_OUTPUT"
+
+      - name: Aurion Studio (PC Windows et Linux)
+        if: steps.version.outputs.skip == 'false'
+        run: bash scripts/build-studio.sh
 
       # The Pi only installs what is signed with keys/aurion-signing.pub (or
       # the offline backup key): without the signature it would be refused.
@@ -178,6 +182,9 @@ jobs:
             Mettre à jour ensuite : l'application depuis le téléphone (*Diagnostics*, *Mettre à jour depuis GitHub*) ;
             le système en regravant cette image. Les photos et les réglages restent sur la clé USB.
 
+            Sur votre PC, pour nettoyer les RAW et les envoyer à labo-photo : **aurion-studio-windows.exe** ou
+            **aurion-studio-linux** (mode d'emploi : docs/STUDIO.md).
+
             Guide pas à pas : docs/GUIDE_DEMARRAGE.md
 
             Autres fichiers : paquet `.deb` (`sudo apt install ./aurion_*.deb`) et archive `.tar.gz`
@@ -191,6 +198,8 @@ jobs:
             dist/*.tar.gz
             dist/*.deb
             dist/*.sha256
+            dist/aurion-studio-windows.exe
+            dist/aurion-studio-linux
             dist/aurion-arm64
             dist/aurion-arm64.sig
             dist/aurion-update.tar.gz

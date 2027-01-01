@@ -219,6 +219,9 @@ static int orphan(void)
 	return serving && poll(&p, 1, 0) > 0 && (p.revents & (POLLHUP | POLLERR));
 }
 
+/* Exposures of this photo lost, then taken again */
+static int retaken;
+
 /* End of the exposure in progress, into buf. A frame lost on the USB bus is
  * tried once more. */
 static void finish_exposure(int id, long us, unsigned char *buf, long size)
@@ -247,6 +250,7 @@ static void finish_exposure(int id, long us, unsigned char *buf, long size)
 			return;
 		if (attempt == 1)
 			fail("exposure failed", (int)st);
+		retaken++;
 		start_exposure(id, us);
 	}
 }
@@ -365,6 +369,11 @@ static void open_camera(const struct request *q)
 	 * lose frames at full speed */
 	set_if_present(id, ASI_HIGH_SPEED_MODE, 0);
 	set_if_present(id, ASI_BANDWIDTHOVERLOAD, 40);
+	/* The camera multiplies the red and blue pixels itself, even in RAW: 50 is
+	 * x1. Its own default (95) nearly doubles the blue of the ASI294MC, black
+	 * level included. White balance belongs to the development of the RAW. */
+	set_if_present(id, ASI_WB_R, 50);
+	set_if_present(id, ASI_WB_B, 50);
 }
 
 /* Exposure started ahead by --next */
@@ -396,6 +405,7 @@ static void photo(struct request q)
 	if (!buf && !(buf = malloc((size_t)size)))
 		fail("out of memory", 0);
 	double bias_mean = -1;
+	retaken = 0;
 	int chained = close_enough(&q);
 	if (chained) {
 		finish_exposure(id, ahead.exposure, buf, size);
@@ -444,6 +454,8 @@ static void photo(struct request q)
 	       w, h, got_us, got_gain, offset, mean, age > 0 ? age * 1000 : 0, chained ? "true" : "false");
 	if (temp != LONG_MIN)
 		printf(",\"temp_c\":%.1f", (double)temp / 10);
+	if (retaken)
+		printf(",\"retaken\":%d", retaken);
 	if (bias_mean >= 0)
 		printf(",\"bias_us\":%ld,\"bias_mean\":%.3f", min_us, bias_mean);
 	printf("}\n");

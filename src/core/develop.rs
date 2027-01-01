@@ -9,7 +9,9 @@
 //! Colours: values measured on another IMX585 module, the Raspberry Pi
 //! camera tuning of github.com/will127534/libcamera (`imx585.json`, `ct_curve`
 //! and matrix at 5250 K). Same sensor, but not the same window in front: to be
-//! validated on the ASI585MC.
+//! validated on the ASI585MC. The other models use the same values for want of
+//! better ([`colours_known`]): the imx294.json of the same source is a
+//! template, without a measured white balance.
 
 /// `(colour temperature, red/green, blue/green)` of a neutral grey.
 const CT_CURVE: [(f64, f64, f64); 4] =
@@ -18,6 +20,11 @@ const CT_CURVE: [(f64, f64, f64); 4] =
 /// White-balanced camera colours to linear sRGB (5250 K).
 pub const CCM: [[f64; 3]; 3] =
     [[1.73138, -0.58101, -0.15037], [-0.36908, 1.67814, -0.30906], [0.07966, -0.69095, 1.61129]];
+
+/// The colours above were measured on the sensor of this camera.
+pub fn colours_known(camera: &str) -> bool {
+    camera.contains("585")
+}
 
 /// Colour temperature of a white balance mode of the settings. `auto` is a
 /// fixed daylight: a balance computed on the picture would grey out a green

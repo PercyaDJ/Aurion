@@ -1,7 +1,8 @@
-# Caméra USB ZWO (ASI585MC et caméras couleur de la même marque)
+# Caméra USB ZWO (ASI294MC, ASI585MC et caméras couleur de la même marque)
 
 > **Jamais essayée sur une vraie caméra.** Le code est testé avec une fausse bibliothèque ZWO. La vraie bibliothèque
-> arm64 se charge, mais aucune photo réelle n'a encore été prise. Essais prévus : [ESSAIS_JANVIER_2027.md](ESSAIS_JANVIER_2027.md).
+> arm64 a pris des photos devant une fausse prise USB (nom, taille, gains, poses enchaînées), mais aucune photo réelle
+> n'a encore été prise. Essais prévus : [ESSAIS_JANVIER_2027.md](ESSAIS_JANVIER_2027.md).
 
 ## S'en servir
 
@@ -41,11 +42,68 @@ même sens : ISO 100 = gain 0 de la caméra, ISO 800 = gain 181 (unités de 0,1 
 
 | Point | Explication |
 |---|---|
-| Couleurs du JPEG | développées par Aurion, avec des valeurs mesurées sur **un autre module** équipé du capteur de l'ASI585MC ([libcamera de will127534](https://github.com/will127534/libcamera)). Avec l'ASI294MC, autre capteur, l'écart peut être plus grand. Le RAW reste la référence |
+| Couleurs du JPEG | développées par Aurion, avec des valeurs mesurées sur **un autre module** équipé du capteur de l'ASI585MC ([libcamera de will127534](https://github.com/will127534/libcamera)). Pour les autres modèles, dont l'ASI294MC, ces mêmes valeurs sont **provisoires** et l'accueil le dit. Le RAW reste la référence : seule sa balance de départ est à reprendre |
 | Balance des blancs *Auto* | identique à *Lumière du jour* : un calcul automatique rendrait grise une aurore verte |
 | Réduction de bruit du processeur d'image | sans effet : il ne voit pas les caméras USB. Celle d'Aurion fonctionne |
+| Rouge et bleu | laissés tels que le capteur les voit. D'origine, l'ASI294MC multiplie elle-même le bleu par 1,9, **même en RAW** : étoiles et reflets bleus coupés trop tôt. Aurion remet ce réglage à 1 avant chaque photo |
 | Niveau de noir | mesuré par une pose très courte, au plus toutes les 20 minutes pour chaque gain |
-| Taille d'un RAW | environ 17 Mo (ASI585MC), 25 Mo (ASI676MC), 23 Mo (ASI294MC) |
+| Taille d'un RAW | compressé sans perte : environ 12 Mo au lieu de 23 pour l'ASI294MC (calcul, voir plus bas) |
+
+## ASI294MC (non refroidie)
+
+Chiffres du [manuel ZWO, version 2.2](https://i.zwoastro.com/zwo-website/manuals/ASI294_Manual_EN_V2.2.pdf), sauf mention contraire.
+
+| Point | Valeur | Conséquence dans Aurion |
+|---|---|---|
+| Capteur | 4144 x 2822 pixels de 4,63 µm, 19,2 x 13 mm | règle NPF calculée avec ces pixels |
+| Convertisseur | 14 bits | RAW enregistré avec ses 16 384 niveaux, sans perte |
+| Mode à faible bruit (HCG) | actif dès le gain 120 | commence à **ISO 400** dans Aurion. Mettre 400 en ISO minimal est à essayer : moins de bruit de lecture, mais une pose plus courte reçoit aussi moins de lumière |
+| Consommation | 1,85 W au plus, par l'USB | à mesurer avec le Pi |
+| Température | 40 °C au plus, stockage de -10 à 60 °C. Une [copie du manuel de la version Pro](https://www.manualslib.com/manual/1414452/Zwo-Asi294mc.html?page=6) annonce -5 à 45 °C en marche | le grand froid sort de ces limites : essai dehors nécessaire |
+
+**Place sur la clé** : environ 12 Mo par RAW au lieu de 23,5. Compter 2,2 Go par heure par ciel calme (une photo
+toutes les 20 secondes) et jusqu'à 10,8 Go par heure pendant une aurore forte (une toutes les 4 secondes). Une nuit très forte
+remplit presque une clé de 128 Go : la vider chaque matin (tableau dans [GUIDE_EXPEDITION.md](GUIDE_EXPEDITION.md)). Calculé sur quatre ciels simulés avec le
+bruit annoncé par ZWO ; la vraie taille dépend du bruit réel. Avant la première photo, l'accueil compte sans compression.
+
+La compression est celle du format DNG (JPEG sans perte) : chaque pixel revient à l'identique. Relu pixel par pixel avec
+LibRaw, le décodeur de nombreux logiciels de photo. À ouvrir une fois dans votre logiciel de retouche (essai 14).
+
+**Niveau de noir à contrôler avant de s'y fier.** Aurion le mesure avec une pose de 32 µs. Des
+[utilisateurs de ce capteur](https://www.iceinspace.com.au/forum/archive/index.php/t-210636.html) le disent irrégulier
+sous 3 secondes, surtout entre les gains 120 et 150. ZWO n'en parle pas dans son manuel. Essai 13 bis.
+
+**Garde-fou** : un noir trop haut boucherait les photos dans Lightroom, sans qu'on comprenne pourquoi. Aurion le compare
+donc aux zones les plus sombres de chaque photo. S'il est au-dessus, il prend leur valeur et la garde pour les photos
+suivantes. Un noir trop bas n'est pas corrigé : il donne un voile clair, qui se rattrape à la retouche.
+
+## Objectif de 7,5 mm f/2 (très grand-angle, sans déformation)
+
+Champ sur ce capteur : 104° × 82° (calcul). Dans *Réglages photo* : 7,5 mm et f/2. **Calculé, à vérifier sur de vraies étoiles** :
+- pose maximale sans filé au centre : 28 s (règle NPF). Au bord large de l'image, un objectif qui garde les lignes droites
+  étire le ciel, jusqu'à 2,6 fois : les étoiles y filent plus tôt ;
+- coins sombres : essayés sur des ciels calculés avec dix fois moins de lumière dans les coins, couché et debout. Une aurore
+  y reste vue, et ils n'en inventent pas ;
+- réduction du bruit sur l'ordinateur : `aurion-studio` suit les étoiles en tenant compte de l'étirement du ciel au bord
+  ([mesures sur images calculées](GUIDE_PHOTO.md#levier-4--combiner-plusieurs-photos)). La focale choisie est écrite dans
+  chaque DNG : choisissez-la avant la première nuit. Dans la caméra, *Réduire le bruit* ne suit pas les étoiles.
+
+## Chaleur du boîtier et objectif
+
+Le Raspberry chauffe le boîtier fermé, et l'objectif avec. L'objectif n'a pas de thermomètre : Aurion lit celui du capteur,
+juste derrière lui, à chaque photo. D'après le calcul du boîtier, l'objectif est 6 à 8 °C plus frais.
+
+| Capteur | Ce que fait Aurion |
+|---|---|
+| 50 °C | l'accueil prévient (d'après la dernière photo, *Preview* comprise), le journal le note |
+| 55 °C pendant 5 minutes | une photo par minute, aurore ou pas, jusqu'à redescendre sous 52 °C |
+| 60 °C pendant 2 minutes, ou 3 photos de suite | la nuit s'arrête proprement, clé démontée, et ne reprend pas seule |
+
+- Seuils réglables dans *Réglages photo* (`heat` dans les réglages). Ils viennent d'un calcul, pas d'une mesure.
+- Une lecture absente, hors de -50 à 95 °C, ou plus chaude de 10 °C que le processeur est ignorée : un thermomètre en panne
+  n'arrête pas une nuit, mais il ne protège plus non plus.
+- `event.jsonl` garde les deux températures de chaque photo : `sensor_temp_c` et `cpu_temp_c`.
+- À vérifier sur la vraie ASI294MC : que le modèle non refroidi donne bien sa température.
 
 ## Limites actuelles
 
@@ -57,7 +115,7 @@ même sens : ISO 100 = gain 0 de la caméra, ISO 800 = gain 181 (unités de 0,1 
 
 ## Poses enchaînées
 
-Avec une pause de 0 seconde entre les photos (réglage d'origine), la caméra reste ouverte : la pose suivante commence
+Pendant les aurores, les photos s'enchaînent sans pause : la caméra reste ouverte : la pose suivante commence
 pendant qu'Aurion développe et enregistre la photo précédente. C'est un photographe qui déclenche pendant que son
 assistant range. Le ciel est donc photographié presque sans trou, ce qui rend un timelapse plus fluide.
 
@@ -71,7 +129,10 @@ assistant range. Le ciel est donc photographié presque sans trou, ce qui rend u
 La nuit continue et chaque photo ratée est réessayée, avec des attentes de 30 secondes à 5 minutes entre les séries
 d'essais. Une fois la caméra revenue, les photos reprennent à l'essai suivant. Après trois photos ratées de suite, Aurion réinitialise la liaison
 USB, comme si on débranchait le câble. Le journal dit quoi vérifier : le câble,
-le port et l'alimentation.
+le port et l'alimentation. Après 30 minutes sans une seule photo, le Raspberry Pi redémarre, une fois par nuit, et la nuit
+reprend dans le même dossier.
+
+Panne définitive en voyage : passer à l'IMX477, voir [CAMERAS_DE_SECOURS.md](CAMERAS_DE_SECOURS.md).
 
 ## Pour les développeurs
 

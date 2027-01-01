@@ -29,6 +29,8 @@ enum Commands {
     },
     /// Simulate a full night cycle using PC mocks
     Simulate,
+    /// Run the aurora detection on the JPEG photos of a folder
+    Replay { folder: PathBuf },
     /// Check the configuration file and print it (password masked)
     CheckConfig,
     /// One photo from a ZWO USB camera, with the options of rpicam-still
@@ -182,9 +184,13 @@ async fn main() -> anyhow::Result<()> {
         Commands::Run => {
             tracing::info!("Aurion {}: production mode (config: {})", aurion::VERSION, paths.config_file.display());
 
-            let config = load_config(&paths);
+            let (config, recovered) = AppConfig::load_or_recover(&paths.config_file);
             let port = config.web.port;
             let state = AppState::with_paths(config, paths);
+            if let Some(message) = recovered {
+                tracing::error!("{}", message);
+                state.add_log(message).await;
+            }
 
             // Boot order. Normal boots: the Aurion Wi-Fi first (the phone can
             // connect at once), the USB key in parallel. New SD card: the key
@@ -336,6 +342,10 @@ async fn main() -> anyhow::Result<()> {
 
         Commands::Bench { width, height } => {
             aurion::cli::bench::run_bench(width, height)?;
+        }
+
+        Commands::Replay { folder } => {
+            aurion::cli::replay::run_replay(&folder, &load_config(&paths))?;
         }
 
         Commands::CheckConfig => {

@@ -101,6 +101,8 @@ pub struct FrameMetadata {
     pub digital_gain: Option<f64>,
     /// Sensor temperature (°C) from the camera module itself.
     pub sensor_temp_c: Option<f64>,
+    /// Exposures lost on the USB link, then taken again (ZWO).
+    pub retaken: Option<u32>,
 }
 
 impl FrameMetadata {
@@ -114,6 +116,7 @@ impl FrameMetadata {
             analogue_gain: None,
             digital_gain: None,
             sensor_temp_c: None,
+            retaken: None,
         }
     }
 
@@ -123,6 +126,7 @@ impl FrameMetadata {
         self.analogue_gain = m.analogue_gain;
         self.digital_gain = m.digital_gain;
         self.sensor_temp_c = m.sensor_temp_c;
+        self.retaken = m.retaken;
         self
     }
 }
@@ -231,8 +235,8 @@ pub struct DetectionResult {
     pub luminosity: f64,
     pub confidence: f64,
     pub moon_masked: bool,
-    /// Sky background removed from the colour of each cell (dominant
-    /// colour, same unit as its threshold), see `core::detection`.
+    /// Tint of the sky of the photo (0 neutral, positive green), see
+    /// `core::detection`.
     pub background: f64,
     /// Sun/Moon gate applied to this frame (see `core::sky`): the score is
     /// divided by `gate_factor` (1 = no gate) before the decision.
@@ -296,6 +300,12 @@ pub struct SessionEvent {
     pub digital_gain: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sensor_temp_c: Option<f64>,
+    /// Processor temperature (°C) just after this photo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_temp_c: Option<f64>,
+    /// Exposures lost on the USB link, then taken again, before this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retaken: Option<u32>,
     /// Share of the cells in excess over the sky background (%), and that
     /// background (dominant colour), see `core::detection`.
     #[serde(default, skip_serializing_if = "Option::is_none")]

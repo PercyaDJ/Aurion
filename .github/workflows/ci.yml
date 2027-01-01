@@ -51,7 +51,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
         with:
           components: clippy
-          targets: aarch64-unknown-linux-musl
+          targets: aarch64-unknown-linux-musl,x86_64-pc-windows-gnu
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: aurion-ci
@@ -59,6 +59,9 @@ jobs:
         run: cargo clippy --locked --all-targets -- -D warnings
       - name: Clippy (Raspberry Pi)
         run: cargo clippy --locked --all-targets --features rpi -- -D warnings
+      # aurion-studio runs on the photographer's computer
+      - name: Clippy (Aurion Studio, Windows)
+        run: cargo clippy --locked --lib --bin aurion-studio --target x86_64-pc-windows-gnu -- -D warnings
       - name: Tests Rust
         run: cargo test --locked
 
@@ -110,6 +113,33 @@ jobs:
       - name: Test de fabrication de l'image carte SD
         if: steps.pkg.outputs.run == 'true'
         run: sudo bash tests/image_test.sh
+
+  # The PC tool on a real Windows, with the target of the published program
+  studio-windows:
+    name: Aurion Studio (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+        with:
+          targets: x86_64-pc-windows-gnu
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: aurion-studio-windows
+      - name: Tests
+        run: cargo test --locked --lib --target x86_64-pc-windows-gnu -- studio core::raw core::dng core::sky cli::denoise
+      - name: La fenêtre s'ouvre et se ferme
+        shell: bash
+        env:
+          AURION_STUDIO_SANS_FENETRE: 1
+        run: |
+          cargo build --locked --bin aurion-studio --target x86_64-pc-windows-gnu
+          target/x86_64-pc-windows-gnu/debug/aurion-studio.exe >sortie.txt &
+          for _ in $(seq 20); do url=$(grep -o 'http://.*/' sortie.txt) && break; sleep 1; done
+          curl -fsS "$url" | grep -q 'Aurion Studio'
+          curl -fsS "${url}lieux" | grep -F '"path":"C:'
+          curl -fsS -X POST "${url}quitter"
+          wait %1
 
   # Aurion installed as on a Pi (real systemd, sudo and root helper; fake
   # camera, Wi-Fi and key): nights, power cut, freeze, update from the base

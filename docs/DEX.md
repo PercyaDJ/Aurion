@@ -57,7 +57,7 @@ réelles dès que la clé contient des photos).
 
 | Étape | Action | Contrôle |
 |---|---|---|
-| Préparation | accueil : **Plusieurs nuits (expédition)**, format **JPG + RAW des aurores**, plage horaire | ligne « Mode expédition : environ N nuits » supérieure à la durée du séjour ; ligne « Heure » verte |
+| Préparation | accueil : **Départ automatique**, format **JPG + RAW des aurores**, plage horaire | ligne « Mode expédition : environ N nuits » supérieure à la durée du séjour ; ligne « Heure » verte |
 | Chaque soir, Pi 5 | rien : réveil 10 min avant la plage, départ automatique | - |
 | Chaque soir, Pi 4 | brancher une batterie chargée ; sans module horloge, ouvrir la page une fois pour donner l'heure | départ automatique 5 min après avoir quitté la page |
 | Relève | clé USB sur un ordinateur : `sessions/<nuit>/RAW`, `JPG`, `aurores.csv` | une nuit par dossier |

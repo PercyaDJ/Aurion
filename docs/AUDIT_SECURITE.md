@@ -64,6 +64,7 @@ Surfaces analysées : API HTTP (42 routes, dont 9 de portail captif), pages web,
 | Mise à jour depuis GitHub | adresse d'API fixe (dépôt du projet), téléchargement accepté seulement s'il commence par `https://github.com/PercyaDJ/Aurion/releases/download/`, taille plafonnée, puis mêmes contrôles que l'envoi manuel (ELF arm64, exécution d'essai, remplacement atomique, ancienne version conservée) ; aucune action root ; refusée pendant une nuit | `update_tests.rs`, `asset_selection_and_origin_check` |
 | Le helper root n'est jamais mis à jour par le téléphone | un fichier téléchargé par le compte du service ne doit pas devenir un programme root ; la version attendue est vérifiée et signalée | revue, `helper_test.sh` (`version`) |
 | Mot de passe du partage de connexion | validé comme les autres (SSID, WPA 8 à 63), stocké dans la config (0600), jamais renvoyé (masqué), transmis au helper par l'entrée standard | `online_update_rejects_bad_requests` |
+| `aurion-helper light` | 3 valeurs fixes (`off`, `blink`, `on`) ; en simulation, jamais le vrai `/sys` | `helper_test.sh` |
 | `aurion-helper power-profile` | 3 valeurs fixes ; en simulation, jamais le vrai `/sys` ; Ethernet laissé actif si un câble est branché | `helper_test.sh` (8 cas) |
 | Retour arrière | échange de deux fichiers du compte du service, refusé pendant une nuit | `rollback_swaps_current_and_previous` |
 
@@ -83,7 +84,7 @@ et clé de secours) ; en 1.13.0, le paquet de mise à jour est revérifié par l
 ## 4. Le helper root (`scripts/aurion-helper`)
 
 Seul programme exécutable en root par le service. Principes :
-- une liste fermée de commandes (`ap-start`, `ap-stop`, `wifi-scan`, `wifi-connect`, `set-time`, `set-timezone`, `shutdown`, `rtc-wake`, `power-profile`, `mount-usb`, `umount-usb`, `usb-add`, `usb-format`, `app-update`, `app-install`, `app-confirm`, `app-ack`, `app-rollback`, `version`) ;
+- une liste fermée de commandes (`ap-start`, `ap-stop`, `wifi-scan`, `wifi-connect`, `set-time`, `set-timezone`, `shutdown`, `rtc-wake`, `power-profile`, `light`, `mount-usb`, `umount-usb`, `usb-add`, `usb-format`, `app-update`, `app-install`, `app-confirm`, `app-ack`, `app-rollback`, `version`) ;
 - chaque argument validé par expression régulière avant usage ;
 - secrets lus sur l'entrée standard ;
 - `PATH` et `LC_ALL` fixés ; `umask 077` ;

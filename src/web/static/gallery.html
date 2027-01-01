@@ -339,8 +339,10 @@
             <div style="display:flex;gap:0.5rem;align-items:center;margin-bottom:0.75rem;flex-wrap:wrap;">
                 <span class="form-hint" style="flex:1;">Images classées par force d'aurore (score de détection), pour choisir les RAW à retoucher.</span>
                 <button class="btn btn-outline btn-sm" style="color:var(--green);border-color:var(--green);" onclick="downloadBest()">Télécharger les RAW (top)</button>
+                <button class="btn btn-outline btn-sm" id="cleanBest" onclick="cleanTop()">Réduire le bruit des 10 premières</button>
             </div>
-            <div id="bestContent">
+            <p class="form-hint">Réduire le bruit : Aurion combine la photo avec celles prises juste avant et après, et crée un RAW en plus. L'original n'est pas modifié. Ce qui a bougé, comme un rayon rapide, garde sa netteté et son bruit d'origine.</p>
+            <div id="bestContent" style="margin-top:0.75rem;">
                 <div class="empty-state"><div class="empty-icon">⏳</div><p>Chargement…</p></div>
             </div>
         </div>
@@ -355,6 +357,8 @@
             </div>
         </div>
     </div>
+
+    <p class="form-hint" id="cleanStatus" role="status" style="display:none;position:fixed;left:0;right:0;bottom:0;margin:0;padding:0.75rem;text-align:center;color:inherit;background:var(--bg-card);z-index:997;"></p>
 
     <!-- Lightbox -->
     <div class="lightbox" id="lightbox" onclick="closeLightbox(event)">
@@ -372,6 +376,7 @@
             <a class="btn btn-primary btn-sm" id="lightboxDownload" href="#" download>
                 ⬇️ Télécharger
             </a>
+            <button class="btn btn-outline btn-sm" id="lightboxClean">Réduire le bruit</button>
             <button class="btn btn-outline btn-sm" style="color:var(--red); border-color:var(--red);"
                 id="lightboxDelete">
                 🗑️ Supprimer
@@ -430,7 +435,7 @@
                     const img = b.jpg ? `<img src="/api/gallery/thumbnail/${encodeURIComponent(b.jpg)}" loading="lazy" alt="">`
                         : '<div class="raw-placeholder"><span class="raw-icon">🎞️</span><span>RAW</span></div>';
                     html += `<div class="gallery-item" data-best="${i}">${img}
-                        <div class="item-info">#${i + 1} · score ${b.score.toFixed(2)} · ${aurionEscape(b.color)}<br>${aurionEscape(b.timestamp.replace('T', ' '))}${b.dng ? ' · RAW' : ''}</div></div>`;
+                        <div class="item-info">#${i + 1} · score ${b.score.toFixed(2)} · ${aurionEscape(b.color)}${b.clean ? ' · propre' : ''}<br>${aurionEscape(b.timestamp.replace('T', ' '))}${b.dng ? ' · RAW' : ''}</div></div>`;
                 });
                 container.innerHTML = html + '</div>';
                 container.querySelectorAll('.gallery-item[data-best]').forEach(el => {
@@ -444,8 +449,52 @@
             }
         }
 
+        // ── Less noisy RAW: several photos merged ─────────────
+        function cleanTop() {
+            const files = bestAuroras.slice(0, 10).map(b => b.dng).filter(Boolean);
+            if (files.length === 0) { showToast('Aucun RAW parmi ces photos', 'info'); return; }
+            startClean(files);
+        }
+
+        async function startClean(filenames) {
+            try {
+                await apiFetch('/api/gallery/clean', {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ filenames })
+                });
+                closeLightbox();
+                followClean();
+            } catch (e) { showToast(e.message, 'error'); }
+        }
+
+        let cleanTimer = null;
+        async function followClean() {
+            clearTimeout(cleanTimer);
+            const el = document.getElementById('cleanStatus');
+            let p;
+            try { p = await (await apiFetch('/api/gallery/clean')).json(); }
+            catch (e) { cleanTimer = setTimeout(followClean, 3000); return; }
+            if (!p) return;
+            el.style.display = 'block';
+            if (p.running) {
+                el.textContent = `Réduction du bruit : photo ${Math.min(p.done + 1, p.total)} sur ${p.total}, ${p.percent} %`;
+                cleanTimer = setTimeout(followClean, 1000);
+                return;
+            }
+            const gains = p.photos.filter(c => c.stats).map(c => c.stats.gain);
+            const mean = gains.length ? gains.reduce((a, b) => a + b, 0) / gains.length : 0;
+            el.textContent = `Bruit réduit : ${p.photos.length} photo(s) sur ${p.total}`
+                + (mean ? `, bruit divisé par ${mean.toFixed(1).replace('.', ',')} en moyenne (estimation)` : '')
+                + (p.errors.length ? `. Impossible pour ${p.errors.length} : ${p.errors[0]}` : '') + '.';
+            cleanTimer = setTimeout(() => { el.style.display = 'none'; }, 20000);
+            loadGallery();
+            loadBest();
+        }
+
+        // A merge started before the page was opened
+        apiFetch('/api/gallery/clean').then(r => r.json()).then(p => { if (p && p.running) followClean(); }).catch(() => {});
+
         function downloadBest() {
-            const files = bestAuroras.flatMap(b => [b.dng, b.jpg]).filter(Boolean);
+            const files = bestAuroras.flatMap(b => [b.clean, b.dng, b.jpg]).filter(Boolean);
             if (files.length === 0) { showToast('Aucune image', 'info'); return; }
             const form = document.createElement('form');
             form.method = 'POST';
@@ -946,6 +995,9 @@
             download.href = `/api/gallery/${filename}`;
             download.download = filename;
             deleteBtn.onclick = () => { closeLightbox(); confirmDeleteSingle(filename); };
+            const clean = document.getElementById('lightboxClean');
+            clean.style.display = filename.includes('_PROPRE') ? 'none' : '';
+            clean.onclick = () => startClean([filename]);
             showLabelButtons(filename);
 
             lightbox.classList.add('active');

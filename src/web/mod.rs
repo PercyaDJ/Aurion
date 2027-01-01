@@ -48,6 +48,8 @@ pub struct Paths {
     pub dark_reminder: PathBuf,
     /// How the last night went (home screen report).
     pub night_report: PathBuf,
+    /// Bytes written per hour by the last night: the other key does not know it.
+    pub night_pace: PathBuf,
     /// Results of the built-in check and of the wake-up test.
     pub selftest: PathBuf,
     /// Wake-up test in progress (Raspberry Pi 5), verdict at the next boot.
@@ -65,6 +67,7 @@ impl Paths {
             night_marker: config_dir.join("night.json"),
             dark_reminder: config_dir.join("dark_reminder.json"),
             night_report: config_dir.join("night_report.json"),
+            night_pace: config_dir.join("night_pace.json"),
             selftest: config_dir.join("selftest.json"),
             wake_test: config_dir.join("wake_test.json"),
         }
@@ -128,8 +131,12 @@ pub struct AppState {
     pub system_actions: bool,
     /// Exposure of the last preview (default settings for dark frames).
     pub last_preview: Arc<RwLock<Option<crate::core::models::ExposureSettings>>>,
+    /// Last believable sensor temperature (°C), and when.
+    pub sensor_temp: Arc<RwLock<Option<(tokio::time::Instant, f64)>>>,
     /// Progress of a dark frame series: (done, total, last error).
     pub darks: Arc<RwLock<Option<DarkProgress>>>,
+    /// Merge of several photos into less noisy RAW files.
+    pub clean: Arc<std::sync::Mutex<Option<gallery::CleanProgress>>>,
     /// Last camera detection result (checking costs a process launch).
     pub camera_check: Arc<RwLock<Option<(std::time::Instant, bool)>>>,
     /// An interrupted night will resume at this instant unless cancelled.
@@ -153,8 +160,24 @@ pub struct AppState {
     /// What the exposure program does during the night (aurora priority,
     /// twilight ramp), in plain words; `None` when nothing special.
     pub exposure_program: Arc<RwLock<Option<String>>>,
+    /// First photo of the night, taken while the phone is still connected.
+    pub departure: Arc<RwLock<Departure>>,
     /// The night must show progress before this instant (`None`: no night).
     pub progress_deadline: Arc<std::sync::Mutex<Option<tokio::time::Instant>>>,
+}
+
+/// Proof given before leaving: one photo taken and written on the key.
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize)]
+#[serde(tag = "state", content = "why", rename_all = "lowercase")]
+pub enum Departure {
+    #[default]
+    None,
+    /// The photo is being taken.
+    Taking,
+    /// It is on the key: the person can leave.
+    Saved,
+    /// The night has not started (reason shown on the phone).
+    Failed(String),
 }
 
 /// Automatic start of the night (expedition mode), shown on the home screen.
@@ -223,7 +246,9 @@ impl AppState {
             camera_lock: Arc::new(Mutex::new(())),
             system_actions: cfg!(feature = "rpi"),
             last_preview: Arc::new(RwLock::new(None)),
+            sensor_temp: Arc::new(RwLock::new(None)),
             darks: Arc::new(RwLock::new(None)),
+            clean: Arc::new(std::sync::Mutex::new(None)),
             camera_check: Arc::new(RwLock::new(None)),
             resume_at: Arc::new(RwLock::new(None)),
             last_activity: Arc::new(std::sync::Mutex::new(tokio::time::Instant::now())),
@@ -234,6 +259,7 @@ impl AppState {
             hotspot_error: Arc::new(std::sync::Mutex::new(None)),
             detection_gate: Arc::new(RwLock::new(None)),
             exposure_program: Arc::new(RwLock::new(None)),
+            departure: Default::default(),
             progress_deadline: Arc::new(std::sync::Mutex::new(None)),
         }
     }
@@ -316,6 +342,7 @@ pub fn build_router(state: AppState) -> Router<()> {
         .route("/api/network/wifi-qr", post(api::wifi_qr))
         .route("/api/config", get(api::get_config).post(api::update_config))
         .route("/api/config/is-default-password", get(api::is_default_password))
+        .route("/api/config/photo-defaults", post(api::photo_defaults))
         .route("/api/presets", get(api::get_presets).post(api::save_preset))
         .route("/api/presets/:name/apply", post(api::apply_preset))
         .route("/api/presets/:name", delete(api::delete_preset))
@@ -353,6 +380,7 @@ pub fn build_router(state: AppState) -> Router<()> {
         .route("/api/gallery/sessions", get(gallery::get_gallery_sessions))
         .route("/api/gallery/stats", get(gallery::get_gallery_stats))
         .route("/api/gallery/best", get(gallery::get_best_auroras))
+        .route("/api/gallery/clean", get(gallery::get_clean).post(gallery::start_clean))
         .route("/api/gallery/labels", get(gallery::get_labels).post(gallery::set_label))
         .route("/api/gallery/delete", post(gallery::delete_gallery_images))
         .route("/api/gallery/download-zip", post(gallery::download_gallery_zip))

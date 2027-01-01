@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use crate::core::orientation::Orientation;
 use crate::core::time::{hm, Time};
 use std::path::{Path, PathBuf};
 use crate::core::models::OutputFormat;
@@ -14,9 +15,12 @@ pub const PASSWORD_MASK: &str = "********";
 /// Minimum Wi-Fi password length enforced by Aurion (WPA2 allows 8).
 pub const MIN_WIFI_PASSWORD_LEN: usize = 10;
 
-/// Write `data` to `path` atomically with the given Unix permissions.
+/// Write `data` to `path` atomically with the given Unix permissions
+/// (ignored on Windows, where only the photo tool runs).
+#[cfg_attr(not(unix), allow(unused_variables))]
 pub fn write_atomic(path: &Path, data: &[u8], mode: u32) -> std::io::Result<()> {
     use std::io::Write;
+    #[cfg(unix)]
     use std::os::unix::fs::OpenOptionsExt;
 
     let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
@@ -24,12 +28,11 @@ pub fn write_atomic(path: &Path, data: &[u8], mode: u32) -> std::io::Result<()> 
     let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
     let tmp = parent.join(format!(".{}.tmp.{}", file_name, std::process::id()));
     {
-        let mut f = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(mode)
-            .open(&tmp)?;
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        options.mode(mode);
+        let mut f = options.open(&tmp)?;
         f.write_all(data)?;
         f.sync_all()?;
     }
@@ -66,6 +69,32 @@ pub struct AppConfig {
     /// Battery savings outside the night. Written only when changed.
     #[serde(default, skip_serializing_if = "PowerConfig::is_default")]
     pub power: PowerConfig,
+    /// Heat of the closed enclosure. Written only when changed.
+    #[serde(default, skip_serializing_if = "HeatConfig::is_default")]
+    pub heat: HeatConfig,
+}
+
+/// Sensor temperatures (°C) from which Aurion warns, spaces the photos out,
+/// then ends the night (see [`crate::core::heat`]). They come from a
+/// calculation of the enclosure, to correct after the first real nights.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct HeatConfig {
+    pub warn_c: f64,
+    pub slow_c: f64,
+    pub stop_c: f64,
+}
+
+impl Default for HeatConfig {
+    fn default() -> Self {
+        Self { warn_c: 50.0, slow_c: 55.0, stop_c: 60.0 }
+    }
+}
+
+impl HeatConfig {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// Battery savings outside the night.
@@ -75,13 +104,28 @@ pub struct PowerConfig {
     /// and without a night in progress (0 = never).
     #[serde(default = "default_idle_off")]
     pub idle_off_minutes: u32,
+    /// Energy the battery really gives in the cold (Wh), measured or
+    /// estimated: the Pi cannot read the level of a power bank.
+    #[serde(default = "default_battery_wh")]
+    pub battery_wh: f64,
+    /// Average draw of a night (W).
+    #[serde(default = "default_night_watts")]
+    pub night_watts: f64,
 }
 
 fn default_idle_off() -> u32 { 60 }
+/// 90 Wh power bank: estimate at -10 °C, to replace after a real night.
+fn default_battery_wh() -> f64 { 69.0 }
+/// Upper bound with a ZWO ASI294MC on a Pi 4, to replace by the measure.
+fn default_night_watts() -> f64 { 7.0 }
 
 impl Default for PowerConfig {
     fn default() -> Self {
-        Self { idle_off_minutes: default_idle_off() }
+        Self {
+            idle_off_minutes: default_idle_off(),
+            battery_wh: default_battery_wh(),
+            night_watts: default_night_watts(),
+        }
     }
 }
 
@@ -265,6 +309,26 @@ pub struct CaptureConfig {
     pub aperture: Option<f64>,
     #[serde(default = "default_capture_interval")]
     pub capture_interval_secs: u32,
+    /// Regular timelapse: one photo every this many seconds, from start to
+    /// start, all night. The exposure is kept short enough to fit (see
+    /// [`AppConfig::longest_shutter_us`]) and `capture_interval_secs` is not
+    /// used. `None`: the exposure sets the pace. Written only when set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub regular_secs: Option<u32>,
+    /// Without aurora, one photo every this many seconds, from start to
+    /// start: a still sky needs no more, and the key and the battery last
+    /// longer. From the first detection the photos follow each other (see
+    /// [`crate::core::orchestrator::AURORA_PACE_HOLD_SECS`]). 0 = always back
+    /// to back. Not used with `regular_secs`. Written only when changed.
+    #[serde(default = "default_calm_secs", skip_serializing_if = "is_default_calm")]
+    pub calm_secs: u32,
+    /// Camera lying or standing on one side, chosen in the evening.
+    #[serde(default, skip_serializing_if = "Orientation::is_default")]
+    pub orientation: Orientation,
+    /// One long exposure per night for the landscape: seconds, 0 = none
+    /// (see `core::foreground`).
+    #[serde(default = "default_foreground_secs", skip_serializing_if = "is_default_foreground")]
+    pub foreground_secs: u32,
     /// Noise reduction applied to the saved JPEG images.
     #[serde(default)]
     pub denoise: DenoiseConfig,
@@ -282,6 +346,43 @@ pub struct CaptureConfig {
     /// then smaller too. Written only when on.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub small_watch: bool,
+}
+
+/// Lens of the first Aurion, value of new settings.
+pub const DEFAULT_FOCAL_MM: f64 = 2.7;
+
+/// Time kept free in each period of the regular timelapse for the camera
+/// start, the read-out and the writing. Assumed (about 2 s for the camera,
+/// never measured on the HQ Camera): to adjust with the real `capture_ms`.
+pub const REGULAR_MARGIN_SECS: u32 = 3;
+
+/// Close enough to notice an aurora at once and to keep a smooth timelapse
+/// (one hour of calm sky = 6 s of video at 30 images per second).
+fn default_calm_secs() -> u32 { 20 }
+fn default_foreground_secs() -> u32 { 60 }
+fn is_default_foreground(n: &u32) -> bool { *n == default_foreground_secs() }
+fn is_default_calm(n: &u32) -> bool { *n == default_calm_secs() }
+
+impl CaptureConfig {
+    /// Focal length really chosen (µm): the M12 lens of the first camera is
+    /// only the value of new settings, no ZWO camera has it.
+    pub fn chosen_focal_um(&self) -> Option<u32> {
+        (self.focal_length_mm != DEFAULT_FOCAL_MM).then(|| (self.focal_length_mm * 1000.0).round() as u32)
+    }
+
+    /// Same as [`CaptureConfig::period_secs`] while nothing happens in the sky.
+    pub fn calm_period_secs(&self, photo_secs: f64) -> f64 {
+        let busy = self.period_secs(photo_secs);
+        if self.regular_secs.is_some() { busy } else { busy.max(self.calm_secs as f64) }
+    }
+
+    /// Seconds between the starts of two photos that take `photo_secs` each.
+    pub fn period_secs(&self, photo_secs: f64) -> f64 {
+        match self.regular_secs {
+            Some(n) => (photo_secs / n as f64).ceil().max(1.0) * n as f64,
+            None => photo_secs + self.capture_interval_secs as f64,
+        }
+    }
 }
 
 fn default_awb() -> String { "daylight".into() }
@@ -357,6 +458,11 @@ pub struct TimeRangeConfig {
     /// Written only when on.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub nautical_start: bool,
+    /// With `auto_twilight` and a place: the night ends 30 min before
+    /// sunrise, or 30 min after when the battery is expected to last
+    /// (`night::morning_end`), instead of -12°. Written only when on.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sunrise_end: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -403,6 +509,36 @@ impl AppConfig {
         Ok(config)
     }
 
+    /// Settings at start-up. A damaged file (worn SD card) is replaced by the
+    /// copy of the last good start, so the Wi-Fi password stays the same. Without
+    /// a copy: factory settings, and those of the USB key are restored like on
+    /// a new card. The message says what was done.
+    pub fn load_or_recover(path: &Path) -> (Self, Option<String>) {
+        let copy = path.with_extension("json.bak");
+        let missing = !path.exists() && copy.exists();
+        let error = match Self::load(path) {
+            Ok(config) if !missing => {
+                if let Ok(good) = std::fs::read(path) {
+                    if std::fs::read(&copy).ok().as_ref() != Some(&good) {
+                        let _ = write_atomic(&copy, &good, 0o600);
+                    }
+                }
+                return (config, None);
+            }
+            Ok(_) => "fichier absent".to_string(),
+            Err(e) => e.to_string(),
+        };
+        let _ = std::fs::rename(path, path.with_extension("json.invalid"));
+        if let Some(config) = copy.exists().then(|| Self::load(&copy).ok()).flatten() {
+            let _ = config.save(path);
+            return (config, Some(format!("Réglages abîmés ({}) : copie du dernier démarrage remise en place", error)));
+        }
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::remove_file(dir.join(USER_SETTINGS_MARKER));
+        }
+        (Self::default(), Some(format!("Réglages abîmés ({}) : réglages de la clé USB s'il y en a, sinon ceux d'usine", error)))
+    }
+
     /// Save config to a JSON file.
     ///
     /// The write is atomic (temporary file + fsync + rename) so a power cut
@@ -433,6 +569,7 @@ impl AppConfig {
             online_update: self.online_update.clone(),
             location: self.location.clone(),
             power: self.power.clone(),
+            heat: self.heat.clone(),
         }
     }
 
@@ -542,6 +679,17 @@ impl AppConfig {
                 "L'extinction automatique doit être 0 (jamais) ou entre 10 et 1440 minutes".into(),
             ));
         }
+        if !(5.0..=500.0).contains(&self.power.battery_wh) || !(1.0..=30.0).contains(&self.power.night_watts) {
+            return Err(ConfigError::ValidationError(
+                "La batterie doit être entre 5 et 500 Wh, la consommation entre 1 et 30 W".into(),
+            ));
+        }
+        let h = &self.heat;
+        if !(30.0..=80.0).contains(&h.warn_c) || !(30.0..=80.0).contains(&h.stop_c) || h.warn_c > h.slow_c || h.slow_c > h.stop_c {
+            return Err(ConfigError::ValidationError(
+                "Les températures du capteur doivent être entre 30 et 80 °C, dans l'ordre : prévenir, ralentir, arrêter".into(),
+            ));
+        }
         if let Some(ref l) = self.location {
             if !(-90.0..=90.0).contains(&l.latitude) || !(-180.0..=180.0).contains(&l.longitude) {
                 return Err(ConfigError::ValidationError(
@@ -563,6 +711,23 @@ impl AppConfig {
             return Err(ConfigError::ValidationError(
                 "L'intervalle de capture ne peut pas dépasser l'intervalle d'observation".into(),
             ));
+        }
+        if self.capture.foreground_secs != 0 && !(15..=120).contains(&self.capture.foreground_secs) {
+            return Err(ConfigError::ValidationError("La pose longue du paysage doit durer entre 15 et 120 secondes (0 : aucune)".into()));
+        }
+        if self.capture.calm_secs > 60 {
+            return Err(ConfigError::ValidationError("Sans aurore, l'écart entre deux photos doit être de 60 secondes au plus".into()));
+        }
+        if let Some(n) = self.capture.regular_secs {
+            if !(8..=60).contains(&n) {
+                return Err(ConfigError::ValidationError("Le rythme régulier doit être entre 8 et 60 secondes".into()));
+            }
+            if self.exposure.shutter_min_us > (n - REGULAR_MARGIN_SECS) as u64 * 1_000_000 {
+                return Err(ConfigError::ValidationError(format!(
+                    "Rythme d'une photo toutes les {} s : la pose minimale doit être de {} s au plus",
+                    n, n - REGULAR_MARGIN_SECS
+                )));
+            }
         }
         if self.capture.denoise.stack_frames == 1 || self.capture.denoise.stack_frames > 16 {
             return Err(ConfigError::ValidationError(
@@ -652,6 +817,23 @@ impl AppConfig {
     }
 }
 
+impl AppConfig {
+    /// Longest exposure of the night (µs): the user maximum, shortened when
+    /// a regular timelapse is chosen so that every photo fits its period.
+    pub fn longest_shutter_us(&self) -> u64 {
+        let max = self.exposure.shutter_max_us;
+        self.capture.regular_secs.map_or(max, |n| {
+            max.min(n.saturating_sub(REGULAR_MARGIN_SECS) as u64 * 1_000_000).max(self.exposure.shutter_min_us)
+        })
+    }
+
+    /// Exposure settings with that longest exposure: night, preview and
+    /// darks must all use the same.
+    pub fn night_exposure(&self) -> ExposureConfig {
+        ExposureConfig { shutter_max_us: self.longest_shutter_us(), ..self.exposure.clone() }
+    }
+}
+
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
@@ -695,9 +877,13 @@ impl Default for AppConfig {
                 watch_interval_secs: 60,
                 preview_interval_secs: 30,
                 output_format: OutputFormat::RawDng,
-                focal_length_mm: 2.7,
+                focal_length_mm: DEFAULT_FOCAL_MM,
                 aperture: None,
                 capture_interval_secs: 0,
+                regular_secs: None,
+                calm_secs: default_calm_secs(),
+                orientation: Orientation::default(),
+                foreground_secs: default_foreground_secs(),
                 denoise: DenoiseConfig::default(),
                 awb: default_awb(),
                 immediate: false,
@@ -709,6 +895,7 @@ impl Default for AppConfig {
                 duration_hours: None,
                 auto_twilight: false,
                 nautical_start: false,
+                sunrise_end: false,
             },
             storage: StorageConfig {
                 mount_point: "/mnt/capture".into(),
@@ -726,6 +913,7 @@ impl Default for AppConfig {
             online_update: OnlineUpdateConfig::default(),
             location: None,
             power: PowerConfig::default(),
+            heat: HeatConfig::default(),
         }
     }
 }
@@ -878,6 +1066,34 @@ mod tests {
     }
 
     #[test]
+    fn damaged_settings_come_back_from_the_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("aurion.json");
+        assert!(AppConfig::load_or_recover(&file).1.is_none(), "first start");
+
+        let mut mine = AppConfig::default();
+        mine.network.password = "monmotdepasse".into();
+        mine.save(&file).unwrap();
+        mark_user_settings(&file);
+        assert!(AppConfig::load_or_recover(&file).1.is_none());
+
+        // Damaged, then lost
+        for damage in [true, false] {
+            if damage { std::fs::write(&file, b"{\"exposure\":").unwrap() } else { std::fs::remove_file(&file).unwrap() }
+            let (config, message) = AppConfig::load_or_recover(&file);
+            assert_eq!(config.network.password, "monmotdepasse");
+            assert!(message.unwrap().contains("copie"));
+            assert_eq!(AppConfig::load(&file).unwrap().network.password, "monmotdepasse", "back on the card");
+        }
+
+        // No copy either: the settings of the key may be restored
+        std::fs::write(&file, b"").unwrap();
+        std::fs::write(dir.path().join("aurion.json.bak"), b"").unwrap();
+        assert!(AppConfig::load_or_recover(&file).1.unwrap().contains("clé USB"));
+        assert!(!has_user_settings(&file));
+    }
+
+    #[test]
     fn test_invalid_iso_range() {
         let mut config = AppConfig::default();
         config.exposure.iso_min = 3200;
@@ -905,6 +1121,7 @@ mod tests {
     fn test_back_to_back_capture_is_the_default() {
         let config = AppConfig::default();
         assert_eq!(config.capture.capture_interval_secs, 0, "no pause: the exposure sets the pace");
+        assert_eq!(config.capture.regular_secs, None);
         assert_eq!(config.capture.output_format, OutputFormat::RawDng, "RAW only by default");
         assert!(config.validate().is_ok());
     }
@@ -1023,6 +1240,7 @@ mod tests {
         assert_eq!(merged.preset_name, "Moonlight");
     }
 
+    #[cfg(unix)] // rights of the file, as on the camera
     #[test]
     fn test_save_is_atomic_and_private() {
         use std::os::unix::fs::PermissionsExt;
@@ -1117,5 +1335,25 @@ mod tests {
         config.capture.watch_interval_secs = 10;
         config.capture.capture_interval_secs = 15; // > watch_interval
         assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn regular_timelapse_shortens_the_exposure_to_fit() {
+        let mut c = AppConfig::default();
+        assert_eq!(c.longest_shutter_us(), 30_000_000, "off: the user maximum");
+        assert!(!serde_json::to_string(&c).unwrap().contains("regular_secs"), "older files keep their format");
+        c.capture.regular_secs = Some(12);
+        c.validate().unwrap();
+        assert_eq!(c.longest_shutter_us(), 9_000_000);
+        assert_eq!(c.night_exposure().shutter_max_us, 9_000_000);
+        assert_eq!(c.capture.period_secs(11.0), 12.0);
+        c.exposure.shutter_max_us = 4_000_000;
+        assert_eq!(c.longest_shutter_us(), 4_000_000, "a shorter user maximum stays");
+        c.exposure.shutter_max_us = 30_000_000;
+        c.exposure.shutter_min_us = 10_000_000;
+        assert!(c.validate().is_err(), "the shortest exposure must fit");
+        c.exposure.shutter_min_us = 1_000_000;
+        c.capture.regular_secs = Some(5);
+        assert!(c.validate().is_err());
     }
 }

@@ -41,12 +41,12 @@ Version couverte : **1.13.0**. Ce document décrit **ce que fait** Aurion (le co
 | F15 | Réglages photo | ISO, pose, intervalle, balance des blancs fixe, verrou d'exposition, pixels chauds, empilement, zone analysée, seuils | e2e réglages |
 | F16 | Presets | enregistrer, appliquer, supprimer ; le mot de passe Wi-Fi n'y figure jamais | e2e presets, sécurité |
 | F17 | Darks | série de darks aux réglages du dernier aperçu | e2e darks |
-| F36 | Rappel des darks | en fin de nuit : ISO, pose et température moyens des photos enregistrées, écrits dans `dark_reminder.json` et `session.log` ; au prochain allumage, encadré « Faites vos darks » sur l'accueil avec un bouton qui lance 10 darks à ces réglages ; disparaît quand une série à ces réglages réussit ou avec « Ignorer » ; aucune demande si aucune photo n'a été enregistrée | `core/dark_reminder.rs`, `dark_reminder_tests.rs`, simulation `end_of_night_writes_the_darks_reminder_*`, e2e « rappel des darks » |
+| F36 | Rappel des darks | en fin de nuit : ISO et pose les plus fréquents (à défaut moyens) et température moyenne des photos enregistrées, avec une deuxième série aux réglages des aurores s'ils diffèrent, écrits dans `dark_reminder.json` et `session.log` ; au prochain allumage, encadré « Faites vos darks » sur l'accueil avec un bouton qui lance 10 darks à ces réglages ; disparaît quand une série à ces réglages réussit ou avec « Ignorer » ; aucune demande si aucune photo n'a été enregistrée | `core/dark_reminder.rs`, `dark_reminder_tests.rs`, simulation `end_of_night_writes_the_darks_reminder_*`, e2e « rappel des darks » |
 | F18 | Mot de passe Wi-Fi | proposé au premier démarrage, 10 à 63 caractères, appliqué aussitôt ; réinitialisable par un fichier `aurion-reset-wifi.txt` sur la clé | `test_usb_wifi_reset`, e2e |
 | F19 | Mode simple / expert | menu réduit par défaut ; « Mode expert » affiche réglages fins, presets, stockage ; mémorisé sur le téléphone | e2e « menu » |
 | F20 | Mise à jour | depuis l'interface, fichier binaire contrôlé, refusée pendant la nuit, retour arrière possible | sécurité OTA |
 | F21 | Extinction | bouton « Éteindre Aurion » ; extinction propre | api_tests |
-| F22 | Clé pleine | la nuit s'arrête proprement sous le seuil critique (5 % ou 50 Mo libres) ; aucune photo effacée automatiquement | simulation « disque plein » |
+| F22 | Clé pleine | en RAW toute la nuit, la place de 3 h d'aurore est gardée : les photos sans aurore passent en JPEG avant (`a_small_key_keeps_its_room_for_the_raw_of_the_auroras`) ; la nuit s'arrête proprement sous le seuil critique (5 % ou 50 Mo libres) ; aucune photo effacée automatiquement | simulation « disque plein » |
 | F23 | Un dossier par nuit | `sessions/<nuit>/RAW`, `JPG`, `thumbs`, journaux ; ZIP d'une nuit organisé de même ; anciennes photos (racine) toujours visibles | `each_night_has_its_folder_*`, `night_folders_*` |
 | F24 | Index des aurores | `aurores.csv` en fin de nuit : une ligne par image avec aurore, de la plus forte à la plus faible, avec noms JPG et RAW | `aurora_index_lists_strongest_first` |
 | F25 | JPG + RAW des aurores | JPEG toute la nuit ; RAW à partir de la première détection et jusqu'à 10 min après la dernière ; chaque RAW a son JPEG de même nom | `raw_only_during_auroras_saves_the_key` |
@@ -62,6 +62,7 @@ Version couverte : **1.13.0**. Ce document décrit **ce que fait** Aurion (le co
 | F36 | Allumage rapide | hors première installation : le Wi-Fi Aurion démarre avant la clé et les vérifications ; temps mesuré et affiché | `install_test.sh` (démarrage rapide), revue |
 | F37 | Préparer la clé | une clé illisible est signalée avec un bouton ; effacement et formatage exFAT après confirmation (modèle, taille) ; jamais la carte SD ni le disque système | `prepare_usb_key_is_guarded`, `only_usb_disks_are_listed`, `helper_test.sh` |
 | F29 | Autonomie en nuits | l'accueil affiche le nombre de nuits que la clé peut contenir (mode expédition) | `preflight_in_expedition_mode_*` |
+| F38 | Réduire le bruit d'un RAW | à la demande, combine une photo avec ses voisines dans un DNG en plus ; originaux intacts ; ce qui a bougé reste celui de la photo choisie ; jamais pendant une nuit | `noise_goes_down_and_moving_rays_stay_sharp`, `several_photos_make_a_less_noisy_raw_next_to_the_originals`, `the_merge_and_the_night_exclude_each_other` |
 
 ## 4. Règles de gestion
 

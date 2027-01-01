@@ -4,6 +4,7 @@ pub mod ports;
 pub mod adapters;
 pub mod web;
 pub mod cli;
+pub mod studio;
 pub mod sys;
 
 /// Version shown everywhere. Development builds published by the CI carry

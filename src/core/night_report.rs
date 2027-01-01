@@ -28,6 +28,11 @@ pub enum StopReason {
     KeyFull,
     /// Nothing could be written on the key any more.
     KeyLost,
+    /// The board restarts because the camera no longer answers; the night
+    /// then resumes.
+    Restart,
+    /// The sensor, and the lens with it, was getting too hot.
+    TooHot,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -55,8 +60,43 @@ pub struct NightReport {
     /// time lost at each photo, the figure that decides whether a permanent
     /// camera process is worth it (docs/PROTOCOLE_ENERGIE.md).
     pub timed_photos: u64,
+    /// The key filled up: RAW for the auroras only from then on.
+    pub raw_for_auroras_epoch_ms: Option<i64>,
+    /// Then even the auroras in JPEG, to last until the morning.
+    pub jpeg_only_epoch_ms: Option<i64>,
     pub capture_ms_sum: u64,
     pub exposure_ms_sum: u64,
+    /// Hottest the sensor has been (cameras that tell it).
+    pub sensor_max_c: Option<f64>,
+    /// Exposures lost on the USB link of the camera, then taken again.
+    pub retaken: u64,
+    /// The photos were spaced out for a while, against the heat.
+    pub heat_slowed: bool,
+}
+
+/// Above this the person is told in the morning: the noise of the sensor
+/// climbs with its heat, and the ASI294MC has no cooler.
+pub const SENSOR_HOT_C: f64 = 40.0;
+
+/// Room taken per hour by the last night. Kept on the SD card: with two keys
+/// used in turn, the one plugged in tonight has not seen it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NightPace {
+    pub bytes_per_hour: f64,
+    /// Another format takes another room.
+    pub format: crate::core::models::OutputFormat,
+}
+
+impl NightPace {
+    pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        crate::core::config::write_atomic(path, &serde_json::to_vec(self).map_err(std::io::Error::other)?, 0o600)
+    }
+
+    /// Pace of the last night in this format.
+    pub fn load(path: &Path, format: crate::core::models::OutputFormat) -> Option<f64> {
+        let p: Self = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+        (p.format == format && p.bytes_per_hour > 0.0).then_some(p.bytes_per_hour)
+    }
 }
 
 /// What the home screen shows.
@@ -115,7 +155,23 @@ impl NightReport {
             StopReason::Interrupted => p.push("La nuit a été arrêtée avant la fin (alimentation trop faible ou arrêt demandé).".into()),
             StopReason::KeyFull => p.push("La clé USB est pleine : la nuit s'est arrêtée plus tôt. Videz-la avant la prochaine.".into()),
             StopReason::KeyLost => p.push("Plus aucune photo ne pouvait être écrite sur la clé USB : Aurion s'est arrêté pour économiser la batterie. Vérifiez la clé et son branchement.".into()),
+            StopReason::Restart => p.push("La caméra ne répondait plus : Aurion a redémarré, et la nuit n'a pas repris.".into()),
+            StopReason::TooHot => p.push("La caméra chauffait trop : Aurion s'est arrêté pour protéger l'objectif. Laissez-la refroidir et aérez le boîtier avant de la rallumer.".into()),
             StopReason::TimeUp => {}
+        }
+        if let Some(at) = self.raw_for_auroras_epoch_ms.and_then(|ms| crate::core::time::Timestamp::from_millisecond(ms).ok()) {
+            let at = at.to_zoned_datetime(crate::core::time::local_tz()).strftime("%H:%M");
+            p.push(format!("Clé bientôt pleine : à partir de {}, seules les aurores ont été gardées en RAW, le reste en JPEG. Videz-la avant la prochaine nuit.", at));
+        }
+        if let Some(at) = self.jpeg_only_epoch_ms.and_then(|ms| crate::core::time::Timestamp::from_millisecond(ms).ok()) {
+            let at = at.to_zoned_datetime(crate::core::time::local_tz()).strftime("%H:%M");
+            p.push(format!("Clé presque pleine : à partir de {}, toutes les photos ont été gardées en JPEG, aurores comprises.", at));
+        }
+        if let Some(t) = self.sensor_max_c.filter(|t| *t > SENSOR_HOT_C) {
+            p.push(format!("Capteur monté à {:.0} °C : photos plus bruitées. Laissez le boîtier respirer.", t));
+        }
+        if self.heat_slowed {
+            p.push("La caméra chauffait : les photos ont été espacées d'une minute le temps qu'elle refroidisse.".into());
         }
         if self.resumes > 0 {
             p.push(format!("{} coupure{} de courant, la nuit a repris seule.", self.resumes, plural(self.resumes as u64)));
@@ -127,6 +183,10 @@ impl NightReport {
             p.push(format!("{} photo{} prise{} mais non enregistrée{}.", self.save_failures,
                 plural(self.save_failures), plural(self.save_failures), plural(self.save_failures)));
         }
+        // A few per night are normal: about one in 200 measured on an ASI294MC
+        if self.retaken >= 5 && self.retaken * 50 > self.photos + self.watched {
+            p.push(format!("{} poses perdues puis refaites : le câble USB de la caméra fait un mauvais contact.", self.retaken));
+        }
         if self.camera_failures > 0 {
             p.push(format!("{} prise{} de vue ratée{} : vérifiez la nappe de la caméra si cela se répète.", self.camera_failures,
                 plural(self.camera_failures), plural(self.camera_failures)));
@@ -137,8 +197,8 @@ impl NightReport {
     pub fn view(&self) -> ReportView {
         let problems = self.problems();
         let title = match self.stop {
-            StopReason::Running | StopReason::Interrupted => "Nuit interrompue",
-            StopReason::KeyFull | StopReason::KeyLost => "Nuit écourtée",
+            StopReason::Running | StopReason::Interrupted | StopReason::Restart => "Nuit interrompue",
+            StopReason::KeyFull | StopReason::KeyLost | StopReason::TooHot => "Nuit écourtée",
             StopReason::TimeUp if problems.is_empty() => "La nuit s'est bien passée",
             StopReason::TimeUp => "Nuit terminée",
         };
@@ -199,6 +259,20 @@ mod tests {
         assert!(v.summary.starts_with("1 photo enregistrée,"));
         // Written while running, never closed: power cut
         assert_eq!(NightReport::default().view().title, "Nuit interrompue");
+    }
+
+    #[test]
+    fn a_night_stopped_by_the_heat_says_so() {
+        let v = NightReport { stop: StopReason::TooHot, photos: 40, sensor_max_c: Some(61.0), heat_slowed: true, ..Default::default() }.view();
+        assert_eq!((v.level, v.title.as_str(), v.problems.len()), ("warn", "Nuit écourtée", 3));
+        assert!(v.problems[0].contains("protéger l'objectif"));
+    }
+
+    #[test]
+    fn a_bad_usb_cable_is_told_but_not_a_lost_photo_now_and_then() {
+        let night = |retaken| NightReport { stop: StopReason::TimeUp, photos: 1000, retaken, ..Default::default() }.view();
+        assert_eq!(night(8).level, "ok");
+        assert!(night(40).problems[0].contains("câble USB"));
     }
 
     #[test]

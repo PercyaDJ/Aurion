@@ -1,5 +1,178 @@
 # Journal des versions
 
+## 1.23.0
+
+**Aurion Studio, du RAW bruité à labo-photo** (PC Windows ou Linux)
+- Une fenêtre en trois étapes : vos photos, où les envoyer, lancer. Avant et après sous un curseur.
+- Chaque aurore est fusionnée avec ses voisines, puis nettoyée. Étoiles, branches et rayons gardés, poses courtes inchangées.
+- Envoi sur le NAS, dans un projet au choix : la photo propre prend la place de l'original, qui est gardé à part. Chaque
+  copie est relue avant tout remplacement. NAS éteint ou arrêt en route : rien n'est recalculé.
+
+**Des étoiles nettes jusqu'aux bords** (Aurion Studio)
+- Les étoiles des photos voisines sont superposées en tenant compte de l'objectif, droit ou fisheye. Avant, le nettoyage
+  effaçait beaucoup d'étoiles faibles au bord : 12 % restaient visibles, 71 % maintenant (images calculées, ZWO et 7,5 mm).
+- Les rayons d'aurore et le paysage ne changent pas. Trop peu d'étoiles : résultat comme avant.
+- La focale choisie dans *Réglages photo* est écrite dans les DNG de la ZWO. Sinon, option `--focale`.
+
+**Une liaison USB capricieuse se voit** (ZWO)
+- Une pose perdue était déjà refaite aussitôt. Elle est maintenant notée, et le bilan signale un mauvais contact du câble
+  quand il y en a beaucoup.
+
+**L'objectif protégé de la chaleur du boîtier**
+- Le capteur, juste derrière l'objectif, est lu à chaque photo. À 50 °C l'accueil prévient ; après 5 minutes à 55 °C, une
+  photo par minute ; à 60 °C (2 minutes ou 3 photos de suite), la nuit s'arrête proprement et le bilan le dit.
+- Une température absente ou impossible n'arrête jamais une nuit. Seuils calculés, réglables dans *Réglages photo*.
+- La température du processeur est notée à chaque photo, à côté de celle du capteur.
+
+**Le soir : une vraie photo avant de partir**
+- **Lancer la nuit** prend d'abord une photo et l'écrit sur la clé. « C'est parti » s'affiche seulement ensuite, et le témoin
+  rouge clignote. Photo noire (bouchon) ou panne : la nuit ne part pas, et la page dit pourquoi.
+- Le témoin s'éteint pour la nuit, se rallume pendant l'arrêt, puis s'éteint quand la clé peut être retirée.
+- Caméra couchée ou debout (*Preview* ou accueil), gardé d'un soir à l'autre : photos dans le bon sens, pixels du RAW
+  inchangés.
+- *Réglages photo* : **Revenir aux réglages d'origine** (objectif, lieu, horaires et Wi-Fi gardés).
+
+**Un rythme qui suit le ciel** (*Réglages photo*, **Rythme des photos**)
+- Une photo toutes les 20 secondes sans aurore, à la suite dès la première détection et jusqu'à 5 minutes après la dernière.
+
+**Une pose longue du paysage par nuit**
+- Un premier plan lumineux pour l'assemblage, pris hors aurore, rangé dans `PREMIER_PLAN/`.
+
+**Bilan de la nuit** : température la plus haute du capteur, signalée au-dessus de 40 °C.
+
+**Objectifs très larges** : focales 3,5 et 7,5 mm ajoutées ; des coins sombres ou noirs ne cachent ni n'inventent une aurore
+(images calculées).
+
+**Des aurores nettes dès leur apparition**
+- La pose passe à 8 s ou moins **dès la photo qui suit la détection** (4 s pour une aurore forte). Avant, elle descendait
+  par petits pas : de 6 à 26 photos pour passer de 30 s à 8 s, selon l'ISO de départ (calcul, pas mesure).
+- Au gain maximal, ces photos sont plus sombres d'un coup. C'est voulu : un RAW sombre s'éclaircit, un flou de mouvement
+  ne se rattrape pas.
+- La pose longue ne revient qu'après 60 secondes de pose sans aurore, puis par petits pas. Une aurore qui pulse garde sa
+  pose courte.
+- La détection tient compte de cet assombrissement. Sans cela, elle perdait l'aurore au gain maximal juste après avoir
+  raccourci la pose. Les photos enregistrées ne changent pas.
+
+**Timelapse régulier** (*Réglages photo*, désactivé par défaut)
+- Une photo toutes les 10 à 30 secondes, **de début à début**, toute la nuit. Une photo lente ne décale pas les suivantes.
+- La pose est raccourcie pour tenir dans le rythme : 9 s au plus pour une photo toutes les 12 s. Les photos et la vidéo
+  viennent des mêmes RAW, et la pose courte pendant les aurores reste active.
+- La vérification d'Aurion prévient si la caméra est trop lente pour le rythme choisi.
+- La marge de 3 secondes par photo est une hypothèse, à régler après la mesure sur le Pi.
+
+**Aurores mieux reconnues** ([mesures et limites](docs/DETECTION.md))
+- Chaque zone du ciel est comparée au reste de la même photo, sur l'axe du vert au magenta. Les nuages orangés par une ville
+  ne passent plus pour des aurores rouges.
+- Sur de vraies photos du Svalbard (autre caméra) : 29 cadrages avec aurore reconnus sur 29, contre 18 avant ; 1 fausse
+  alerte sur 30 ciels sans aurore, contre 19.
+- Contrôle sur 194 autres photos de nuit : beaucoup de fausses alertes, l'orange des lampes et le bleu du ciel passaient
+  pour du vert. Corrigé. Sur la moitié gardée pour le contrôle : 16 aurores vues sur 17, comme avant, et 8 fausses alertes
+  sur 31 ciels étoilés, nuageux ou de Lune, contre 18. La ville reste le point faible (15 sur 23).
+- Une heure de vraie aurore filmée reste une seule aurore. Avant : 7 morceaux.
+- La pleine Lune ne relève plus le seuil : une aurore pâle est vue sous un ciel plus clair (images composées, pas
+  photographiées).
+- Nouvelle commande `aurion replay <dossier>` : la détection sur ses propres photos JPEG, sans caméra.
+
+**Darks à la pose des aurores**
+- Après une nuit avec aurores, l'accueil lance deux séries de darks à la suite, bouchon en place : une aux réglages du
+  ciel calme, une à ceux des aurores. Avant, une seule série à la moyenne des deux, qui ne correspondait à aucune photo.
+- Les darks reprennent les réglages les plus fréquents de la nuit au lieu de la moyenne.
+
+**Moins de bruit sur les plus belles photos** (*Photos*, bouton **Réduire le bruit**)
+- Aurion combine un RAW avec ceux pris juste avant et après (8 au plus) et enregistre **un RAW en plus** dans `PROPRE/`.
+  Les originaux ne sont jamais modifiés.
+- Le bruit baisse là où rien ne bouge (paysage, ciel calme), par 3 au mieux avec 9 photos. Un rayon, une étoile ou un
+  satellite est repris de la photo choisie : net, avec son bruit d'origine.
+- Le contrôle du mouvement est plus strict que dans la première version, qui effaçait la moitié du détail des rayons
+  fins et faibles sur un petit capteur (ciel calculé).
+- Se lance à la demande, hors de la nuit, sur une photo ou sur les 10 plus belles aurores. Le master dark le plus proche
+  est choisi et dosé tout seul. Fonctionne avec toute caméra qui donne des DNG à matrice de Bayer.
+
+**Débruitage poussé sur ordinateur** (commande `aurion-photo`, Windows compris)
+- Sur les photos choisies après le tri : elle combine les voisines, puis nettoie aussi ce qui a bougé. Bruit des rayons
+  divisé par 4,4, netteté gardée à 98 % (vrais mouvements d'aurore, bruit simulé, grand capteur).
+- Donne un DNG en plus dans `DEBRUITE/`, sans modèle appris ni carte graphique. Mode d'emploi, mesures et limites :
+  [GUIDE_PHOTO.md](docs/GUIDE_PHOTO.md), levier 4.
+
+**Caméra ZWO : couleurs du RAW**
+- L'ASI294MC multiplie d'origine le bleu par 1,9 dans la caméra, même en RAW. Aurion remet le rouge et le bleu à 1.
+  Trouvé en faisant tourner le vrai logiciel de ZWO sans caméra (`native/asi/verifier-sdk.sh`).
+
+**Départ automatique refusé sans caméra**
+- Si la caméra ne répond pas, la nuit ne part pas, le Wi-Fi reste allumé et l'accueil dit pourquoi. Elle part dès que la
+  caméra revient. Avant, seules l'heure et la clé étaient contrôlées.
+
+**Deux clés USB en alternance**
+- L'accueil prévient si la place ne suffit pas pour la nuit, même sur une clé qui n'a encore jamais servi : le rythme de la
+  dernière nuit est gardé sur la carte SD.
+- La durée comparée est celle de la nuit calculée d'après le Soleil, plus celle des heures fixes.
+- Chaque nuit copie les réglages sur la clé branchée.
+- Une aurore qui dure toute la nuit, ou une ville prise pour une aurore, raccourcit les poses et remplit la clé plus vite.
+  Quand il ne reste que 2 heures de JPEG, toutes les photos passent en JPEG au lieu d'arrêter la nuit. Le bilan le dit.
+
+**Fin de la nuit selon la batterie** (*Réglages*, désactivé par défaut)
+- Avec « Du crépuscule à l'aube » : arrêt 30 minutes avant le lever du soleil, ou 30 minutes après si l'énergie prévue
+  tient dans 90 % de la batterie. L'accueil annonce l'heure d'arrêt.
+- L'énergie est calculée (batterie au froid 69 Wh, consommation 7 W) : le Raspberry Pi ne lit pas le niveau d'une batterie
+  externe. Les deux valeurs se règlent, à corriger après une vraie nuit.
+- Au-dessus de -6° de Soleil le matin : une photo toutes les 30 secondes, et une pose qui peut descendre sous 1 seconde.
+- Une coupure après l'heure d'arrêt ne fait plus attendre le soir suivant, Wi-Fi coupé, jusqu'à vider la batterie.
+
+**Départ automatique, mieux nommé**
+- La case *Plusieurs nuits (expédition)* s'appelle **Départ automatique**. Même fonction : la nuit démarre seule 5 minutes
+  après la dernière utilisation de la page. Rouvrir la page avant garde la main.
+
+**Clé retirée le matin sans téléphone**
+- Témoin facultatif : une LED sur la broche 11 (GPIO 17) reste allumée tant qu'Aurion tourne et s'éteint une fois la clé
+  démontée. Câblage : [GUIDE_EXPEDITION.md](docs/GUIDE_EXPEDITION.md).
+
+**RAW de la ZWO jamais bouchés**
+- Le niveau de noir écrit dans un RAW ne peut plus dépasser les zones les plus sombres de la photo.
+- Une étoile saturée ne peut plus changer l'échelle des valeurs, ce qui aurait pu donner un noir quatre fois trop haut, donc
+  une photo toute noire. Trouvé en simulation, jamais vu sur une vraie caméra.
+
+**Clé trop petite : les aurores d'abord**
+- Quand la clé se remplit, Aurion garde de quoi enregistrer 3 heures d'aurore en RAW (ou la fin de la nuit si elle est plus
+  courte). Les photos sans aurore passent alors en JPEG. Avant, la nuit s'arrêtait et une aurore tardive était perdue.
+- Aucune photo n'est effacée ni remplacée. Le bilan du matin donne l'heure du changement.
+
+**Préparation de la ZWO ASI294MC** (capteur 4/3", 14 bits)
+- Toute la chaîne est testée avec une caméra simulée à ses dimensions : RAW 14 bits, gain, mise au point, câble
+  débranché, coupure de courant puis reprise en RAW. **Aucun essai sur une vraie caméra.**
+- L'accueil prévient que les couleurs du JPEG sont provisoires pour les capteurs jamais mesurés.
+- Fiche, place sur la clé et points à contrôler : [CAMERA_ZWO.md](docs/CAMERA_ZWO.md).
+
+**RAW deux fois plus légers avec une caméra ZWO, sans rien perdre**
+- Les DNG sont compressés sans perte : environ 12 Mo au lieu de 23,5 pour l'ASI294MC (ciels calculés). Chaque pixel revient
+  à l'identique, contrôlé avec LibRaw. Les RAW de la HQ Camera, écrits par le Raspberry Pi, ne changent pas.
+
+**La clé se lit sur un iPad ou un ordinateur**
+- Photos effacées sur la tablette, dossier de la nuit supprimé, clé vidée ou fichiers cachés laissés dessus : la nuit
+  suivante démarre et s'enregistre normalement. Quatre cas simulés, à refaire avec un vrai iPad.
+- Les RAW de la ZWO portent la date de prise de vue avec son fuseau (`DateTimeOriginal`). Leur description passe avant
+  l'image : un site web peut lire la caméra et la date sans charger tout le fichier.
+
+**L'accueil propose « Du crépuscule à l'aube »** dès que le lieu est choisi. Avant, il affichait les heures fixes même
+quand la nuit suivait le Soleil, et il fallait passer par *Réglages* pour changer.
+
+**Seule dehors : quatre pannes de plus surmontées**
+- Raspberry Pi 4 coupé en pleine nuit : son horloge repart de la dernière heure connue, et non plus du passé. Avant, la nuit
+  pouvait finir trop tard ou ne pas reprendre.
+- Coupures répétées : la nuit reprend autant de fois qu'il le faut tant qu'elle photographie. Avant : 3 fois en tout.
+- Caméra muette pendant 30 minutes : le Raspberry Pi redémarre, une fois par nuit, puis la nuit reprend.
+- Réglages abîmés : la copie du dernier démarrage est remise en place, mot de passe Wi-Fi compris.
+- Le helper passe en version 7 : la mise à jour se fait par le paquet complet, pas par le fichier seul `aurion-arm64`.
+
+**Caméra IMX283 (20 Mpx, Raspberry Pi 5)** : reconnue, avec sa mise au point, la taille de ses RAW et sa règle des étoiles
+filées. `sudo aurion-helper camera imx283` la déclare. Jamais essayée sur une vraie caméra. Mode d'emploi, et retour à
+l'IMX477 : [CAMERAS_DE_SECOURS.md](docs/CAMERAS_DE_SECOURS.md).
+- Raspberry Pi 5 : les RAW des caméras en nappe sont demandés sans compression avec perte.
+
+**[Fiche terrain](docs/FICHE_TERRAIN.md)** : une page à garder sur le téléphone, sans connexion.
+
+**À faire sur le matériel** : vérifié sur un ciel calculé, jamais sur de vraies aurores. Essai 5 bis de la
+[fiche de janvier](docs/ESSAIS_JANVIER_2027.md).
+
 ## 1.22.0
 
 **Nouvelle caméra : ZWO ASI585MC** (et les caméras couleur USB de la même marque)

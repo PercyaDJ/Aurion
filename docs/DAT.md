@@ -59,7 +59,7 @@ sur le terrain ou un appareil de test à l'atelier.
 | `src/adapters/rpi/` | matériel réel | `camera_rpi.rs` (`rpicam-still`), `storage_rpi.rs` (fsync), `network_rpi.rs` et `system_rpi.rs` (via le helper) |
 | `src/adapters/pc/` | simulateurs | `CameraMock` (ciels synthétiques, pannes), `StorageMock`, `NetworkMock`, `SystemMock`, `TokioClock` (temps virtuel) |
 | `src/web/` | interface | `mod.rs` (routes, état), `api.rs`, `gallery.rs`, `security.rs`, `captive.rs`, `static_files.rs`, `static/` (pages) |
-| `src/cli/` | outils | `simulate` (nuit simulée), `bench` (coût des traitements) |
+| `src/cli/` | outils | `simulate` (nuit simulée), `replay` (détection sur un dossier de photos), `bench` (coût des traitements) |
 | `src/sys.rs` | commandes système | appel du helper, `statvfs`, santé du stockage |
 
 ### Choix techniques
@@ -151,11 +151,17 @@ limitée à +3 % / -5 % de lumière par image en capture (+15 % / -20 % en surve
    lumière linéaire, sans moyenne, avec les limites de surveillance. Le verrou (`lock_in_run`) attend la fin de la
    rampe ; la fin est mémorisée pour la nuit. Sans lieu, rien ne change.
 2. **Priorité aurore** (`aurora_priority`, ignorée si `lock_in_run`) : `aurora_step(force)` déplace un plafond de pose
-   d'au plus `CEILING_STEP` (1/3 IL) par image vers sa cible : la pose longue sans aurore (`shutter_max_us` borné par
+   vers sa cible, en une image quand une aurore apparaît, sinon d'au plus `CEILING_STEP` (1/3 IL) par image et après
+   `AURORA_HOLD_US` (60 s de pose) sans aurore : la pose longue sans aurore (`shutter_max_us` borné par
    la règle NPF de `core::lens`), de `AURORA_CEILING_WEAK_US` (8 s) à `AURORA_CEILING_STRONG_US` (4 s) selon la
-   confiance de la détection quand `det.detected` (hystérésis du détecteur, portes Soleil et Lune comprises).
-   `rebalance()` échange pose contre gain à lumière égale ; au gain analogique maximal (`MAX_ANALOGUE_ISO`), l'image
-   s'assombrit au plus de la limite de vitesse de la phase.
+   confiance de la détection quand `det.detected` (hystérésis du détecteur, porte du Soleil comprise).
+   Pose et gain s'échangent à lumière égale ; au gain analogique maximal (`MAX_ANALOGUE_ISO`), l'image s'assombrit d'un
+   coup à l'apparition, puis au plus de la limite de vitesse de la phase (`rebalance()`). `detection_gain()` rend cette
+   lumière à la copie analysée par le détecteur, pour qu'il ne perde pas l'aurore.
+
+**Timelapse régulier** (`capture.regular_secs`, absent par défaut) : `Beat` cale le début des photos sur une grille fixe et
+`AppConfig::longest_shutter_us()` borne la pose à la période moins `REGULAR_MARGIN_SECS` (3 s), pour la nuit, l'aperçu et
+la vérification. `capture_interval_secs` est alors ignoré.
 
 Champs de configuration (`config/aurion.json`, écrits seulement s'ils diffèrent du défaut, donc format inchangé) :
 `exposure.aurora_priority` (défaut `true`) et `time_range.nautical_start` (défaut `false`, départ de la nuit à -6°
@@ -164,25 +170,15 @@ au lieu de -12° avec « Du crépuscule à l'aube »).
 Raisons dans `session.log` (« Priorité aurore : … », « Rampe crépusculaire : … ») ; valeurs dans `event.jsonl`.
 Choix et chiffres : voir CHANGELOG 1.20.0 ; seuils à valider sur le matériel.
 
-### Détection (1.18.0)
+### Détection
 
-Sur la miniature d'analyse (320x240), zone ciel du haut (`roi_top_percent`) :
+Sur la miniature d'analyse (320x240), zone ciel du haut (`roi_top_percent`) : contraste vert ou magenta des cases contre
+le ciel de la même photo, avec un seuil qui suit le grain de ce ciel. Calcul, mesures et limites :
+[DETECTION.md](DETECTION.md).
 
-1. masque lune : cases trop lumineuses, et taches de pixels blancs saturés (au moins 250 sur les trois couleurs)
-   avec une marge de 3 fois leur rayon plus 2 pixels ;
-2. dominance de chaque couleur par pixel (vert, rouge, violet = rouge et bleu au-dessus du vert), moyennée sur une
-   grille de 16 x 12 cases ;
-3. fond du ciel : valeur du quart des cases le moins coloré. Il est retiré de chaque case tant qu'il reste sous la
-   moitié du seuil de maintien. Au-delà du seuil de maintien, il est jugé neutre (une aurore sur tout le ciel ne se
-   distingue pas d'une teinte sur une seule image), avec une transition continue entre les deux ;
-4. score = excès moyen des cases au-dessus du seuil de maintien, divisé par le seuil de la couleur ; surface = part
-   des cases au-dessus du seuil de déclenchement ; étalement = au moins 3 blocs de 4 x 3 cases dont un quart des
-   cases sont en excès ;
-5. porte Soleil et Lune (`core::sky`, lieu choisi) : détection suspendue quand le Soleil est au-dessus de -6°, score
-   divisé par 2 entre -6° et -12°, par 1 + 0,5 x la fraction éclairée quand la Lune est levée (facteurs
-   multipliés) ;
-6. hystérésis et confiance (1.15.0) sur le score après la porte ; `event.jsonl` garde le score mesuré avant la
-   porte.
+Porte du Soleil (`core::sky`, lieu choisi) : détection suspendue au-dessus de -6°, score divisé par 2 entre -6° et -12°.
+La Lune ne relève plus le seuil. `event.jsonl` garde le score mesuré avant la porte ; `sky_background` est la teinte du
+ciel (0 = neutre, positif = vert).
 
 Éphémérides : formules de faible précision de l'*Astronomical Almanac* pour le Soleil (section C, aussi publiées
 par l'USNO sous le nom « Approximate Solar Coordinates ») et pour la Lune (section D), temps sidéral de Meeus (12.4),
@@ -233,6 +229,8 @@ le format n'ont pas changé.
 |---|---|
 | `sessions/AAAA-MM-JJ_HH-MM/JPG/aurora_AAAAMMJJ_HHMMSS_NNNNN[_AURORA].jpg` | JPEG, numéro d'image sur 5 chiffres (continu après une reprise) |
 | `sessions/…/RAW/aurora_….dng` | DNG natifs, même nom que leur JPEG |
+| `sessions/…/PROPRE/aurora_…_PROPREn.dng` | RAW au bruit réduit, `n` photos combinées à la demande (`core::raw_merge`) ; copie du DNG d'origine avec d'autres valeurs de pixels |
+| `sessions/…/DEBRUITE/aurora_…_DEBRUITEn.dng` | même chose, faite sur un ordinateur par `aurion-studio` en ligne de commande (`cli::denoise_photos`) après avoir superposé les étoiles (`core::sky_align`), puis nettoyée par `core::raw_denoise` ; jamais écrit par la caméra |
 | `sessions/…/JPG/aurora_…_STACK.jpg` | JPEG empilé (si activé) |
 | `sessions/…/thumbs/` | miniatures de galerie |
 | `sessions/…/watch/watch_AAAAMMJJ_HHMMSS.jpg` | vignettes de surveillance (mode *Aurores seulement*), une par minute environ, non listées dans la galerie, incluses dans le ZIP complet de la nuit |
@@ -296,7 +294,7 @@ n'est presque jamais écrite.
 |---|---|
 | Coupure pendant l'écriture d'une photo | fichier temporaire, fsync, renommage, fsync du dossier |
 | Clé « sale » après coupure | `systemd-mount --fsck=yes` à chaque montage |
-| Nuit interrompue (batterie vide, changée) | `night.json` : reprise automatique au redémarrage, bornée à la fin prévue, 3 fois au plus, dans le même dossier de nuit ; fichiers `.part` nettoyés |
+| Nuit interrompue (batterie vide, changée) | `night.json` : reprise automatique au redémarrage, bornée à la fin prévue, sans limite tant qu'elle photographie (3 coupures de suite sinon), dans le même dossier de nuit ; fichiers `.part` nettoyés |
 | Des dizaines de milliers de photos (expédition) | un dossier par nuit ; galerie paginée (1000 images récentes, filtre par nuit) ; estimation de capacité sur un échantillon de la dernière nuit |
 | Démarrage automatique en plein jour | jamais sans heure fiable (téléphone ou horloge matérielle) ; la plage horaire décide de la capture |
 | Horloge fausse après coupure (Pi 4 sans horloge sauvegardée) | réévaluation après la fenêtre de 5 min (le téléphone corrige l'heure s'il se connecte) ; durée reprise plafonnée |
@@ -326,6 +324,7 @@ flowchart LR
 | `aurion_X.Y.Z_arm64.deb` | `scripts/package.sh` | Pi déjà installé : `sudo apt install ./…deb` |
 | `aurion-X.Y.Z-rpi-arm64.tar.gz` | `scripts/package.sh` | `install.sh`, `deploy.sh`, `deploy.ps1` |
 | binaire `aurion` seul | idem | mise à jour depuis l'interface (Diagnostics) |
+| `aurion-studio-windows.exe`, `aurion-studio-linux` | `scripts/build-studio.sh` (`src/studio/`, même version) | PC : nettoie les RAW et les envoie sur le NAS de labo-photo |
 
 Publier une version : changer `version` dans `Cargo.toml` et pousser sur `main`. Chaque push sur `main` publie
 aussi la pré-release **edge** (même workflow `release.yml`, un seul job, binaire `aurion-arm64` seul, version `X.Y.Z-edge.<commit>`),
@@ -366,6 +365,7 @@ Toutes les routes sont en JSON sauf mention. Les écritures (`POST`, `DELETE`) s
 | `GET /api/gallery/stats`, `/api/gallery/sessions`, `/api/gallery/best` | galerie (sessions avec nombre de RAW) |
 | `GET /api/gallery/labels`, `POST /api/gallery/labels` | étiquettes de toutes les nuits (nom d'image vers étiquette) ; étiqueter une image (`{"filename", "label"}`, `label` vide pour retirer), écrit dans `labels.csv` de sa nuit |
 | `GET /api/gallery/sessions/:name/download[?only=raw\|jpg]` | ZIP d'une nuit, tout, RAW seuls ou JPEG seuls (flux, sans fichier temporaire) |
+| `POST /api/gallery/clean`, `GET /api/gallery/clean` | combiner des RAW voisins pour réduire le bruit (`filenames`, 1 à 50, phase ARM, 202) ; avancement et résultat |
 | `GET /api/gallery/:file`, `/api/gallery/thumbnail/:file` | image, miniature |
 | `POST /api/gallery/delete`, `/api/gallery/download-zip`, `DELETE /api/gallery/sessions/:name` | sélection |
 
@@ -377,8 +377,7 @@ Toutes les routes sont en JSON sauf mention. Les écritures (`POST`, `DELETE`) s
   analogique maximal rapporté.
 - Pas encore validé sur le matériel réel : hotspot NetworkManager, montage udev, options `rpicam-still`,
   seuils de détection sur de vraies aurores, premier démarrage de l'image (voir PLAN_ACTION.md, V1 à V5).
-- Détection 1.18.0 : seuils du score de surface, facteurs de crépuscule (x2) et de Lune (x1,5 à la pleine Lune),
-  rayon du masque des taches saturées et taille réelle des vignettes de surveillance à valider sur de vraies nuits.
+- Détection : seuils réglés sur les photos d'une autre caméra (DETECTION.md), facteur de crépuscule (x2), rayon du masque des taches saturées et taille réelle des vignettes de surveillance à valider sur de vraies nuits.
   Le masque lune ne connaît pas la position de la Lune dans l'image (orientation de la caméra inconnue).
 - Sur Pi 4 sans module horloge, l'heure après une coupure dépend de la dernière heure connue : la reprise est
   bornée, mais la fin de nuit peut être décalée tant qu'aucun téléphone ne s'est connecté ; le départ automatique

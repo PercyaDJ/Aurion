@@ -38,6 +38,11 @@ impl StorageMock {
         }
     }
 
+    /// An empty key of this size.
+    pub fn with_capacity(output_dir: PathBuf, total_bytes: u64) -> Self {
+        Self { output_dir, mounted: Mutex::new(false), total_bytes, used_bytes: Mutex::new(0), simulate_full: false }
+    }
+
     /// Create a mock that will become full during operation.
     pub fn will_fill(output_dir: PathBuf) -> Self {
         Self {

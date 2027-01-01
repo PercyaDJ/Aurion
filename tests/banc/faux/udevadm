@@ -6,4 +6,7 @@
 mountpoint -q /mnt/capture && exit 0
 # Clé abîmée : Linux la passe en lecture seule (/banc/cle-lecture-seule)
 acces=rw; [[ -e /banc/cle-lecture-seule ]] && acces=ro
+# Neuf scénarios montent chacun leur image : un périphérique loop créé par le
+# noyau après le démarrage du conteneur n'apparaît pas dans son /dev
+for i in $(seq 0 31); do [[ -e /dev/loop$i ]] || mknod -m 0660 /dev/loop"$i" b 7 "$i"; done
 systemd-mount --no-block --collect --fsck=no -t ext4 -o "$acces,loop,noatime" /banc/cle.img /mnt/capture
