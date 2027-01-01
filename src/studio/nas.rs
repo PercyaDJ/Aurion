@@ -2,7 +2,7 @@
 //!
 //! A clean photo takes the name and the place of its original, so that what
 //! was done in labo-photo (stars, selection, `.xmp`) stays attached to it. The
-//! original goes to `01_Aurion/Originaux`, which labo-photo does not show.
+//! original goes to `01_Aurion/Originaux Aurion`, which labo-photo does not show.
 //! Every copy is read again and compared before anything is replaced.
 
 use std::fs::File;
@@ -15,7 +15,7 @@ use crate::core::raw_merge::cleaned_force;
 use crate::studio::nights::month_folder;
 
 pub const AURION: &str = "01_Aurion";
-pub const ORIGINALS: &str = "Originaux";
+pub const ORIGINALS: &str = "Originaux Aurion";
 /// Folders of labo-photo that hold no photo to clean.
 pub const LIGHTROOM: &str = "Débruité pour Lightroom";
 pub const FINAL: &str = "04_Final";
@@ -224,7 +224,7 @@ mod tests {
         clean(&c);
         let mut i = index(&p).unwrap();
         place(&p, &mut i, NAME, &c, &chosen).unwrap();
-        let kept = p.join("01_Aurion/Originaux").join(NAME);
+        let kept = p.join("01_Aurion/Originaux Aurion").join(NAME);
         assert_eq!(std::fs::read(&kept).unwrap(), original);
         assert_eq!(std::fs::read(&chosen).unwrap(), std::fs::read(&c).unwrap());
         assert_eq!(std::fs::read(chosen.with_extension("xmp")).unwrap(), b"retouche");
@@ -265,7 +265,7 @@ mod tests {
         let to = p.join("01_Aurion/JPG/a.jpg");
         assert_eq!((add(&o, &to), add(&o, &to)), (Ok(true), Ok(false)));
         let hidden = |d: &str| std::fs::read_dir(p.join(d)).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with('.'));
-        assert!(!hidden("01_Aurion/RAW") && !hidden("01_Aurion/JPG") && !hidden("01_Aurion/Originaux"));
+        assert!(!hidden("01_Aurion/RAW") && !hidden("01_Aurion/JPG") && !hidden("01_Aurion/Originaux Aurion"));
     }
 
     #[test]

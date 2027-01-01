@@ -394,7 +394,7 @@ mod tests {
         let v = finish(&s).await;
         assert_eq!((&v["avancement"]["sent"], &v["avancement"]["failed"]), (&json!(2), &json!([])));
         let project = nas.join("2027/03 - Mars/Nuit du 20 mars 2027");
-        assert!(project.join("01_Aurion/Originaux").is_dir());
+        assert!(project.join("01_Aurion/Originaux Aurion").is_dir());
         for w in ["avant", "apres"] {
             assert_eq!(s.get(&format!("/s3cret/apercu/{w}")).await.header("content-type"), "image/jpeg");
         }

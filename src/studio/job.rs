@@ -233,9 +233,9 @@ mod tests {
         assert_eq!((p.cleaned, p.sent, p.jpegs, p.waiting, p.finished), (2, 2, 4, 0, true), "{p:?}");
         let a = project.join("01_Aurion");
         let auroras: Vec<String> = files(&night.join("RAW")).into_iter().filter(|f| f.contains("AURORA")).collect();
-        assert_eq!((files(&a.join("RAW")), files(&a.join("Originaux"))), (auroras.clone(), auroras.clone()));
+        assert_eq!((files(&a.join("RAW")), files(&a.join("Originaux Aurion"))), (auroras.clone(), auroras.clone()));
         assert_eq!(files(&a.join("JPG")).len(), 4);
-        assert!(auroras.iter().all(|f| cleaned_force(&a.join("RAW").join(f)) == Some(85) && std::fs::read(a.join("Originaux").join(f)).unwrap() == std::fs::read(night.join("RAW").join(f)).unwrap()));
+        assert!(auroras.iter().all(|f| cleaned_force(&a.join("RAW").join(f)) == Some(85) && std::fs::read(a.join("Originaux Aurion").join(f)).unwrap() == std::fs::read(night.join("RAW").join(f)).unwrap()));
         assert!(files(&night.join("RAW")).iter().zip(&before).all(|(f, b)| std::fs::read(night.join("RAW").join(f)).unwrap() == *b), "the key is only read");
         assert_eq!(files(&o.results), Vec::<String>::new(), "no second copy on the computer");
         // Started again: nothing to do. Another strength: done again
@@ -243,7 +243,7 @@ mod tests {
         assert_eq!((p.cleaned, p.already, p.sent, p.failed.len()), (0, 2, 0, 0), "{p:?}");
         let p = go(&Order { force: 60, ..o });
         assert_eq!((p.cleaned, p.sent), (2, 2));
-        assert_eq!(files(&a.join("Originaux")), auroras);
+        assert_eq!(files(&a.join("Originaux Aurion")), auroras);
     }
 
     #[test]
@@ -260,7 +260,7 @@ mod tests {
         assert_eq!((p.cleaned, p.sent, p.failed.len()), (3, 3, 0), "{p:?}");
         assert_eq!(cleaned_force(&chosen), Some(85));
         assert_eq!(crate::core::dng::software(&chosen).unwrap().rsplit(", ").next(), Some("3 photos"), "its neighbours helped");
-        assert_eq!((files(&project.join("01_Aurion/RAW")).len(), files(&project.join("01_Aurion/Originaux")).len()), (2, 3));
+        assert_eq!((files(&project.join("01_Aurion/RAW")).len(), files(&project.join("01_Aurion/Originaux Aurion")).len()), (2, 3));
         let p = go(&order(&project, Some(project.clone()), t.path()));
         assert_eq!((p.cleaned, p.already, p.failed.len()), (0, 3, 0), "{p:?}");
     }

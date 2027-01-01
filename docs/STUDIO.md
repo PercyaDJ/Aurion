@@ -30,7 +30,7 @@ place des originales ; étoiles, sélection et réglages de labo-photo restent.
 | Dossier du projet | Contenu |
 |---|---|
 | `01_Aurion/RAW` | photos propres, à trier et retoucher |
-| `01_Aurion/Originaux` | RAW de la caméra, intacts, non montrés par labo-photo |
+| `01_Aurion/Originaux Aurion` | RAW de la caméra, intacts, non montrés par labo-photo |
 | `01_Aurion/JPG` | tous les JPEG de la nuit, pour le timelapse |
 
 Chaque copie est relue et comparée avant de remplacer quoi que ce soit. Aurion Studio n'efface rien sur la clé USB.
