@@ -115,6 +115,27 @@ async fn reminder_disappears_once_the_darks_are_done() {
 }
 
 #[tokio::test]
+async fn the_aurora_darks_follow_those_of_the_quiet_sky() {
+    fake_camera();
+    let t = common::env();
+    let mut s = NightStats::new();
+    s.add_frame(1600, 9_000_000, false, Some(20.0), None);
+    s.add_frame(1600, 4_000_000, true, Some(20.0), None);
+    s.reminder(Some("n".into()), 1).unwrap().save(&t.state.paths.dark_reminder).unwrap();
+    let body: Value = t.server.get("/api/darks/reminder").await.json();
+    assert_eq!((&body["shutter_us"], &body["aurora"]["shutter_us"]), (&json!(9_000_000), &json!(4_000_000)));
+
+    t.server.post("/api/darks").json(&json!({"count": 1, "iso": 1600, "shutter_us": 9_000_000})).await.assert_status_ok();
+    wait_darks(&t).await;
+    let body: Value = t.server.get("/api/darks/reminder").await.json();
+    assert_eq!((&body["shutter_us"], &body["for_aurora"]), (&json!(4_000_000), &json!(true)));
+
+    t.server.post("/api/darks").json(&json!({"count": 1, "iso": 1600, "shutter_us": 4_000_000})).await.assert_status_ok();
+    wait_darks(&t).await;
+    assert!(!t.state.paths.dark_reminder.exists());
+}
+
+#[tokio::test]
 async fn a_dark_series_gives_a_master_dark_and_a_hot_pixel_map() {
     fake_camera();
     let t = common::env();

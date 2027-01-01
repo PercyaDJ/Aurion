@@ -108,6 +108,7 @@ impl CameraMock {
                 analogue_gain: Some(exposure.iso as f64 / 100.0),
                 digital_gain: Some(1.0),
                 sensor_temp_c: Some(t),
+                retaken: None,
             }),
         }
     }
@@ -126,7 +127,22 @@ impl CameraMock {
                 256 + frame.data[(i * 3 + c) as usize] as u16 * 14
             })
             .collect();
-        crate::core::dng::test_dng_bytes(w, h, &px, &crate::core::dng::DngLayout::default())
+        let exif = Self::exif(frame);
+        let camera = crate::core::dng::DngCamera {
+            make: exif.make,
+            model: exif.model,
+            date_time: exif.date_time,
+            utc_offset: "+01:00".into(),
+            exposure_us: exif.exposure_us,
+            iso: exif.iso,
+            color_matrix: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+            neutral: [1.0; 3],
+            focal_mm: None,
+            pixel_um: None,
+        };
+        let mut dng = Vec::new();
+        crate::core::dng::write_dng(&mut dng, w, h, &px, &crate::core::dng::DngLayout::default(), Some(&camera)).expect("write to memory");
+        dng
     }
 
     /// Captures take their exposure time, like the real sensor.
@@ -146,6 +162,17 @@ impl CameraMock {
         self
     }
 
+    /// What the camera writes in its photos: maker, model, exposure.
+    fn exif(frame: &CaptureFrame) -> crate::core::jpeg::ExifPhoto {
+        crate::core::jpeg::ExifPhoto {
+            make: "ZWO".into(),
+            model: "ZWO ASI294MC".into(),
+            date_time: "2026:01:15 21:00:00".into(),
+            exposure_us: frame.metadata.shutter_us,
+            iso: frame.metadata.iso,
+        }
+    }
+
     /// Turn a 320×240 synthetic frame into a Pi-like capture.
     fn to_pi_capture(&self, mut frame: CaptureFrame, index: usize) -> CaptureFrame {
         use crate::core::jpeg;
@@ -162,7 +189,7 @@ impl CameraMock {
         let _ = index;
         let full_jpeg = crate::core::orchestrator::encode_jpeg(full.as_raw(), MOCK_FULL_W, MOCK_FULL_H).expect("encode");
         let thumb = crate::core::orchestrator::encode_jpeg(&frame.data, frame.width, frame.height).expect("encode");
-        frame.raw_bytes = jpeg::insert_segment(&full_jpeg, &jpeg::build_exif_with_thumbnail(&thumb, true));
+        frame.raw_bytes = jpeg::insert_segment(&full_jpeg, &jpeg::build_exif(&Self::exif(&frame), Some(&thumb)));
         let (rgb, w, h, _) = jpeg::decode_for_analysis(&frame.raw_bytes, 640).expect("decode");
         frame.data = rgb;
         frame.width = w;

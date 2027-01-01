@@ -11,7 +11,9 @@ Pour démarrer, le [README](../README.md) suffit.
 | [GUIDE_PHOTO.md](GUIDE_PHOTO.md) | choisir l'objectif, régler un timelapse, faire des darks |
 | [STUDIO.md](STUDIO.md) | réduire le bruit des RAW sur votre PC |
 | [GUIDE_EXPEDITION.md](GUIDE_EXPEDITION.md) | plusieurs nuits sans toucher à la caméra |
+| [FICHE_TERRAIN.md](FICHE_TERRAIN.md) | dehors, sans connexion |
 | [CAMERA_ZWO.md](CAMERA_ZWO.md) | vous avez une caméra ZWO |
+| [CAMERAS_DE_SECOURS.md](CAMERAS_DE_SECOURS.md) | la ZWO manque ou lâche |
 
 ## Tester sur le matériel
 
@@ -27,6 +29,7 @@ Pour démarrer, le [README](../README.md) suffit.
 |---|---|
 | [DAT.md](DAT.md), [SPECIFICATIONS.md](SPECIFICATIONS.md), [UX.md](UX.md) | architecture, exigences, interface |
 | [TESTS.md](TESTS.md), [AUDIT_CODE.md](AUDIT_CODE.md), [AUDIT_SECURITE.md](AUDIT_SECURITE.md) | tests, qualité, sécurité |
+| [DETECTION.md](DETECTION.md) | comment une aurore est reconnue, mesures et limites |
 | [DEX.md](DEX.md), [DEPLOY_RPI.md](../DEPLOY_RPI.md), [GUIDE_DEVELOPPEMENT.md](GUIDE_DEVELOPPEMENT.md) | exploitation, installation avancée, corrections en voyage |
 | [ENERGIE_ET_FIABILITE.md](ENERGIE_ET_FIABILITE.md) | batterie et coupures de courant |
 | [PLAN_ACTION.md](PLAN_ACTION.md), [AUDIT_AMELIORATIONS.md](AUDIT_AMELIORATIONS.md) | priorités et idées |

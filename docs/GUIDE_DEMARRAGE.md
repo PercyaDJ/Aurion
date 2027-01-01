@@ -46,8 +46,7 @@ Le Pi s'installe tout seul au premier démarrage, il peut redémarrer une fois. 
    **Afficher le QR code du Wi-Fi**.
 4. Une seule fois : **Réglages**, carte **Lieu**, choisissez le site le plus proche, ou **Autre lieu** pour saisir la
    latitude et la longitude (une carte en ligne les donne, avant de partir). Le téléphone ne peut pas donner sa
-   position sur le Wi-Fi Aurion. Avec le lieu, Aurion ne prend pas le ciel du crépuscule pour une aurore, demande une
-   aurore plus forte quand la Lune est levée, et peut faire la nuit **du crépuscule à l'aube** (case à cocher sous la
+   position sur le Wi-Fi Aurion. Avec le lieu, Aurion ne prend pas le ciel du crépuscule pour une aurore et peut faire la nuit **du crépuscule à l'aube** (case à cocher sous la
    plage horaire). L'accueil affiche alors les heures de ciel noir et la Lune du soir.
 
 5. Seulement si votre objectif n'est pas le 2,7 mm de la configuration testée : **Réglages photo**, carte
@@ -89,9 +88,10 @@ la nuit jusqu'à l'heure de fin prévue.
 - **Sur le téléphone** : rallumez, reconnectez-vous au Wi-Fi Aurion. L'accueil affiche la **Dernière nuit**
   (nombre de photos, d'aurores, de RAW) avec trois boutons : **Voir les plus belles**, **Télécharger les RAW**,
   **Tout télécharger**. Dans *Photos*, onglet *Par session*, chaque nuit a ses boutons RAW, JPG et Tout.
-- **Sur l'ordinateur** : accueil, **Éteindre Aurion**, attendez 20 secondes, puis branchez la clé USB sur
-  l'ordinateur : chaque nuit a son dossier dans `sessions/` (sous-dossiers `RAW` et `JPG`, et `aurores.csv`
-  qui liste les images avec aurore, de la plus forte à la plus faible).
+- **Sur l'ordinateur ou l'iPad** : accueil, **Éteindre Aurion**, attendez 20 secondes, puis branchez la clé USB
+  dessus : chaque nuit a son dossier dans `sessions/` (sous-dossiers `RAW` et `JPG`, et `aurores.csv`
+  qui liste les images avec aurore, de la plus forte à la plus faible). Une fois les photos copiées, vous pouvez supprimer les dossiers de `sessions/`.
+  Avant la nuit suivante, regardez sur l'accueil que la place est bien revenue.
 - **En mode *Aurores seulement*** : 45 minutes après la dernière aurore, Aurion repasse en surveillance, puis
   reprend les photos à l'aurore suivante (*Réglages rapides*, *Économie de batterie*). Les 3 images de surveillance d'avant la confirmation sont aussi enregistrées
   (en JPEG), pour garder le début de l'aurore. Le dossier `watch/` contient une petite vignette par minute de
@@ -115,7 +115,7 @@ Rien n'est perdu : photos et réglages (`aurion-reglages.json`) sont sur la clé
 
 ## Plusieurs nuits d'affilée
 
-Cochez **Plusieurs nuits (expédition)** sur l'accueil : chaque soir la nuit démarre seule. Tout est expliqué dans
+Cochez **Départ automatique** sur l'accueil : chaque soir la nuit démarre seule. Tout est expliqué dans
 [GUIDE_EXPEDITION.md](GUIDE_EXPEDITION.md).
 
 ## Menu simple et mode expert

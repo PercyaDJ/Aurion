@@ -86,6 +86,11 @@ fn night_photo_with_its_raw() {
     let px = full.get_pixel(1200, 700).0;
     assert!(px[1] > px[0] + 20 && px[1] > px[2] + 20, "{:?}", px);
 
+    // Same maker and model in both files: photos are sorted by camera name
+    let raw = std::fs::read(c.path("photo.dng")).unwrap();
+    for file in [&jpg, &raw] {
+        assert!(file.windows(4).any(|w| w == b"ZWO\0") && file.windows(12).any(|w| w == b"ZWO ASI585MC"));
+    }
     let mut dng = DngReader::open(&c.path("photo.dng")).unwrap();
     let i = dng.info().clone();
     assert_eq!((i.width, i.height, i.white_level), (3840, 2160, Some(4095)));
@@ -115,17 +120,62 @@ fn square_sensor() {
     assert_eq!((i.width, i.height), (3552, 3552));
 }
 
-/// ASI294MC: larger sensor, 14 bits instead of 12.
+/// ASI294MC: 4/3" sensor, 14 bits. Nothing of the finer converter is lost.
 #[test]
-fn large_14_bit_sensor() {
-    let c = Camera::new(&["grande"]);
-    ok(&c.shoot("--shutter 100000 --gain 8.0 --raw --thumb 320:240:90"));
-    let photo = image::open(c.path("photo.jpg")).unwrap();
-    assert_eq!((photo.width(), photo.height()), (4144, 2822));
-    let i = DngReader::open(&c.path("photo.dng")).unwrap().info().clone();
+fn four_thirds_14_bit_sensor() {
+    let c = Camera::new(&["imx294"]);
+    // ISO 400 is exactly the gain that turns the low noise mode on (ZWO manual: 120)
+    ok(&c.shoot("--shutter 500000 --gain 4.0 --raw --thumb 320:240:90"));
+    let jpg = std::fs::read(c.path("photo.jpg")).unwrap();
+    assert_eq!(image::load_from_memory(&jpg).unwrap().to_rgb8().dimensions(), (4144, 2822));
+    let m = aurion::core::rpicam_metadata::read(&c.path("photo.json"));
+    assert!((m.analogue_gain.unwrap() - 10f64.powf(120.0 / 200.0)).abs() < 1e-3);
+
+    let mut dng = DngReader::open(&c.path("photo.dng")).unwrap();
+    let i = dng.info().clone();
     assert_eq!((i.width, i.height, i.white_level), (4144, 2822, Some(16_383)));
-    let black = i.black_level[0];
-    assert!((black - 800.0).abs() < 12.0, "noir {}", black);
+    assert!((i.black_level[0] - 800.0).abs() < 1.0, "niveau de noir {:?}", i.black_level);
+    let mut row = vec![0; 4144];
+    dng.read_rows(700, 1, &mut row).unwrap();
+    assert!(row.iter().all(|&v| v < 16_384) && row.iter().any(|v| v % 4 != 0), "14 bits utiles");
+    // Compressed without loss (the fake sky has little noise: a real one takes more).
+    // The size announced before the first photo is the uncompressed one: the worst case
+    let size = std::fs::metadata(c.path("photo.dng")).unwrap().len();
+    assert!(size < 4144 * 2822 * 2 * 2 / 3, "{} octets", size);
+
+    // Night (RAW only: half size JPEG) and focus
+    ok(&c.shoot("--shutter 100000 --gain 8.0 --raw --width 1920 --height 1440"));
+    let size = |c: &Camera| image::open(c.path("photo.jpg")).unwrap().to_rgb8().dimensions();
+    assert_eq!(size(&c), (2072, 1411));
+    ok(&c.shoot("--shutter 100000 --gain 16.0 --roi 0.4,0.4,0.2,0.2 --width 812 --height 608"));
+    assert_eq!(size(&c), (824, 564));
+}
+
+/// A black level written too high makes a night of black photos in Lightroom.
+#[test]
+fn the_black_level_is_never_above_the_photo() {
+    let black = |c: &Camera| {
+        let i = DngReader::open(&c.path("photo.dng")).unwrap().info().clone();
+        (i.black_level[0], i.white_level)
+    };
+    // The short exposure says 1000, the night photo is at 800: the photo wins,
+    // and the next ones keep the same value
+    let c = Camera::new(&["imx294", "noir-court"]);
+    for shutter in ["20000", "20000", "500000"] {
+        ok(&c.shoot(&format!("--shutter {shutter} --gain 4.0 --raw")));
+        let (b, white) = black(&c);
+        assert!((798.0..812.0).contains(&b), "{b}");
+        assert_eq!(white, Some(16_383));
+    }
+    // A saturated star comes and goes: same scale for the photo and its black
+    let c = Camera::new(&["imx294"]);
+    for full in [false, true, false] {
+        if full { std::fs::write(c.path("faux").join("sature"), "").unwrap() } else { let _ = std::fs::remove_file(c.path("faux").join("sature")); }
+        ok(&c.shoot("--shutter 1000000 --gain 8.0 --raw"));
+        let (b, white) = black(&c);
+        assert!((b - 800.0).abs() < 4.0, "{b}");
+        assert_eq!(white, Some(16_383));
+    }
 }
 
 #[test]
@@ -233,6 +283,21 @@ async fn exposures_run_while_the_photo_before_is_developed() {
     tokio::time::sleep(Duration::from_millis(600)).await;
     let (r, ..) = shoot(300, 8.0, false, Duration::from_millis(100)).await.unwrap();
     assert_eq!(r["chained"], false, "{}", r);
+
+    // One exposure lost on the USB link: taken again at once, and said
+    assert!(r.get("retaken").is_none(), "{}", r);
+    std::fs::write(c.path("faux/une-perdue"), "").unwrap();
+    let (r, _, text) = shoot(700, 8.0, false, fresh).await.unwrap();
+    assert_eq!(r["retaken"], 1, "{}", r);
+    std::fs::write(c.path("report.json"), text).unwrap();
+    ok(&c.shoot(&format!("--shutter 700000 --gain 8.0 --frame {} --report {}", frame.display(), c.path("report.json").display())));
+    assert_eq!(aurion::core::rpicam_metadata::read(&c.path("photo.json")).retaken, Some(1));
+    // A dead link loses everything until the camera is opened again
+    std::fs::write(c.path("faux/perdue"), "").unwrap();
+    assert!(shoot(300, 8.0, false, fresh).await.unwrap_err().starts_with("asi: exposure failed"));
+    std::fs::remove_file(c.path("faux/perdue")).unwrap();
+    let (r, ..) = shoot(300, 8.0, false, fresh).await.unwrap();
+    assert!(r["chained"] == false && r.get("retaken").is_none(), "new program: {}", r);
 
     // Unplugged, then plugged back in: a new program each time
     std::fs::write(c.path("faux/absente"), "").unwrap();

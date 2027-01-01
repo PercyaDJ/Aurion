@@ -152,6 +152,32 @@ try {
     assert(await page.locator('#darkReminder').isHidden(), 'still hidden after reload');
   });
 
+  await step('accueil : la série de darks des aurores suit la première', async () => {
+    // Simulated answers: no camera on the test machine
+    let shots = 0;
+    const posts = [];
+    await page.route('**/api/darks/reminder', route => route.fulfill({ json: shots < 2
+      ? { ...darkReminder, shutter_us: 9000000, for_aurora: false, aurora: { iso: 1600, shutter_us: 4000000, frames: 40 } }
+      : { ...darkReminder, shutter_us: 4000000, for_aurora: true } }));
+    await page.route('**/api/darks', route => {
+      if (route.request().method() === 'POST') {
+        posts.push(JSON.parse(route.request().postData()).shutter_us);
+        return route.fulfill({ json: {} });
+      }
+      if (posts.length) shots++;
+      const last = posts[posts.length - 1] || 1;
+      return route.fulfill({ json: { done: 10, total: 10, iso: 1600, shutter_us: last, running: shots === 1, error: null, master: { state: 'done' } } });
+    });
+    await page.goto(base + '/index.html');
+    await page.waitForFunction(() => document.getElementById('darkNote').textContent.includes('Une deuxième série suivra seule'));
+    await page.click('#darkReminderBtn');
+    await page.waitForFunction(() => document.getElementById('darkNote').textContent.includes('gardez le bouchon'), null, { timeout: 15000 });
+    await page.waitForTimeout(500);
+    assert(posts.length === 2 && posts[0] === 9000000 && posts[1] === 4000000, JSON.stringify(posts));
+    await page.unroute('**/api/darks');
+    await page.unroute('**/api/darks/reminder');
+  });
+
   await step('accueil : bilan de la nuit, puis vu', async () => {
     await page.goto(base + '/index.html');
     await page.waitForSelector('#nightReport:not([hidden])');
@@ -302,6 +328,19 @@ try {
     await page.waitForSelector('#checks [data-check=sky].ok');
     const sky = await page.textContent('#checks [data-check=sky]');
     assert(sky.includes('Ce soir') && sky.includes('Tromsø') && sky.includes('crépuscule à l\'aube'), sky);
+    // The home screen names the night it will launch, and can change it
+    assert(await page.inputValue('#nightLength') === 'dusk', 'dusk to dawn proposed first');
+    await page.route('**/api/disconnect', route => route.fulfill({ status: 409, body: 'test' }));
+    for (const [choice, twilight] of [['range', false], ['dusk', true]]) {
+      await page.waitForFunction(() => !document.getElementById('startNightBtn').disabled);
+      await page.selectOption('#nightLength', choice);
+      const refused = page.waitForResponse('**/api/disconnect');
+      await page.click('#startNightBtn');
+      await refused;
+      const range = JSON.parse(fs.readFileSync(path.join(configDir, 'aurion.json'), 'utf8')).time_range;
+      assert(!!range.auto_twilight === twilight && range.duration_hours == null, choice + ' ' + JSON.stringify(range));
+    }
+    await page.unroute('**/api/disconnect');
   });
 
   await step('réglages avancés : sauvegarde sans retaper le mot de passe (non-régression)', async () => {
@@ -370,21 +409,30 @@ try {
     assert(!(await page.isChecked('#nauticalStart')), 'nautical start off by default');
     await page.uncheck('#auroraPriority');
     await page.check('#nauticalStart');
+    await page.check('#sunriseEnd');
+    await page.fill('#nightWatts', '5.5');
+    await page.fill('#heatStop', '58');
     await page.evaluate(() => saveSettings());
     await page.waitForSelector('.toast.success');
     let saved = JSON.parse(fs.readFileSync(path.join(configDir, 'aurion.json'), 'utf8'));
+    assert(saved.time_range.sunrise_end === true && saved.power.night_watts === 5.5 && saved.power.battery_wh === 69, JSON.stringify(saved.power));
+    assert(saved.heat.warn_c === 50 && saved.heat.slow_c === 55 && saved.heat.stop_c === 58, JSON.stringify(saved.heat));
     assert(saved.exposure.aurora_priority === false && saved.time_range.nautical_start === true,
       JSON.stringify([saved.exposure, saved.time_range]));
     await page.reload();
     await page.waitForLoadState('networkidle');
-    assert(!(await page.isChecked('#auroraPriority')) && await page.isChecked('#nauticalStart'), 'shown again');
+    assert(!(await page.isChecked('#auroraPriority')) && await page.isChecked('#nauticalStart')
+      && await page.isChecked('#sunriseEnd') && await page.inputValue('#nightWatts') === '5.5' && await page.inputValue('#heatStop') === '58', 'shown again');
     await page.check('#auroraPriority');
     await page.uncheck('#nauticalStart');
+    await page.uncheck('#sunriseEnd');
+    await page.fill('#nightWatts', '7');
+    await page.fill('#heatStop', '60');
     await page.evaluate(() => saveSettings());
     await page.waitForSelector('.toast.success');
     // Default values are not written: same file format as before 1.20.0
     saved = JSON.parse(fs.readFileSync(path.join(configDir, 'aurion.json'), 'utf8'));
-    assert(!('aurora_priority' in saved.exposure) && !('nautical_start' in saved.time_range),
+    assert(!('heat' in saved) && !('aurora_priority' in saved.exposure) && !('nautical_start' in saved.time_range),
       JSON.stringify([saved.exposure, saved.time_range]));
   });
 
@@ -595,6 +643,41 @@ try {
     await page.waitForSelector('#bestContent .gallery-item[data-best]');
     const first = await page.locator('#bestContent .item-info').first().textContent();
     assert(first.includes('score 4.20'), 'strongest first: ' + first);
+  });
+
+  await step('galerie : réduire le bruit combine les RAW et garde les originaux', async () => {
+    // Minimal uncompressed 16-bit DNG: grey sky with noise
+    const dng = (w, h, seed) => {
+      const tags = [[256, 4, w], [257, 4, h], [258, 3, 16], [259, 3, 1], [262, 3, 32803], [273, 4, 256], [277, 3, 1],
+        [278, 4, h], [279, 4, w * h * 2], [33421, 3, 2 | (2 << 16), 2], [33422, 1, 0x02010100, 4], [50714, 3, 256], [50717, 3, 4095]];
+      const b = Buffer.alloc(256 + w * h * 2);
+      b.write('II*\0', 0, 'latin1'); b.writeUInt32LE(8, 4); b.writeUInt16LE(tags.length, 8);
+      tags.forEach(([tag, type, value, count = 1], i) => {
+        const at = 10 + i * 12;
+        b.writeUInt16LE(tag, at); b.writeUInt16LE(type, at + 2); b.writeUInt32LE(count, at + 4); b.writeUInt32LE(value, at + 8);
+      });
+      let r = seed;
+      for (let i = 0; i < w * h; i++) { r = (r * 1103515245 + 12345) % 2147483648; b.writeUInt16LE(330 + (r >> 16) % 40, 256 + i * 2); }
+      return b;
+    };
+    const night = path.join(capture, 'sessions/2027-03-20_21-00');
+    fs.mkdirSync(path.join(night, 'RAW'), { recursive: true });
+    let log = '';
+    for (let i = 0; i < 3; i++) {
+      fs.writeFileSync(path.join(night, 'RAW', `aurora_20270320_2130${i}0_0000${i}_AURORA.dng`), dng(64, 48, i + 1));
+      log += JSON.stringify({ ...JSON.parse(ev(i, 9 - i)), timestamp: `2027-03-20T21:30:${i}0` }) + '\n';
+    }
+    fs.writeFileSync(path.join(night, 'event.jsonl'), log);
+    await page.goto(base + '/gallery.html#best');
+    await page.waitForSelector('#bestContent .gallery-item[data-best]');
+    await page.locator('#bestContent .gallery-item[data-best]').first().click();
+    await page.click('#lightboxClean');
+    await page.waitForFunction(() => document.getElementById('cleanStatus').textContent.startsWith('Bruit réduit : 1 photo(s) sur 1, bruit divisé par 1,'));
+    await page.waitForFunction(() => document.querySelector('#bestContent .item-info').textContent.includes('propre'));
+    if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+    assert(fs.existsSync(path.join(night, 'PROPRE/aurora_20270320_213000_00000_AURORA_PROPRE3.dng')), 'merged file');
+    assert(fs.readdirSync(path.join(night, 'RAW')).length === 3, 'originals kept');
+    fs.rmSync(night, { recursive: true });
   });
 
   await step('galerie : téléchargement RAW / JPG par nuit', async () => {

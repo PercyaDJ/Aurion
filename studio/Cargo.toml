@@ -1,6 +1,6 @@
 [package]
 name = "aurion-studio"
-version = "1.23.0"
+version = "1.22.0"
 edition = "2021"
 description = "Aurion Studio: cleans the RAW photos of an Aurion night, on a PC"
 authors = ["Aurion"]

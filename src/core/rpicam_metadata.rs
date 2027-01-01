@@ -31,6 +31,8 @@ pub struct RpicamMetadata {
     pub analogue_gain: Option<f64>,
     pub digital_gain: Option<f64>,
     pub sensor_temp_c: Option<f64>,
+    /// ZWO cameras: exposures lost on the USB link, then taken again.
+    pub retaken: Option<u32>,
 }
 
 impl RpicamMetadata {
@@ -51,7 +53,8 @@ pub fn parse(text: &str) -> RpicamMetadata {
         };
         if let Some(obj) = obj {
             let num = |k: &str| obj.get(k).and_then(json_number);
-            return build(num("ExposureTime"), num("AnalogueGain"), num("DigitalGain"), num("SensorTemperature"));
+            let m = build(num("ExposureTime"), num("AnalogueGain"), num("DigitalGain"), num("SensorTemperature"));
+            return RpicamMetadata { retaken: num("Retaken").map(|n| n as u32), ..m };
         }
     }
     // Fallback: `"Key": value` lines, the last occurrence wins
@@ -84,6 +87,7 @@ fn build(exp: Option<f64>, ag: Option<f64>, dg: Option<f64>, temp: Option<f64>) 
         digital_gain: dg.filter(|v| *v > 0.0),
         // Outside any physical range: a parsing accident, not a temperature
         sensor_temp_c: temp.filter(|v| (-60.0..=150.0).contains(v)),
+        retaken: None,
     }
 }
 

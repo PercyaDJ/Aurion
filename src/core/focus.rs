@@ -24,15 +24,10 @@ use crate::core::stars::detect_stars_up_to;
 /// Region of the sensor captured in focus mode (`rpicam-still --roi x,y,w,h`,
 /// fractions of the sensor): the central 20 % × 20 %.
 pub const FOCUS_ROI: &str = "0.4,0.4,0.2,0.2";
-/// Output size of the focus shot: 0.2 × 4056 by 0.2 × 3040 sensor pixels,
+/// Output size of the focus shot of the HQ Camera: 0.2 × 4056 by 0.2 × 3040 sensor pixels,
 /// so about one output pixel per sensor pixel (no ISP rescale).
 pub const FOCUS_WIDTH: u32 = 812;
 pub const FOCUS_HEIGHT: u32 = 608;
-/// Sensor mode forced in focus mode (`--mode W:H:bit-depth:packing`):
-/// without it, rpicam-still chooses the sensor mode from the output size
-/// (`RPiCamApp::ConfigureStill`, `Mode::update`) and a small output would
-/// select a binned mode, i.e. half the resolution.
-pub const FOCUS_SENSOR_MODE: &str = "4056:3040:12:P";
 /// Exposure of a focus shot: short, at high gain (stars visible, a shot
 /// every few seconds).
 pub const FOCUS_SHUTTER_US: u64 = 2_000_000;
@@ -145,13 +140,17 @@ pub fn measure(rgb: &[u8], width: u32, height: u32) -> FocusMeasure {
 /// as the `ScalerCrop` control in `core/rpicam_app.cpp`; `--width`,
 /// `--height`; `--mode W:H:bit-depth:packing`). Behaviour of the crop on
 /// the HQ Camera to be validated on the hardware.
-pub fn rpicam_args(output: &str, awb: &str, shutter_us: u64, gain: f64) -> Vec<String> {
-    let w = FOCUS_WIDTH.to_string();
-    let h = FOCUS_HEIGHT.to_string();
+///
+/// The sensor mode is forced: without it, rpicam-still chooses it from the
+/// output size (`RPiCamApp::ConfigureStill`, `Mode::update`) and a small
+/// output would select a binned mode, i.e. half the resolution.
+pub fn rpicam_args(sensor: &crate::camera::Sensor, output: &str, awb: &str, shutter_us: u64, gain: f64) -> Vec<String> {
+    let w = sensor.focus.0.to_string();
+    let h = sensor.focus.1.to_string();
     [
         "--nopreview", "-o", output, "-t", "100",
         "--shutter", &shutter_us.to_string(), "--gain", &format!("{:.1}", gain), "--awb", awb,
-        "--mode", FOCUS_SENSOR_MODE, "--roi", FOCUS_ROI, "--width", &w, "--height", &h,
+        "--mode", &sensor.full_mode(), "--roi", FOCUS_ROI, "--width", &w, "--height", &h,
     ]
     .iter()
     .map(|s| s.to_string())
@@ -218,7 +217,9 @@ mod tests {
 
     #[test]
     fn command_line_of_a_focus_shot() {
-        let a = rpicam_args("/tmp/f.jpg", "daylight", 2_000_000, 16.0).join(" ");
+        let args = |model| rpicam_args(crate::camera::known_sensor(model).unwrap(), "/tmp/f.jpg", "daylight", 2_000_000, 16.0).join(" ");
+        assert!(args("imx283").ends_with("--mode 5472:3648:12:P --roi 0.4,0.4,0.2,0.2 --width 1094 --height 730"));
+        let a = args("imx477");
         assert_eq!(a, "--nopreview -o /tmp/f.jpg -t 100 --shutter 2000000 --gain 16.0 --awb daylight \
                        --mode 4056:3040:12:P --roi 0.4,0.4,0.2,0.2 --width 812 --height 608");
     }

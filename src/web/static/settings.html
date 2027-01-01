@@ -101,12 +101,12 @@
                 <label class="form-label" for="lensFocal">Focale (écrite sur l'objectif)</label>
                 <select class="form-select" id="lensFocal" onchange="updateNpf()">
                     <option value="2.1">2,1 mm</option>
-                    <option value="2.5">2,5 mm (fisheye de la ZWO ASI676MC)</option>
                     <option value="2.7">2,7 mm (objectif M12 de la configuration testée)</option>
                     <option value="3.2">3,2 mm</option>
                     <option value="4">4 mm</option>
                     <option value="6">6 mm (objectif officiel C/CS)</option>
-                    <option value="7.5">7,5 mm (Laowa Micro 4/3)</option>
+                    <option value="3.5">3,5 mm</option>
+                    <option value="7.5">7,5 mm (Laowa, pour la ZWO)</option>
                     <option value="8">8 mm</option>
                     <option value="12">12 mm</option>
                     <option value="other" id="lensOther">Autre (réglage expert)</option>
@@ -213,6 +213,83 @@
                     débranchez puis rebranchez l'alimentation (ou bouton du Raspberry Pi 5). En mode expédition,
                     Aurion ne s'éteint que s'il peut se rallumer seul pour la nuit (Raspberry Pi 5).</span>
             </div>
+            <div class="info-grid">
+                <div class="form-group">
+                    <label class="form-label" for="batteryWh">Énergie de la batterie au froid (Wh)</label>
+                    <input type="number" class="form-input" id="batteryWh" min="5" max="500" step="1" value="69">
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="nightWatts">Consommation moyenne (W)</label>
+                    <input type="number" class="form-input" id="nightWatts" min="1" max="30" step="0.1" value="7">
+                </div>
+            </div>
+            <span class="form-hint">Sert à choisir la fin de la nuit : le Raspberry Pi ne lit pas le niveau d'une
+                batterie externe. Valeurs estimées, à remplacer après une vraie nuit.</span>
+            <div class="info-grid">
+                <div class="form-group">
+                    <label class="form-label" for="heatWarn">Capteur chaud : prévenir (°C)</label>
+                    <input type="number" class="form-input" id="heatWarn" min="30" max="80" step="1" value="50">
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="heatSlow">Une photo par minute (°C)</label>
+                    <input type="number" class="form-input" id="heatSlow" min="30" max="80" step="1" value="55">
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="heatStop">Arrêter la nuit (°C)</label>
+                    <input type="number" class="form-input" id="heatStop" min="30" max="80" step="1" value="60">
+                </div>
+            </div>
+            <span class="form-hint">Protège l'objectif de la chaleur du boîtier fermé. Températures du capteur, juste
+                derrière lui ; valeurs calculées, à ajuster après les essais.</span>
+        </div>
+
+        <!-- Regular timelapse -->
+        <div class="card fade-in" id="timelapse">
+            <div class="card-header">
+                <span class="card-title">Rythme des photos</span>
+            </div>
+            <div class="form-group">
+                <label class="form-label" for="regularSecs">Rythme</label>
+                <select class="form-select" id="regularSecs" onchange="showRegular()">
+                    <option value="">Selon le ciel : rapproché pendant une aurore (conseillé)</option>
+                    <option value="suite">Toujours à la suite</option>
+                    <option value="10">Une photo toutes les 10 s</option>
+                    <option value="12">Une photo toutes les 12 s</option>
+                    <option value="15">Une photo toutes les 15 s</option>
+                    <option value="20">Une photo toutes les 20 s</option>
+                    <option value="30">Une photo toutes les 30 s</option>
+                </select>
+                <span class="form-hint" id="regularHint"></span>
+            </div>
+            <div class="form-group" id="calmGroup">
+                <label class="form-label" for="calmSecs">Sans aurore, une photo toutes les</label>
+                <select class="form-select" id="calmSecs">
+                    <option value="10">10 s</option>
+                    <option value="15">15 s</option>
+                    <option value="20">20 s (conseillé)</option>
+                    <option value="30">30 s</option>
+                    <option value="60">1 minute</option>
+                </select>
+            </div>
+        </div>
+
+        <!-- Long exposure of the landscape -->
+        <div class="card fade-in">
+            <div class="card-header">
+                <span class="card-title">Pose longue du paysage</span>
+            </div>
+            <div class="form-group">
+                <label class="form-label" for="foregroundSecs">Une fois par nuit</label>
+                <select class="form-select" id="foregroundSecs">
+                    <option value="30">30 s</option>
+                    <option value="60">1 minute (conseillé)</option>
+                    <option value="120">2 minutes</option>
+                    <option value="0">Aucune</option>
+                </select>
+                <span class="form-hint">Un premier plan lumineux et propre, à assembler avec les photos du ciel. Prise
+                    seule, sans aurore au-dessus, et rangée à part dans <b>PREMIER_PLAN</b> : elle ne gêne ni la détection
+                    ni les timelapses.</span>
+            </div>
         </div>
 
         <!-- Capture Interval (Run) -->
@@ -226,7 +303,7 @@
                             onclick="event.stopPropagation(); showTooltip(this, '0 = photos à la suite : chaque pose dure le temps choisi par l’exposition automatique, puis la suivante démarre. Une pause espace les photos et économise la clé.')">❓</span></span>
                     <span class="range-value" id="captureIntervalVal">à la suite</span>
                 </div>
-                <input type="range" id="captureInterval" min="0" max="120" step="5" value="0"
+                <input type="range" aria-label="Pause entre deux photos" id="captureInterval" min="0" max="120" step="5" value="0"
                     oninput="updateVal('captureIntervalVal', this.value == 0 ? 'à la suite' : this.value + ' s')">
                 <span class="form-hint">Temps d'attente après chaque photo pendant la capture</span>
             </div>
@@ -236,7 +313,7 @@
         <div class="card fade-in" id="lieu">
             <div class="card-header">
                 <span class="card-title">Lieu <span class="tooltip-icon"
-                        onclick="event.stopPropagation(); showTooltip(this, 'Choisi une fois. Aurion calcule la hauteur du Soleil et de la Lune : pas de fausse alerte au crépuscule, seuils relevés sous la Lune, nuit du crépuscule à l\'aube.')">❓</span></span>
+                        onclick="event.stopPropagation(); showTooltip(this, 'Choisi une fois. Aurion calcule la hauteur du Soleil et de la Lune : pas de fausse alerte au crépuscule, nuit du crépuscule à l\'aube.')">❓</span></span>
             </div>
             <div class="form-group">
                 <label class="form-label" for="placeSelect">Site</label>
@@ -290,6 +367,11 @@
                     Commencer dès le crépuscule nautique (Soleil à -6°) : l'exposition suit la tombée de la nuit et ne
                     se verrouille qu'une fois le Soleil sous -15° (lieu nécessaire)
                 </label>
+                <label class="form-check">
+                    <input type="checkbox" id="sunriseEnd">
+                    Finir selon la batterie : 30 min avant le lever du soleil, ou 30 min après si l'énergie prévue suffit
+                    (avec « Du crépuscule à l'aube »)
+                </label>
             </div>
 
             <div id="timerSection" style="display: none;">
@@ -312,6 +394,12 @@
         <button class="btn btn-primary btn-block" onclick="saveSettings()">
             💾 Sauvegarder
         </button>
+
+        <button class="btn btn-outline btn-block" id="photoDefaultsBtn" style="margin-top:0.75rem;" onclick="photoDefaults()">
+            Revenir aux réglages d'origine
+        </button>
+        <p class="form-hint" style="margin-top:0.5rem;">Pose, ISO, seuils, rythme et format. L'objectif, le lieu, les
+            horaires, la batterie et le Wi-Fi ne changent pas. Seuils de détection : <a href="/settings_advanced.html">Réglages experts</a>.</p>
 
         <div id="saveStatus"
             style="text-align:center; margin-top: 0.75rem; font-size: 0.85rem; color: var(--green); display: none;">
@@ -412,6 +500,16 @@
             updateNpf();
         }
 
+        // Regular timelapse: says the exposure it leaves, and turns the pause off
+        function showRegular() {
+            const n = parseInt(document.getElementById('regularSecs').value) || 0;
+            document.getElementById('calmGroup').hidden = document.getElementById('regularSecs').value !== '';
+            document.getElementById('captureInterval').disabled = n > 0;
+            document.getElementById('regularHint').textContent = n
+                ? `Pose de ${n - 3} s au plus, environ ${Math.round(3600 / n)} photos par heure. La pause ci-dessous ne sert plus.`
+                : 'Dès la première aurore, les photos s\'enchaînent, jusqu\'à 5 minutes après la dernière. Un rythme fixe raccourcit les poses : un peu plus de bruit quand le ciel est noir.';
+        }
+
         function updateVal(id, val) {
             document.getElementById(id).textContent = val;
         }
@@ -480,6 +578,18 @@
                 selectMinutes('idleOff', cfg.power ? cfg.power.idle_off_minutes : 60);
                 document.getElementById('intervalVal').textContent = cfg.capture.watch_interval_secs + 's';
 
+                const regular = document.getElementById('regularSecs');
+                const rv = cfg.capture.regular_secs ? String(cfg.capture.regular_secs) : cfg.capture.calm_secs === 0 ? 'suite' : '';
+                const calm = document.getElementById('calmSecs'), cv = String(cfg.capture.calm_secs || 20);
+                if (![...calm.options].some(o => o.value === cv)) calm.add(new Option(`${cv} s`, cv));
+                calm.value = cv;
+                const fg = document.getElementById('foregroundSecs'), fv = String(cfg.capture.foreground_secs ?? 60);
+                if (![...fg.options].some(o => o.value === fv)) fg.add(new Option(`${fv} s`, fv));
+                fg.value = fv;
+                if (![...regular.options].some(o => o.value === rv)) regular.add(new Option(`Une photo toutes les ${rv} s`, rv));
+                regular.value = rv;
+                showRegular();
+
                 // Capture interval (timelapse)
                 if (cfg.capture.capture_interval_secs != null) {
                     const p = cfg.capture.capture_interval_secs;
@@ -491,6 +601,13 @@
                 document.getElementById('timeEnd').value = cfg.time_range.end.substring(0, 5);
                 document.getElementById('autoTwilight').checked = !!cfg.time_range.auto_twilight;
                 document.getElementById('nauticalStart').checked = !!cfg.time_range.nautical_start;
+                document.getElementById('sunriseEnd').checked = !!cfg.time_range.sunrise_end;
+                document.getElementById('batteryWh').value = cfg.power && cfg.power.battery_wh || 69;
+                document.getElementById('nightWatts').value = cfg.power && cfg.power.night_watts || 7;
+                const heat = cfg.heat || {};
+                document.getElementById('heatWarn').value = heat.warn_c || 50;
+                document.getElementById('heatSlow').value = heat.slow_c || 55;
+                document.getElementById('heatStop').value = heat.stop_c || 60;
                 // Written only when off (default on)
                 document.getElementById('auroraPriority').checked = cfg.exposure.aurora_priority !== false;
                 document.getElementById('auroraPriorityHint').dataset.locked = cfg.exposure.lock_in_run ? '1' : '';
@@ -524,6 +641,17 @@
             sel.value = String(minutes);
         }
 
+        async function photoDefaults() {
+            if (!confirm("Remettre les réglages photo d'origine ?")) return;
+            try {
+                await apiFetch('/api/config/photo-defaults', { method: 'POST' });
+                await loadConfig();
+                showToast("Réglages photo d'origine remis", 'success');
+            } catch (e) {
+                showToast(e.message, 'error');
+            }
+        }
+
         async function saveSettings() {
             try {
                 const res = await fetch('/api/config');
@@ -537,13 +665,27 @@
                 cfg.capture.focal_length_mm = lensFocal();
                 cfg.capture.aperture = lensAperture();
                 cfg.detection.watch_again_minutes = parseInt(document.getElementById('watchAgain').value);
-                cfg.power = { idle_off_minutes: parseInt(document.getElementById('idleOff').value) };
+                cfg.power = {
+                    idle_off_minutes: parseInt(document.getElementById('idleOff').value),
+                    battery_wh: parseFloat(document.getElementById('batteryWh').value) || 69,
+                    night_watts: parseFloat(document.getElementById('nightWatts').value) || 7,
+                };
+                cfg.heat = {
+                    warn_c: parseFloat(document.getElementById('heatWarn').value) || 50,
+                    slow_c: parseFloat(document.getElementById('heatSlow').value) || 55,
+                    stop_c: parseFloat(document.getElementById('heatStop').value) || 60,
+                };
                 cfg.capture.watch_interval_secs = parseInt(document.getElementById('watchInterval').value);
                 cfg.capture.capture_interval_secs = parseInt(document.getElementById('captureInterval').value);
+                const rs = document.getElementById('regularSecs').value;
+                cfg.capture.regular_secs = parseInt(rs) || null;
+                cfg.capture.foreground_secs = parseInt(document.getElementById('foregroundSecs').value);
+                cfg.capture.calm_secs = rs === 'suite' ? 0 : parseInt(document.getElementById('calmSecs').value);
                 cfg.time_range.start = document.getElementById('timeStart').value + ':00';
                 cfg.time_range.end = document.getElementById('timeEnd').value + ':00';
                 cfg.time_range.auto_twilight = document.getElementById('autoTwilight').checked;
                 cfg.time_range.nautical_start = document.getElementById('nauticalStart').checked;
+                cfg.time_range.sunrise_end = document.getElementById('sunriseEnd').checked;
                 cfg.exposure.aurora_priority = document.getElementById('auroraPriority').checked;
                 cfg.location = readPlace();
 

@@ -545,3 +545,36 @@ async fn battery_settings_are_checked_and_old_files_keep_their_format() {
     let c = t.state.config.read().await.clone();
     assert_eq!((c.power.idle_off_minutes, c.detection.watch_again_minutes), (0, 90));
 }
+
+#[tokio::test]
+async fn an_empty_key_is_judged_on_the_pace_of_the_last_night() {
+    let t = common::env();
+    let usb = |pf: &Value| pf["checks"].as_array().unwrap().iter().find(|c| c["id"] == "usb").unwrap().clone();
+    let format = t.state.config.read().await.capture.output_format;
+    aurion::core::night_report::NightPace { bytes_per_hour: 1e15, format }.save(&t.state.paths.night_pace).unwrap();
+    let c = usb(&t.server.get("/api/preflight").await.json());
+    assert_eq!(c["level"], "warn", "{}", c);
+    assert!(c["title"].as_str().unwrap().contains("Place limitée") && c["detail"].as_str().unwrap().contains("l'autre clé"), "{}", c);
+}
+
+#[tokio::test]
+async fn photo_settings_go_back_to_the_first_day_and_the_rest_stays() {
+    let t = common::env();
+    let mut cfg: serde_json::Value = t.server.get("/api/config").await.json();
+    cfg["exposure"]["iso_max"] = 800.into();
+    cfg["detection"]["luminosity_threshold"] = 77.0.into();
+    cfg["capture"]["calm_secs"] = 60.into();
+    cfg["capture"]["foreground_secs"] = 0.into();
+    cfg["capture"]["focal_length_mm"] = 7.5.into();
+    cfg["capture"]["orientation"] = "debout_droite".into();
+    cfg["location"] = serde_json::json!({ "name": "", "latitude": 69.4, "longitude": 17.9 });
+    t.server.post("/api/config").json(&cfg).await.assert_status_ok();
+    t.server.post("/api/config/photo-defaults").await.assert_status_ok();
+    let back: serde_json::Value = t.server.get("/api/config").await.json();
+    let factory = serde_json::to_value(aurion::core::config::AppConfig::default()).unwrap();
+    assert_eq!(back["exposure"], factory["exposure"]);
+    assert_eq!(back["detection"], factory["detection"]);
+    assert!(back["capture"].get("calm_secs").is_none() && back["capture"].get("foreground_secs").is_none());
+    assert_eq!((back["capture"]["focal_length_mm"].as_f64(), back["capture"]["orientation"].as_str()), (Some(7.5), Some("debout_droite")));
+    assert_eq!(back["location"]["latitude"], 69.4);
+}

@@ -4,6 +4,8 @@
 //! sessions/2026-01-15_21-00/
 //!     JPG/aurora_20260115_213000_00000.jpg
 //!     RAW/aurora_20260115_213000_00000.dng
+//!     PROPRE/aurora_20260115_213000_00000_PROPRE9.dng   (several photos merged, on demand)
+//!     PREMIER_PLAN/premier_plan_20260115_231500.dng (.jpg)   (one long exposure of the landscape)
 //!     thumbs/aurora_20260115_213000_00000.jpg
 //!     watch/watch_20260115_213000.jpg   (watch thumbnails, 1.18)
 //!     event.jsonl  session.log  aurores.csv  labels.csv
@@ -25,6 +27,19 @@ pub const SESSIONS_DIR: &str = "sessions";
 pub const JPG_DIR: &str = "JPG";
 pub const RAW_DIR: &str = "RAW";
 pub const THUMBS_DIR: &str = "thumbs";
+/// Less noisy RAW merged from several photos (`core::raw_merge`). Apart from
+/// `RAW/`, which stays the exact sequence of the night (Siril, timelapse).
+pub const CLEAN_DIR: &str = "PROPRE";
+/// In the name of these files, followed by the number of photos.
+pub const CLEAN_TAG: &str = "_PROPRE";
+/// The long exposure of the landscape, one per night (`core::foreground`).
+/// Apart from the others: it belongs to no sequence.
+pub const FOREGROUND_DIR: &str = "PREMIER_PLAN";
+pub const FOREGROUND_PREFIX: &str = "premier_plan_";
+/// Same, made on a computer the day after, with the remaining noise removed
+/// (`cli::denoise_photos`). Never on the camera.
+pub const COMPUTER_DIR: &str = "DEBRUITE";
+pub const COMPUTER_TAG: &str = "_DEBRUITE";
 /// Analysis thumbnails of the watch frames (data set), one per minute.
 pub const WATCH_DIR: &str = "watch";
 /// Labels given in the gallery (data set).
@@ -56,6 +71,14 @@ impl NightLayout {
         }
     }
 
+    /// Relative path of the long exposure of the landscape.
+    pub fn foreground(&self, filename: &str) -> String {
+        match &self.dir {
+            Some(d) => format!("{}/{}/{}", d, FOREGROUND_DIR, filename),
+            None => format!("{}/{}", FOREGROUND_DIR, filename),
+        }
+    }
+
     /// Relative path of a watch thumbnail.
     pub fn watch(&self, filename: &str) -> String {
         match &self.dir {
@@ -70,6 +93,17 @@ impl NightLayout {
             Some(d) => format!("{}/{}/{}", d, THUMBS_DIR, filename),
             None => format!("{}/{}", THUMBS_DIR, filename),
         }
+    }
+}
+
+/// Folder of an image inside its night.
+pub fn image_dir(name: &str) -> &'static str {
+    if name.contains(CLEAN_TAG) {
+        CLEAN_DIR
+    } else if is_raw(name) {
+        RAW_DIR
+    } else {
+        JPG_DIR
     }
 }
 
@@ -114,7 +148,7 @@ pub fn max_frame_number(night_dir: &Path) -> Option<u64> {
 /// temporary name first). Returns how many were removed.
 pub fn remove_partial_files(dir: &Path) -> usize {
     let mut removed = 0;
-    for d in [dir.to_path_buf(), dir.join(JPG_DIR), dir.join(RAW_DIR), dir.join(THUMBS_DIR)] {
+    for d in [dir.to_path_buf(), dir.join(JPG_DIR), dir.join(RAW_DIR), dir.join(CLEAN_DIR), dir.join(THUMBS_DIR)] {
         for name in file_names(&d) {
             if name.starts_with('.') && name.ends_with(".part") && std::fs::remove_file(d.join(&name)).is_ok() {
                 removed += 1;

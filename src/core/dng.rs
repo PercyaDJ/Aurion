@@ -18,9 +18,13 @@
 //! walks IFD0, its chain and its SubIFDs, takes the first CFA image, accepts
 //! any numeric TIFF type for every tag, either byte order, and reads rows on
 //! demand with `seek` ([`DngReader::read_rows`]): a 24 MB file is never
-//! loaded at once. Compressed, tiled or packed images are refused with a
-//! clear error (the Pi 5 compressed raw format is decompressed by
-//! rpicam-apps before it writes the DNG).
+//! loaded at once. Packed images, and compressions other than the one below,
+//! are refused with a clear error (the Pi 5 compressed raw format is
+//! decompressed by rpicam-apps before it writes the DNG).
+//!
+//! The DNG of the USB cameras are compressed without loss ([`ljpeg`]), in
+//! tiles as wide as the image: LibRaw only decodes the first strip of a
+//! compressed image cut in strips.
 //!
 //! To be validated on the hardware: a real DNG from the HQ camera on a Pi 4
 //! and on a Pi 5 (the self-test reads it, see `web::selftest`).
@@ -28,6 +32,8 @@
 use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom, Write};
 use std::path::Path;
+
+use crate::core::ljpeg;
 
 /// TIFF/EP `PhotometricInterpretation` for colour filter array data.
 pub const PHOTOMETRIC_CFA: u32 = 32803;
@@ -49,7 +55,16 @@ const TAG_ORIENTATION: u16 = 274;
 const TAG_SOFTWARE: u16 = 305;
 const TAG_DATE_TIME: u16 = 306;
 const TAG_EXPOSURE_TIME: u16 = 33434;
+const TAG_EXIF_IFD: u16 = 34665;
+const TAG_EXIF_VERSION: u16 = 36864;
+const TAG_DATE_TIME_ORIGINAL: u16 = 36867;
+const TAG_OFFSET_TIME: u16 = 36880;
+const TAG_OFFSET_TIME_ORIGINAL: u16 = 36881;
 const TAG_ISO: u16 = 34855;
+const TAG_FOCAL_LENGTH: u16 = 37386;
+const TAG_FOCAL_PLANE_X_RESOLUTION: u16 = 41486;
+const TAG_FOCAL_PLANE_Y_RESOLUTION: u16 = 41487;
+const TAG_FOCAL_PLANE_UNIT: u16 = 41488;
 const TAG_DNG_VERSION: u16 = 50706;
 const TAG_DNG_BACKWARD_VERSION: u16 = 50707;
 const TAG_UNIQUE_CAMERA_MODEL: u16 = 50708;
@@ -57,12 +72,21 @@ const TAG_COLOR_MATRIX_1: u16 = 50721;
 const TAG_AS_SHOT_NEUTRAL: u16 = 50728;
 const TAG_CALIBRATION_ILLUMINANT_1: u16 = 50778;
 const TAG_TILE_WIDTH: u16 = 322;
+const TAG_TILE_LENGTH: u16 = 323;
+const TAG_TILE_OFFSETS: u16 = 324;
+const TAG_TILE_BYTE_COUNTS: u16 = 325;
 const TAG_SUB_IFDS: u16 = 330;
 const TAG_CFA_REPEAT_PATTERN_DIM: u16 = 33421;
 const TAG_CFA_PATTERN: u16 = 33422;
 const TAG_BLACK_LEVEL_REPEAT_DIM: u16 = 50713;
 const TAG_BLACK_LEVEL: u16 = 50714;
 const TAG_WHITE_LEVEL: u16 = 50717;
+
+/// Lossless JPEG.
+const COMPRESSION_JPEG: u32 = 7;
+/// Rows of a compressed tile (a multiple of 16): 12 tiles for 2822 rows, so
+/// little to decode again for a small area.
+const TILE_ROWS: u32 = 256;
 
 /// Upper bounds against corrupt files (a 4056×3040 frame needs far less).
 const MAX_IFDS: usize = 32;
@@ -99,6 +123,8 @@ pub struct DngInfo {
     pub cfa_pattern: Vec<u8>,
     pub cfa_repeat: (u16, u16),
     little_endian: bool,
+    /// Lossless JPEG tiles: "strip" below then means tile.
+    compressed: bool,
     rows_per_strip: u32,
     strip_offsets: Vec<u64>,
     strip_byte_counts: Vec<u64>,
@@ -131,6 +157,31 @@ impl DngInfo {
         }
     }
 
+    /// Overwrite whole rows from `y0` in a copy of this DNG (`rows × width`
+    /// samples), at the place where [`DngReader::read_rows`] reads them. Not
+    /// for a compressed DNG: see [`copy_editable`].
+    pub fn write_rows<W: Write + Seek>(&self, out: &mut W, y0: u32, pixels: &[u16]) -> std::io::Result<()> {
+        if self.compressed {
+            return Err(std::io::Error::other("DNG compressé : lignes non modifiables sur place"));
+        }
+        let mut buf = Vec::with_capacity(self.row_bytes() as usize);
+        for (r, row) in pixels.chunks_exact(self.width as usize).enumerate() {
+            let y = y0 + r as u32;
+            let start = self.strip_offsets[(y / self.rows_per_strip) as usize];
+            buf.clear();
+            for &v in row {
+                match (self.bits_per_sample, self.little_endian) {
+                    (8, _) => buf.push(v.min(255) as u8),
+                    (_, true) => buf.extend_from_slice(&v.to_le_bytes()),
+                    (_, false) => buf.extend_from_slice(&v.to_be_bytes()),
+                }
+            }
+            out.seek(SeekFrom::Start(start + (y % self.rows_per_strip) as u64 * self.row_bytes()))?;
+            out.write_all(&buf)?;
+        }
+        Ok(())
+    }
+
     fn row_bytes(&self) -> u64 {
         self.width as u64 * (self.bits_per_sample as u64 / 8)
     }
@@ -141,6 +192,8 @@ pub struct DngReader<R> {
     reader: R,
     info: DngInfo,
     row_buf: Vec<u8>,
+    /// Last tile decompressed.
+    tile: Option<(usize, Vec<u16>)>,
 }
 
 impl DngReader<BufReader<File>> {
@@ -154,7 +207,7 @@ impl<R: Read + Seek> DngReader<R> {
     pub fn new(mut reader: R) -> Result<Self, DngError> {
         let info = parse_structure(&mut reader)?;
         let row_buf = vec![0; info.row_bytes() as usize];
-        Ok(Self { reader, info, row_buf })
+        Ok(Self { reader, info, row_buf, tile: None })
     }
 
     pub fn info(&self) -> &DngInfo {
@@ -169,6 +222,15 @@ impl<R: Read + Seek> DngReader<R> {
         }
         if out.len() < rows as usize * w {
             return Err(invalid("tampon trop petit"));
+        }
+        if self.info.compressed {
+            for r in 0..rows {
+                let y = y0 + r;
+                let from = (y % self.info.rows_per_strip) as usize * w;
+                let tile = self.tile((y / self.info.rows_per_strip) as usize)?;
+                out[r as usize * w..(r as usize + 1) * w].copy_from_slice(&tile[from..from + w]);
+            }
+            return Ok(());
         }
         let row_bytes = self.info.row_bytes();
         let rps = self.info.rows_per_strip;
@@ -196,6 +258,24 @@ impl<R: Read + Seek> DngReader<R> {
             }
         }
         Ok(())
+    }
+}
+
+impl<R: Read + Seek> DngReader<R> {
+    fn tile(&mut self, index: usize) -> Result<&[u16], DngError> {
+        if self.tile.as_ref().is_none_or(|t| t.0 != index) {
+            let (w, rows) = (self.info.width as usize, self.info.rows_per_strip as usize);
+            let count = self.info.strip_byte_counts[index];
+            // No difference takes more than 32 bits
+            if count > (w * rows * 4 + 1024) as u64 {
+                return Err(invalid(format!("tuile {} de {} octets", index, count)));
+            }
+            let mut data = vec![0; count as usize];
+            self.reader.seek(SeekFrom::Start(self.info.strip_offsets[index]))?;
+            self.reader.read_exact(&mut data)?;
+            self.tile = Some((index, ljpeg::decode(&data, w, rows)?));
+        }
+        Ok(&self.tile.as_ref().expect("just decoded").1)
     }
 }
 
@@ -365,10 +445,13 @@ fn cfa_info(ifd: &Ifd, little_endian: bool) -> Result<DngInfo, DngError> {
         return Err(DngError::Unsupported(format!("{} bits par échantillon (8 ou 16 attendus)", bits)));
     }
     let compression = ifd.first(TAG_COMPRESSION).unwrap_or(1.0) as u32;
-    if compression != 1 {
+    let compressed = compression == COMPRESSION_JPEG && bits == 16;
+    if compression != 1 && !compressed {
         return Err(DngError::Unsupported(format!("compression {}", compression)));
     }
-    if ifd.get(TAG_TILE_WIDTH).is_some() {
+    // Only the tiles written here: as wide as the image
+    let tile_width = ifd.first(TAG_TILE_WIDTH).map(|v| v as u32);
+    if tile_width.is_some_and(|t| t != width) || (compressed && tile_width.is_none()) {
         return Err(DngError::Unsupported("image en tuiles".into()));
     }
     let spp = ifd.first(TAG_SAMPLES_PER_PIXEL).unwrap_or(1.0) as u32;
@@ -377,9 +460,15 @@ fn cfa_info(ifd: &Ifd, little_endian: bool) -> Result<DngInfo, DngError> {
         return Err(DngError::Unsupported(format!("{} échantillons par pixel, configuration {}", spp, planar)));
     }
     let to_u64 = |v: &[f64]| v.iter().map(|&x| x as u64).collect::<Vec<_>>();
-    let strip_offsets = to_u64(ifd.get(TAG_STRIP_OFFSETS).ok_or_else(|| invalid("StripOffsets absent"))?);
-    let strip_byte_counts = to_u64(ifd.get(TAG_STRIP_BYTE_COUNTS).ok_or_else(|| invalid("StripByteCounts absent"))?);
-    let rows_per_strip = (ifd.first(TAG_ROWS_PER_STRIP).unwrap_or(height as f64).min(height as f64) as u32).max(1);
+    let (offsets, counts) =
+        if tile_width.is_some() { (TAG_TILE_OFFSETS, TAG_TILE_BYTE_COUNTS) } else { (TAG_STRIP_OFFSETS, TAG_STRIP_BYTE_COUNTS) };
+    let strip_offsets = to_u64(ifd.get(offsets).ok_or_else(|| invalid("StripOffsets absent"))?);
+    let strip_byte_counts = to_u64(ifd.get(counts).ok_or_else(|| invalid("StripByteCounts absent"))?);
+    let rows_per_strip = if tile_width.is_some() {
+        dim(TAG_TILE_LENGTH, "TileLength")?
+    } else {
+        (ifd.first(TAG_ROWS_PER_STRIP).unwrap_or(height as f64).min(height as f64) as u32).max(1)
+    };
     let strips = height.div_ceil(rows_per_strip) as usize;
     if strip_offsets.len() < strips || strip_byte_counts.len() < strips {
         return Err(invalid(format!("{} bandes attendues, {} décrites", strips, strip_offsets.len())));
@@ -397,6 +486,7 @@ fn cfa_info(ifd: &Ifd, little_endian: bool) -> Result<DngInfo, DngError> {
         cfa_pattern,
         cfa_repeat,
         little_endian,
+        compressed,
         rows_per_strip,
         strip_offsets,
         strip_byte_counts,
@@ -410,8 +500,13 @@ fn cfa_info(ifd: &Ifd, little_endian: bool) -> Result<DngInfo, DngError> {
 pub struct DngCamera {
     pub make: String,
     pub model: String,
+    /// Focal length of the lens and size of a pixel, when known.
+    pub focal_mm: Option<f64>,
+    pub pixel_um: Option<f64>,
     /// `YYYY:MM:DD HH:MM:SS`, local time.
     pub date_time: String,
+    /// Offset of that time from UTC, `+01:00`.
+    pub utc_offset: String,
     pub exposure_us: u64,
     pub iso: u32,
     /// XYZ (D65) to camera colours.
@@ -429,12 +524,14 @@ pub struct DngLayout {
     pub white_level: u32,
     pub rows_per_strip: u32,
     pub big_endian: bool,
+    /// Lossless compression (`rows_per_strip` is then not used).
+    pub compressed: bool,
 }
 
 impl Default for DngLayout {
     fn default() -> Self {
         // Values of a 12-bit HQ camera frame: black 4096/65536 × 4096 = 256
-        Self { cfa_pattern: [0, 1, 1, 2], black_level: [256.0; 4], white_level: 4095, rows_per_strip: 1, big_endian: false }
+        Self { cfa_pattern: [0, 1, 1, 2], black_level: [256.0; 4], white_level: 4095, rows_per_strip: 1, big_endian: false, compressed: false }
     }
 }
 
@@ -460,22 +557,30 @@ pub fn write_dng<W: Write>(
     let p32 = |v: u32| if be { v.to_be_bytes() } else { v.to_le_bytes() };
 
     let (tw, th) = ((width / 16).max(1), (height / 16).max(1));
-    let rps = opt.rows_per_strip.clamp(1, height);
+    // Tiles must be a multiple of 16 wide (TIFF)
+    let tiles = (opt.compressed && width.is_multiple_of(16)).then(|| compress_tiles(pixels, width as usize));
+    let rps = if tiles.is_some() { TILE_ROWS } else { opt.rows_per_strip.clamp(1, height) };
     let strips = height.div_ceil(rps);
 
-    // File: header | thumbnail pixels | raw pixels | IFD0 | raw IFD | extra values
-    let thumb_off = 8u32;
+    // File: header | IFD0 | raw IFD | Exif IFD | extra values | thumbnail
+    // pixels | raw pixels. Everything that describes the photo comes first:
+    // a web page can read it without the whole file.
     let thumb_len = tw * th * 3;
+    let raw_len = tiles.as_ref().map_or(width * height * 2, |t| t.iter().map(|t| t.len() as u32).sum());
+    let ifd_len = |entries: u32| 2 + entries * 12 + 4;
+    let ifd0_entries = if camera.is_some() { 25u32 } else { 11 };
+    let raw_entries = if tiles.is_some() { 16u32 } else { 15 };
+    let exif_entries = camera.map_or(0u32, |c| 6 + c.focal_mm.is_some() as u32 + 3 * c.pixel_um.is_some() as u32);
+    let ifd0_off = 8u32;
+    let raw_ifd_off = ifd0_off + ifd_len(ifd0_entries);
+    let exif_off = raw_ifd_off + ifd_len(raw_entries);
+    let extra_base = exif_off + if camera.is_some() { ifd_len(exif_entries) } else { 0 };
+    // Room for the values: two tables of 4 bytes per strip, and the rest
+    // (texts, colours, levels) far under 1 KB
+    let text_len = camera.map_or(0, |c| c.make.len() + 2 * c.model.len()) as u32;
+    let thumb_off = extra_base + strips * 8 + 1024 + text_len.next_multiple_of(2);
     let raw_off = thumb_off + thumb_len;
-    let raw_len = width * height * 2;
-    let ifd0_entries = if camera.is_some() { 24u32 } else { 11 };
-    let ifd0_off = raw_off + raw_len;
-    let ifd0_len = 2 + ifd0_entries * 12 + 4;
-    let raw_entries = 15u32;
-    let raw_ifd_off = ifd0_off + ifd0_len;
-    let raw_ifd_len = 2 + raw_entries * 12 + 4;
     let mut extra: Vec<u8> = Vec::new();
-    let extra_base = raw_ifd_off + raw_ifd_len;
 
     // (tag, type, count, inline bytes or bytes stored after the IFDs)
     type Field = (u16, u16, u32, Vec<u8>);
@@ -514,12 +619,16 @@ pub fn write_dng<W: Write>(
         (TAG_STRIP_BYTE_COUNTS, 4, 1, long(thumb_len)),
         (TAG_SUB_IFDS, 4, 1, long(raw_ifd_off)),
     ];
-    let offsets: Vec<u32> = (0..strips).map(|s| raw_off + s * rps * width * 2).collect();
-    let counts: Vec<u32> = (0..strips).map(|s| (rps.min(height - s * rps)) * width * 2).collect();
+    let counts: Vec<u32> = match &tiles {
+        Some(t) => t.iter().map(|t| t.len() as u32).collect(),
+        None => (0..strips).map(|s| (rps.min(height - s * rps)) * width * 2).collect(),
+    };
+    let offsets: Vec<u32> = counts.iter().scan(raw_off, |at, n| { let o = *at; *at += n; Some(o) }).collect();
     let rational = |v: f64| {
         let (n, d) = ((v * 1000.0).round() as u32, 1000u32);
         [p32(n), p32(d)].concat()
     };
+    let mut exif: Vec<Field> = Vec::new();
     if let Some(c) = camera {
         let ascii = |t: &str| {
             let mut v: Vec<u8> = t.bytes().filter(|b| (32..127).contains(b)).collect();
@@ -527,6 +636,27 @@ pub fn write_dng<W: Write>(
             v
         };
         let text = |tag: u16, t: &str| -> Field { let v = ascii(t); (tag, 2, v.len() as u32, v) };
+        let exposure: Field = (TAG_EXPOSURE_TIME, 5, 1, [p32(c.exposure_us.min(u32::MAX as u64) as u32), p32(1_000_000)].concat());
+        let iso: Field = (TAG_ISO, 3, 1, short(c.iso.min(65_535) as u16));
+        exif.extend([
+            exposure.clone(),
+            iso.clone(),
+            (TAG_EXIF_VERSION, 7, 4, b"0231".to_vec()),
+            text(TAG_DATE_TIME_ORIGINAL, &c.date_time),
+            text(TAG_OFFSET_TIME, &c.utc_offset),
+            text(TAG_OFFSET_TIME_ORIGINAL, &c.utc_offset),
+        ]);
+        if let Some(mm) = c.focal_mm {
+            exif.push((TAG_FOCAL_LENGTH, 5, 1, rational(mm)));
+        }
+        if let Some(um) = c.pixel_um {
+            // Pixels per centimetre
+            exif.extend([
+                (TAG_FOCAL_PLANE_X_RESOLUTION, 5, 1, rational(10_000.0 / um)),
+                (TAG_FOCAL_PLANE_Y_RESOLUTION, 5, 1, rational(10_000.0 / um)),
+                (TAG_FOCAL_PLANE_UNIT, 3, 1, short(3)),
+            ]);
+        }
         let signed = |v: f64| [p32((v * 10_000.0).round() as i32 as u32), p32(10_000)].concat();
         ifd0.extend([
             text(TAG_MAKE, &c.make),
@@ -534,8 +664,9 @@ pub fn write_dng<W: Write>(
             (TAG_ORIENTATION, 3, 1, short(1)),
             text(TAG_SOFTWARE, &format!("Aurion {}", crate::VERSION)),
             text(TAG_DATE_TIME, &c.date_time),
-            (TAG_EXPOSURE_TIME, 5, 1, [p32(c.exposure_us.min(u32::MAX as u64) as u32), p32(1_000_000)].concat()),
-            (TAG_ISO, 3, 1, short(c.iso.min(65_535) as u16)),
+            exposure,
+            iso,
+            (TAG_EXIF_IFD, 4, 1, long(exif_off)),
             (TAG_DNG_VERSION, 1, 4, vec![1, 4, 0, 0]),
             (TAG_DNG_BACKWARD_VERSION, 1, 4, vec![1, 1, 0, 0]),
             text(TAG_UNIQUE_CAMERA_MODEL, &c.model),
@@ -545,7 +676,7 @@ pub fn write_dng<W: Write>(
         ]);
         ifd0.sort_by_key(|f| f.0); // TIFF: tags in ascending order
     }
-    let raw: Vec<Field> = vec![
+    let mut raw: Vec<Field> = vec![
         (TAG_NEW_SUBFILE_TYPE, 4, 1, long(0)),
         (TAG_WIDTH, 4, 1, long(width)),
         (TAG_HEIGHT, 4, 1, long(height)),
@@ -562,21 +693,43 @@ pub fn write_dng<W: Write>(
         (TAG_BLACK_LEVEL, 5, 4, opt.black_level.iter().flat_map(|&b| rational(b)).collect()),
         (TAG_WHITE_LEVEL, 4, 1, long(opt.white_level)),
     ];
+    if tiles.is_some() {
+        raw.retain(|f| ![TAG_COMPRESSION, TAG_STRIP_OFFSETS, TAG_ROWS_PER_STRIP, TAG_STRIP_BYTE_COUNTS].contains(&f.0));
+        raw.extend([
+            (TAG_COMPRESSION, 3, 1, short(COMPRESSION_JPEG as u16)),
+            (TAG_TILE_WIDTH, 4, 1, long(width)),
+            (TAG_TILE_LENGTH, 4, 1, long(rps)),
+            (TAG_TILE_OFFSETS, 4, strips, longs(&offsets)),
+            (TAG_TILE_BYTE_COUNTS, 4, strips, longs(&counts)),
+        ]);
+        raw.sort_by_key(|f| f.0);
+    }
     debug_assert_eq!(ifd0.len() as u32, ifd0_entries);
     debug_assert_eq!(raw.len() as u32, raw_entries);
+    debug_assert_eq!(exif.len() as u32, exif_entries);
 
     let mut ifd_bytes = Vec::new();
-    for (fields, next) in [(ifd0, 0u32), (raw, 0u32)] {
+    for fields in [ifd0, raw, exif] {
+        if fields.is_empty() {
+            continue;
+        }
         ifd_bytes.extend_from_slice(&p16(fields.len() as u16));
         for f in fields {
             let e = place(&mut extra, f);
             ifd_bytes.extend_from_slice(&e);
         }
-        ifd_bytes.extend_from_slice(&p32(next));
+        ifd_bytes.extend_from_slice(&p32(0)); // no next directory
     }
 
     out.write_all(if be { b"MM\0*" } else { b"II*\0" })?;
     out.write_all(&p32(ifd0_off))?;
+    out.write_all(&ifd_bytes)?;
+    let room = (thumb_off - extra_base) as usize;
+    if extra.len() > room {
+        return Err(std::io::Error::other("DNG : description trop longue"));
+    }
+    extra.resize(room, 0);
+    out.write_all(&extra)?;
     // Greyscale thumbnail, like rpicam-apps
     let mut thumb = Vec::with_capacity(thumb_len as usize);
     for y in 0..th {
@@ -587,14 +740,170 @@ pub fn write_dng<W: Write>(
         }
     }
     out.write_all(&thumb)?;
-    let mut raw_bytes = Vec::with_capacity(raw_len as usize);
-    for &v in pixels {
-        raw_bytes.extend_from_slice(&p16(v));
+    if let Some(tiles) = tiles {
+        for t in tiles {
+            out.write_all(&t)?;
+        }
+    } else {
+        let mut raw_bytes = Vec::with_capacity(raw_len as usize);
+        for &v in pixels {
+            raw_bytes.extend_from_slice(&p16(v));
+        }
+        out.write_all(&raw_bytes)?;
     }
-    out.write_all(&raw_bytes)?;
-    out.write_all(&ifd_bytes)?;
-    out.write_all(&extra)?;
     Ok(())
+}
+
+/// The tiles of an image, the last one filled up to [`TILE_ROWS`]. Up to 4
+/// threads.
+fn compress_tiles(pixels: &[u16], width: usize) -> Vec<Vec<u8>> {
+    let size = width * TILE_ROWS as usize;
+    let parts: Vec<&[u16]> = pixels.chunks(size).collect();
+    let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).min(4);
+    let one = |part: &[u16]| {
+        if part.len() == size {
+            return ljpeg::encode(part, width);
+        }
+        let mut full = part.to_vec();
+        full.resize(size, part[0]);
+        ljpeg::encode(&full, width)
+    };
+    std::thread::scope(|s| {
+        let work: Vec<_> = parts
+            .chunks(parts.len().div_ceil(threads).max(1))
+            .map(|group| s.spawn(move || group.iter().map(|p| one(p)).collect::<Vec<_>>()))
+            .collect();
+        work.into_iter().flat_map(|w| w.join().expect("compression")).collect()
+    })
+}
+
+/// First directory of a DNG, and its EXIF directory.
+fn photo_tags(r: &mut (impl Read + Seek)) -> Option<(Ifd, Option<Ifd>)> {
+    let mut head = [0; 8];
+    r.read_exact(&mut head).ok()?;
+    let le = &head[..2] == b"II";
+    let at = [head[4], head[5], head[6], head[7]];
+    let first = if le { u32::from_le_bytes(at) } else { u32::from_be_bytes(at) };
+    let mut tiff = Tiff { r, le };
+    let ifd = tiff.read_ifd(first).ok()?;
+    let exif = ifd.first(TAG_EXIF_IFD).and_then(|o| tiff.read_ifd(o as u32).ok());
+    Some((ifd, exif))
+}
+
+/// ISO and exposure (µs) written in a DNG, in its first directory or in its
+/// EXIF directory.
+pub fn exposure_settings(path: &Path) -> Option<(u32, u64)> {
+    let (ifd, exif) = photo_tags(&mut BufReader::new(File::open(path).ok()?))?;
+    let get = |tag| ifd.first(tag).or_else(|| exif.as_ref()?.first(tag)).filter(|v| *v > 0.0);
+    Some((get(TAG_ISO)? as u32, (get(TAG_EXPOSURE_TIME)? * 1e6).round() as u64))
+}
+
+/// What a DNG says of the lens and of the sensor behind it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LensSettings {
+    pub focal_mm: Option<f64>,
+    pub pixel_um: Option<f64>,
+    /// Name of the camera, empty when unknown.
+    pub model: String,
+}
+
+pub fn lens_settings(path: &Path) -> Option<LensSettings> {
+    let mut r = BufReader::new(File::open(path).ok()?);
+    let (_, exif) = photo_tags(&mut r)?;
+    let get = |tag| exif.as_ref()?.first(tag).filter(|v| v.is_finite() && *v > 0.0);
+    // Lengths of the units of TIFF (inch, centimetre) and of EXIF (mm, µm)
+    let unit_um = match get(TAG_FOCAL_PLANE_UNIT).unwrap_or(2.0) as u32 {
+        3 => 10_000.0,
+        4 => 1_000.0,
+        5 => 1.0,
+        _ => 25_400.0,
+    };
+    Some(LensSettings {
+        focal_mm: get(TAG_FOCAL_LENGTH),
+        pixel_um: get(TAG_FOCAL_PLANE_X_RESOLUTION).map(|v| unit_um / v),
+        model: camera_model(&mut r).unwrap_or_default(),
+    })
+}
+
+/// `Model` of the first directory (texts are not kept by [`Tiff::read_ifd`]).
+fn camera_model(r: &mut (impl Read + Seek)) -> Option<String> {
+    r.seek(SeekFrom::Start(0)).ok()?;
+    let mut head = [0; 8];
+    r.read_exact(&mut head).ok()?;
+    let mut t = Tiff { le: &head[..2] == b"II", r };
+    t.r.seek(SeekFrom::Start(4)).ok()?;
+    let first = t.u32().ok()?;
+    t.r.seek(SeekFrom::Start(first as u64)).ok()?;
+    for _ in 0..t.u16().ok()? {
+        let (tag, _, count, at) = (t.u16().ok()?, t.u16().ok()?, t.u32().ok()?, t.u32().ok()?);
+        if tag == TAG_MODEL && (5..256).contains(&count) {
+            t.r.seek(SeekFrom::Start(at as u64)).ok()?;
+            let mut text = vec![0; count as usize];
+            t.r.read_exact(&mut text).ok()?;
+            return Some(String::from_utf8_lossy(&text).trim_end_matches('\0').trim().to_string());
+        }
+    }
+    None
+}
+
+/// Copy a DNG so that [`DngInfo::write_rows`] can change its rows. Same
+/// tags; a compressed one (always written by [`write_dng`]) becomes
+/// uncompressed. Returns the description of the copy.
+pub fn copy_editable(from: &Path, to: &Path) -> Result<DngInfo, DngError> {
+    let mut r = DngReader::open(from)?;
+    if !r.info.compressed {
+        std::fs::copy(from, to)?;
+        return Ok(r.info);
+    }
+    let (w, h, rows) = (r.info.width as usize, r.info.height, r.info.rows_per_strip);
+    // The raw data end the file: only their description changes before them
+    let start = r.info.strip_offsets[0];
+    let tiles = r.info.strip_offsets.len() as u32;
+    let tile_bytes = r.info.row_bytes() as u32 * rows;
+    let mut head = Vec::new();
+    File::open(from)?.take(start).read_to_end(&mut head)?;
+    let get = |head: &[u8], at: usize, n: usize| -> Result<u32, DngError> {
+        let b = head.get(at..at + n).ok_or_else(|| invalid("répertoire après l'image"))?;
+        Ok(b.iter().rev().fold(0, |v, &b| (v << 8) | b as u32))
+    };
+    let place = |head: &mut [u8], at: usize, v: u32| -> Result<(), DngError> {
+        head.get_mut(at..at + 4).ok_or_else(|| invalid("valeurs après l'image"))?.copy_from_slice(&v.to_le_bytes());
+        Ok(())
+    };
+    let ifd0 = get(&head, 4, 4)? as usize;
+    let entry = |head: &[u8], ifd: usize, tag: u16| -> Result<usize, DngError> {
+        for i in 0..get(head, ifd, 2)? as usize {
+            let e = ifd + 2 + i * 12;
+            if get(head, e, 2)? as u16 == tag {
+                return Ok(e);
+            }
+        }
+        Err(invalid(format!("balise {tag} absente")))
+    };
+    let raw = entry(&head, ifd0, TAG_SUB_IFDS)?;
+    let raw = get(&head, raw + 8, 4)? as usize;
+    let e = entry(&head, raw, TAG_COMPRESSION)?;
+    place(&mut head, e + 8, 1)?;
+    for tag in [TAG_TILE_OFFSETS, TAG_TILE_BYTE_COUNTS] {
+        let e = entry(&head, raw, tag)?;
+        let values = if tiles == 1 { e + 8 } else { get(&head, e + 8, 4)? as usize };
+        for k in 0..tiles {
+            let v = if tag == TAG_TILE_OFFSETS { start as u32 + k * tile_bytes } else { tile_bytes };
+            place(&mut head, values + k as usize * 4, v)?;
+        }
+    }
+    let mut out = std::io::BufWriter::with_capacity(1 << 20, File::create(to)?);
+    out.write_all(&head)?;
+    let mut row = vec![0u16; w];
+    for y in 0..tiles * rows {
+        if y < h {
+            r.read_rows(y, 1, &mut row)?;
+        }
+        row.iter().try_for_each(|v| out.write_all(&v.to_le_bytes()))?;
+    }
+    out.flush()?;
+    drop(out);
+    Ok(DngReader::open(to)?.info)
 }
 
 /// [`write_test_dng`] into a byte vector.
@@ -646,6 +955,64 @@ mod tests {
             let r = DngReader::new(Cursor::new(test_dng_bytes(16, 16, &px, &opt))).unwrap();
             assert_eq!(r.info().bayer_pattern().as_deref(), Some(name));
         }
+    }
+
+    #[test]
+    fn compressed_without_any_loss() {
+        let dir = tempfile::tempdir().unwrap();
+        for (w, h) in [(64, 48), (64, 256), (4144, 600)] {
+            let px: Vec<u16> = (0..w * h).map(|i| 800 + (i % 9973 * 7919 % 97) as u16 + (i / w) as u16).collect();
+            let camera = DngCamera {
+                make: "ZWO".into(), model: "ZWO ASI294MC".into(), date_time: "2027:03:20 23:00:00".into(), utc_offset: "+01:00".into(),
+                exposure_us: 8_000_000, iso: 800, color_matrix: [0.5; 9], neutral: [0.6, 1.0, 0.5],
+                focal_mm: (h != 48).then_some(7.5), pixel_um: Some(4.63),
+            };
+            let opt = DngLayout { white_level: 16_383, black_level: [800.0; 4], compressed: true, ..Default::default() };
+            let mut small = Vec::new();
+            write_dng(&mut small, w, h, &px, &opt, Some(&camera)).unwrap();
+            let mut r = DngReader::new(Cursor::new(&small)).unwrap();
+            let mut got = vec![0; px.len()];
+            r.read_rows(0, h, &mut got).unwrap();
+            assert!(got == px, "{}x{}", w, h);
+            // The description is before the pixels: 192 KB are enough to
+            // know the camera and the date of a photo
+            let text = |t: &[u8]| small.windows(t.len()).position(|w| w == t);
+            for t in [&b"ZWO ASI294MC\0"[..], b"2027:03:20 23:00:00\0", b"+01:00\0"] {
+                assert!(text(t).unwrap() < 8_192, "{:?}", t);
+            }
+            // Any row, in any order
+            let mut row = vec![0; w as usize];
+            for y in [h - 1, 0, h / 2] {
+                r.read_rows(y, 1, &mut row).unwrap();
+                assert_eq!(row, px[(y * w) as usize..((y + 1) * w) as usize]);
+            }
+            assert!(r.info().write_rows(&mut Cursor::new(Vec::new()), 0, &row).is_err());
+
+            // The copy to change: same image, same tags, rows that can be written
+            let (a, b) = (dir.path().join("a.dng"), dir.path().join("b.dng"));
+            std::fs::write(&a, &small).unwrap();
+            assert_eq!(exposure_settings(&a), Some((800, 8_000_000)));
+            let info = copy_editable(&a, &b).unwrap();
+            for path in [&a, &b] {
+                let lens = lens_settings(path).unwrap();
+                assert_eq!((lens.focal_mm, lens.model.as_str()), ((h != 48).then_some(7.5), "ZWO ASI294MC"));
+                assert!((lens.pixel_um.unwrap() - 4.63).abs() < 1e-4, "{:?}", lens);
+            }
+            let mut file = std::fs::OpenOptions::new().write(true).open(&b).unwrap();
+            info.write_rows(&mut file, 5, &vec![1234; w as usize]).unwrap();
+            let mut r = DngReader::open(&b).unwrap();
+            r.read_rows(0, h, &mut got).unwrap();
+            let mut want = px.clone();
+            want[(5 * w) as usize..(6 * w) as usize].fill(1234);
+            assert!(got == want);
+            let i = r.info();
+            assert_eq!((i.width, i.height, i.white_level, &i.black_level[..]), (w, h, Some(16_383), &[800.0; 4][..]));
+            assert_eq!(i.cfa_pattern, [0, 1, 1, 2]);
+        }
+        // Width that cannot be a tile: not compressed, still readable
+        let px = ramp(40, 20);
+        let odd = test_dng_bytes(40, 20, &px, &DngLayout { compressed: true, ..Default::default() });
+        assert!(!DngReader::new(Cursor::new(odd)).unwrap().info().compressed);
     }
 
     #[test]
