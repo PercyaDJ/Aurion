@@ -241,8 +241,11 @@ mod tests {
         // Started again: nothing to do. Another strength: done again
         let p = go(&o);
         assert_eq!((p.cleaned, p.already, p.sent, p.failed.len()), (0, 2, 0, 0), "{p:?}");
+        let size = || std::fs::metadata(a.join("RAW").join(&auroras[0])).unwrap().len();
+        let before = size();
         let p = go(&Order { force: 60, ..o });
         assert_eq!((p.cleaned, p.sent), (2, 2));
+        assert_ne!(size(), before, "labo-photo sees the change by the size");
         assert_eq!(files(&a.join("Originaux Aurion")), auroras);
     }
 

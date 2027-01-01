@@ -694,6 +694,11 @@ pub fn merge(
         let finer = if options.denoise.is_some() { crate::core::dng::finer_levels(&tmp).map_err(|e| e.to_string())? } else { 1 } as f32;
         if let Some(force) = options.denoise {
             crate::core::dng::set_software(&tmp, &signature(force, paths.len())).map_err(|e| e.to_string())?;
+            // labo-photo sees a new version by its size only: each strength has
+            // its own (bytes after the end of a TIFF are not read)
+            let f = std::fs::OpenOptions::new().write(true).open(&tmp).map_err(|e| e.to_string())?;
+            let size = f.metadata().map_err(|e| e.to_string())?.len();
+            f.set_len(size + 16 * (force * 100.0).round() as u64).map_err(|e| e.to_string())?;
         }
         let job = Job { noise, dark, denoise: options.denoise, white, neutral: neutral(reference, &info), finer, stars };
         let mut file = std::fs::OpenOptions::new().write(true).open(&tmp).map_err(|e| e.to_string())?;
