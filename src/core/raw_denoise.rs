@@ -4,23 +4,23 @@
 //!
 //! No learned model: nothing here knows what an aurora looks like, so nothing
 //! can be drawn that the photo does not hold.
-//! 1. Sliding blocks of 8 × 8 Bayer cells and their four colours go through a
-//!    cosine transform. Noise spreads evenly over all the coefficients, a ray
-//!    or an edge gathers in a few: those within the known noise are removed
-//!    (first pass), then every one is weighted by its signal to noise ratio
-//!    (second pass, Wiener).
-//! 2. What was removed is checked ([`give_back`]): wherever it does not look
-//!    like noise alone (star, thin edge), it is given back.
+//! 1. Non-local means (Buades, Coll and Morel, 2005): each pixel becomes the
+//!    mean of the pixels around it whose neighbourhoods look alike. On two
+//!    sizes, first the large blotches of colour, then the grain.
+//! 2. What was removed is searched for what noise cannot make ([`stars`],
+//!    [`lines`]), which is put back.
+//!
+//! It runs on values whose noise is the same everywhere (generalised
+//! Anscombe transform).
 
-/// Side of a block (Bayer cells). One block starts at every cell.
-const N: usize = 8;
-/// First pass: coefficients kept above this many standard deviations.
-const KEEP_ABOVE: f32 = 2.7;
-/// Removed content, in standard deviations: noise below, given back above.
-const NOISE_BELOW: f32 = 3.5;
-const DETAIL_ABOVE: f32 = 5.0;
-/// Rows of cells a result depends on, each side (two passes, the check).
-pub const MARGIN: usize = 20;
+/// Half width of the patches compared and of the area searched.
+const PATCH: usize = 2;
+const SEARCH: usize = 7;
+/// Side of the blocks of the first size.
+const COARSE: usize = 4;
+/// Rows of cells a result depends on, each side: the search on the blocks,
+/// then between their centres, then on the cells, then the lines.
+pub const MARGIN: usize = 64;
 
 /// Four colour planes of `w` × `h` Bayer cells, black level removed.
 pub type Planes = [Vec<f32>; 4];
@@ -75,185 +75,258 @@ pub fn box_mean(src: &[f32], w: usize, h: usize, radius: usize) -> Vec<f32> {
     out
 }
 
-type Block = [[f32; N]; N];
-
-/// Orthonormal cosine bases: `[frequency][position]`.
-fn basis<const M: usize>() -> [[f32; M]; M] {
-    std::array::from_fn(|k| {
-        let a = if k == 0 { (1.0 / M as f64).sqrt() } else { (2.0 / M as f64).sqrt() };
-        std::array::from_fn(|x| (a * (std::f64::consts::PI * (x as f64 + 0.5) * k as f64 / M as f64).cos()) as f32)
-    })
+/// One grey image.
+#[derive(Clone)]
+struct Plane {
+    w: usize,
+    h: usize,
+    v: Vec<f32>,
 }
 
-fn transpose<const M: usize>(m: &[[f32; M]; M]) -> [[f32; M]; M] {
-    std::array::from_fn(|i| std::array::from_fn(|j| m[j][i]))
+impl Plane {
+    fn row(&self, y: usize) -> &[f32] {
+        &self.v[y * self.w..(y + 1) * self.w]
+    }
+
+    fn map(&self, f: impl Fn(usize, f32) -> f32) -> Self {
+        Self { v: self.v.iter().enumerate().map(|(i, &v)| f(i, v)).collect(), ..*self }
+    }
+
+    /// Gaussian blur, edges repeated.
+    fn blur(&self, sigma: f32) -> Self {
+        let r = (sigma * 3.0).ceil() as isize;
+        let mut k: Vec<f32> = (-r..=r).map(|i| (-((i * i) as f32) / (2.0 * sigma * sigma)).exp()).collect();
+        let sum: f32 = k.iter().sum();
+        k.iter_mut().for_each(|v| *v /= sum);
+        let mut across = Vec::with_capacity(self.v.len());
+        let mut wide = Vec::new();
+        for y in 0..self.h {
+            let src = self.row(y);
+            wide.clear();
+            wide.extend((-r..self.w as isize + r).map(|x| src[x.clamp(0, self.w as isize - 1) as usize]));
+            across.extend(wide.windows(k.len()).map(|near| near.iter().zip(&k).map(|(a, b)| a * b).sum::<f32>()));
+        }
+        let mut out = vec![0f32; self.v.len()];
+        for (y, out) in out.chunks_mut(self.w).enumerate() {
+            for (i, &c) in k.iter().enumerate() {
+                let y = (y as isize + i as isize - r).clamp(0, self.h as isize - 1) as usize;
+                out.iter_mut().zip(&across[y * self.w..]).for_each(|(o, s)| *o += c * s);
+            }
+        }
+        Self { v: out, ..*self }
+    }
+
+    /// Mean of blocks of `COARSE` × `COARSE` (smaller at the far edges).
+    fn shrink(&self) -> Self {
+        let (w, h) = (self.w.div_ceil(COARSE), self.h.div_ceil(COARSE));
+        let mut v = Vec::with_capacity(w * h);
+        for y in 0..h {
+            let ys = y * COARSE..((y + 1) * COARSE).min(self.h);
+            for x in 0..w {
+                let xs = x * COARSE..((x + 1) * COARSE).min(self.w);
+                let sum: f32 = ys.clone().map(|y| self.row(y)[xs.clone()].iter().sum::<f32>()).sum();
+                v.push(sum / (xs.len() * ys.len()) as f32);
+            }
+        }
+        Self { w, h, v }
+    }
+
+    /// Back to `w` × `h`, between the centres of the blocks of [`Self::shrink`].
+    fn enlarge(&self, w: usize, h: usize) -> Self {
+        let at = |i: usize, len: usize| {
+            let p = ((i as f32 + 0.5) / COARSE as f32 - 0.5).clamp(0.0, (len - 1) as f32);
+            let a = p as usize;
+            (a, (a + 1).min(len - 1), p - a as f32)
+        };
+        let columns: Vec<_> = (0..w).map(|x| at(x, self.w)).collect();
+        let mut v = Vec::with_capacity(w * h);
+        for y in 0..h {
+            let (y0, y1, ty) = at(y, self.h);
+            let (r0, r1) = (self.row(y0), self.row(y1));
+            v.extend(columns.iter().map(|&(x0, x1, tx)| {
+                let (a, b) = (r0[x0] + (r0[x1] - r0[x0]) * tx, r1[x0] + (r1[x1] - r1[x0]) * tx);
+                a + (b - a) * ty
+            }));
+        }
+        Self { w, h, v }
+    }
 }
 
-/// `a × b` for 8 × 8 matrices.
-#[inline]
-fn mul(a: &Block, b: &Block) -> Block {
-    let mut out = [[0f32; N]; N];
-    for (o, ra) in out.iter_mut().zip(a) {
-        for (&k, rb) in ra.iter().zip(b) {
-            for (v, &x) in o.iter_mut().zip(rb) {
-                *v += k * x;
+fn mean(p: &[Plane; 4]) -> Plane {
+    p[0].map(|i, v| (v + p[1].v[i] + p[2].v[i] + p[3].v[i]) / 4.0)
+}
+
+/// Stars among what was removed: 1 there, 0 elsewhere. Second plane: 1 where
+/// the star is clear enough to trust its colour.
+fn stars(lost: &Plane, variance: &Plane) -> (Plane, Plane) {
+    const SIGMA: f32 = 0.8;
+    const LIMIT: f32 = 4.5;
+    let cut = 1.0 / (4.0 * std::f32::consts::PI * SIGMA * SIGMA);
+    let level = lost.blur(SIGMA).map(|i, l| l / (variance.v[i] * cut).sqrt());
+    // A single cell found covers a disc of about two cells of radius
+    let spread = |f: fn(f32) -> f32| level.map(|_, z| f(z)).blur(1.0).map(|_, v| (v * 9.0).min(1.0));
+    (spread(|z| if z > LIMIT { 1.0 } else { 0.0 }), spread(|z| ((z - 6.0) / 6.0).clamp(0.0, 1.0)))
+}
+
+/// Thin lines among what was removed (branch, edge, ray): too faint to show
+/// on one cell, clear once followed over `2 × REACH + 1` of them. Returns
+/// the line itself, smoothed along its length.
+fn lines(lost: &Plane, variance: &Plane) -> Plane {
+    const SIGMA: f32 = 0.7;
+    const REACH: isize = 5;
+    const ANGLES: usize = 12;
+    // Noise left by the blur, then by the mean along the line (its samples
+    // are not independent)
+    const LEFT: f32 = 0.162 * 0.225;
+    // No single cell may pass for a line
+    let src = lost.map(|i, l| l.clamp(-4.0 * variance.v[i].sqrt(), 4.0 * variance.v[i].sqrt())).blur(SIGMA);
+    let (w, h) = (src.w, src.h);
+    let mut best = src.map(|_, _| 0.0);
+    let mut sum = vec![0f32; w];
+    for a in 0..ANGLES {
+        let (sin, cos) = (a as f32 * std::f32::consts::PI / ANGLES as f32).sin_cos();
+        let steps: Vec<(isize, isize)> = (-REACH..=REACH).map(|t| ((t as f32 * cos).round() as isize, (t as f32 * sin).round() as isize)).collect();
+        for y in 0..h {
+            sum.fill(0.0);
+            for &(dx, dy) in &steps {
+                let row = src.row((y as isize + dy).clamp(0, h as isize - 1) as usize);
+                let (x0, x1) = ((-dx).max(0) as usize, w.saturating_sub(dx.max(0) as usize));
+                for x in x0..x1 {
+                    sum[x] += row[(x as isize + dx) as usize];
+                }
+            }
+            for (b, s) in best.v[y * w..].iter_mut().zip(&sum) {
+                let m = s / steps.len() as f32;
+                if m.abs() > b.abs() {
+                    *b = m;
+                }
             }
         }
     }
-    out
+    best.map(|i, m| m * ((m.abs() / (variance.v[i] * LEFT).sqrt() - 4.0) / 2.0).clamp(0.0, 1.0))
 }
 
-struct Dct {
-    c: Block,
-    ct: Block,
-    colour: [[f32; 4]; 4],
-}
-
-impl Dct {
-    fn new() -> Self {
-        let c = basis::<N>();
-        Self { c, ct: transpose(&c), colour: basis::<4>() }
-    }
-
-    fn colours(m: impl Fn(usize, usize) -> f32, b: &[Block; 4]) -> [Block; 4] {
-        std::array::from_fn(|k| {
-            let mut out = [[0f32; N]; N];
-            for (p, plane) in b.iter().enumerate() {
-                let f = m(k, p);
-                for (o, i) in out.as_flattened_mut().iter_mut().zip(plane.as_flattened()) {
-                    *o += f * i;
+/// `guides`: images compared, whose noise has this `variance`.
+fn nlm(src: &[Plane; 4], guides: &[&Plane], variance: &Plane) -> [Plane; 4] {
+    let (w, h) = (variance.w, variance.h);
+    let side = 2 * PATCH + 1;
+    let scale = 1.0 / (side * side * guides.len()) as f32;
+    let mut out = src.each_ref().map(|p| p.map(|_, _| 0.0));
+    let (mut total, mut best) = (vec![0f32; w * h], vec![0f32; w * h]);
+    let mut gaps = vec![0f32; w * (h + 2 * PATCH)];
+    let (mut column, mut sums) = (vec![0f32; w], vec![0f32; w + side]);
+    let clamp = |y: isize| y.clamp(0, h as isize - 1) as usize;
+    let reach = SEARCH as isize;
+    for dy in -reach..=reach {
+        for dx in -reach..=reach {
+            // Columns whose match exists
+            let (x0, x1) = ((-dx).max(0) as usize, (w as isize - dx.max(0)).max(0) as usize);
+            if (dx, dy) == (0, 0) || x0 >= x1 {
+                continue;
+            }
+            let (from, to) = ((x0 as isize + dx) as usize, (x1 as isize + dx) as usize);
+            gaps.fill(0.0);
+            for (j, g) in gaps.chunks_mut(w).enumerate() {
+                let y = j as isize - PATCH as isize;
+                for guide in guides {
+                    let (a, b) = (&guide.row(clamp(y))[x0..x1], &guide.row(clamp(y + dy))[from..to]);
+                    g[x0..x1].iter_mut().zip(a).zip(b).for_each(|((g, a), b)| *g += (a - b) * (a - b));
                 }
             }
-            out
-        })
-    }
-
-    fn forward(&self, b: &[Block; 4]) -> [Block; 4] {
-        let s = std::array::from_fn(|p| mul(&mul(&self.c, &b[p]), &self.ct));
-        Self::colours(|k, p| self.colour[k][p], &s)
-    }
-
-    fn inverse(&self, b: &[Block; 4]) -> [Block; 4] {
-        let s = Self::colours(|k, p| self.colour[p][k], b);
-        std::array::from_fn(|p| mul(&mul(&self.ct, &s[p]), &self.c))
-    }
-}
-
-/// One pass. `pilot`: result of the first pass (then: Wiener weights).
-fn pass(d: &Dct, img: &Planes, pilot: Option<&Planes>, w: usize, h: usize, relative: &[f32], noise: Noise) -> Planes {
-    let mut out: Planes = std::array::from_fn(|_| vec![0f32; w * h]);
-    let mut total = vec![0f32; w * h];
-    let block = |p: &Planes, y0: usize, x0: usize| -> [Block; 4] {
-        std::array::from_fn(|c| {
-            std::array::from_fn(|y| {
-                let at = (y0 + y) * w + x0;
-                std::array::from_fn(|x| p[c][at + x])
-            })
-        })
-    };
-    for y0 in 0..=h - N {
-        for x0 in 0..=w - N {
-            let b = block(img, y0, x0);
-            let guide = pilot.map(|p| block(p, y0, x0));
-            // Noise of the block: how much was merged there, and its light
-            let rel = (0..N).map(|y| relative[(y0 + y) * w + x0..][..N].iter().sum::<f32>()).sum::<f32>() / (N * N) as f32;
-            let light = guide.as_ref().unwrap_or(&b).iter().map(|c| noise.variance(c.as_flattened().iter().sum::<f32>() / (N * N) as f32)).sum::<f32>() / 4.0;
-            let var = (rel * light).max(1e-6);
-            let mut f = d.forward(&b);
-            let mut squares = 1.0;
-            let first = f[0][0][0];
-            match guide.map(|g| d.forward(&g)) {
-                None => {
-                    let limit = KEEP_ABOVE * KEEP_ABOVE * var;
-                    for v in f.as_flattened_mut().as_flattened_mut() {
-                        if *v * *v > limit {
-                            squares += 1.0;
-                        } else {
-                            *v = 0.0;
+            column.fill(0.0);
+            for g in gaps.chunks(w).take(side - 1) {
+                column.iter_mut().zip(g).for_each(|(c, g)| *c += g);
+            }
+            for y in 0..h {
+                column.iter_mut().zip(&gaps[(y + side - 1) * w..]).for_each(|(c, g)| *c += g);
+                let other = y as isize + dy;
+                if (0..h as isize).contains(&other) {
+                    // Sum along the row, by differences of running sums
+                    for x in 0..w + 2 * PATCH {
+                        sums[x + 1] = sums[x] + column[x.saturating_sub(PATCH).min(w - 1)];
+                    }
+                    let noise = variance.row(y);
+                    let (t, b) = (&mut total[y * w..][..w], &mut best[y * w..][..w]);
+                    let from4 = src.each_ref().map(|p| p.row(other as usize));
+                    let [l0, l1, l2, l3] = out.each_mut().map(|p| &mut p.v[y * w..][..w]);
+                    for x in x0..x1 {
+                        let d = (sums[x + side] - sums[x]) * scale;
+                        // Two noisy copies of the same thing differ by twice the variance
+                        let e = (d / (2.0 * noise[x]) - 1.0).max(0.0) * 2.5;
+                        if e > 12.0 {
+                            continue;
                         }
+                        let k = (-e).exp();
+                        let o = (x as isize + dx) as usize;
+                        t[x] += k;
+                        b[x] = b[x].max(k);
+                        l0[x] += from4[0][o] * k;
+                        l1[x] += from4[1][o] * k;
+                        l2[x] += from4[2][o] * k;
+                        l3[x] += from4[3][o] * k;
                     }
                 }
-                Some(g) => {
-                    for (v, s) in f.as_flattened_mut().as_flattened_mut().iter_mut().zip(g.as_flattened().as_flattened()) {
-                        let k = s * s / (s * s + var);
-                        *v *= k;
-                        squares += k * k;
-                    }
-                }
-            }
-            f[0][0][0] = first;
-            let r = d.inverse(&f);
-            // The cleaner the block, the more it counts
-            let weight = 1.0 / (var * squares);
-            for y in 0..N {
-                let at = (y0 + y) * w + x0;
-                for (o, plane) in out.iter_mut().zip(&r) {
-                    for (o, v) in o[at..at + N].iter_mut().zip(&plane[y]) {
-                        *o += weight * v;
-                    }
-                }
-                for t in &mut total[at..at + N] {
-                    *t += weight;
-                }
+                column.iter_mut().zip(&gaps[y * w..]).for_each(|(c, g)| *c -= g);
             }
         }
     }
-    for plane in &mut out {
-        for (v, t) in plane.iter_mut().zip(&total) {
-            *v /= t;
+    // The pixel itself counts as much as its best match
+    for (o, s) in out.iter_mut().zip(src) {
+        for (i, (o, own)) in o.v.iter_mut().zip(&s.v).enumerate() {
+            let k = best[i].max(1e-3);
+            *o = (*o + own * k) / (total[i] + k);
         }
     }
     out
-}
-
-/// Give back what was removed where it is not noise: mean over 1, 3 × 3 and
-/// 5 × 5 cells, the four colours together.
-fn give_back(img: &Planes, clean: &mut Planes, w: usize, h: usize, relative: &[f32], noise: Noise) {
-    let removed: Planes = std::array::from_fn(|p| img[p].iter().zip(&clean[p]).map(|(a, b)| a - b).collect());
-    let mut worst = vec![0f32; w * h];
-    let light: Planes = std::array::from_fn(|p| box_mean(&clean[p], w, h, 1));
-    for radius in 0..3usize {
-        let n = ((2 * radius + 1) * (2 * radius + 1)) as f32;
-        let mut chi = vec![0f32; w * h];
-        for p in 0..4 {
-            let mean = if radius == 0 { removed[p].clone() } else { box_mean(&removed[p], w, h, radius) };
-            for i in 0..w * h {
-                chi[i] += mean[i] * mean[i] * n / (relative[i] * noise.variance(light[p][i]));
-            }
-        }
-        for (m, c) in worst.iter_mut().zip(&chi) {
-            *m = m.max(*c);
-        }
-    }
-    let share: Vec<f32> = worst.iter().map(|c| ((c.sqrt() - NOISE_BELOW) / (DETAIL_ABOVE - NOISE_BELOW)).clamp(0.0, 1.0)).collect();
-    for y in 0..h {
-        for x in 0..w {
-            let mut k = 0f32;
-            for yy in y.saturating_sub(1)..(y + 2).min(h) {
-                for &s in &share[yy * w + x.saturating_sub(1)..yy * w + (x + 2).min(w)] {
-                    k = k.max(s);
-                }
-            }
-            if k > 0.0 {
-                for p in 0..4 {
-                    clean[p][y * w + x] += k * removed[p][y * w + x];
-                }
-            }
-        }
-    }
 }
 
 /// Denoise `w` × `h` cells. `relative`: variance left by the merge, 1 for a
-/// single photo. `noise`: that of a single photo.
-pub fn denoise(img: &Planes, w: usize, h: usize, relative: &[f32], noise: Noise) -> Planes {
-    if w < N || h < N {
-        return img.clone();
+/// single photo. `noise`: that of a single photo. `neutral`: what a white
+/// light gives in each plane, 1 on average. A band of a photo gives the
+/// same result as the whole one, [`MARGIN`] away from its ends, if it starts
+/// at a multiple of 4.
+pub fn denoise(img: &Planes, w: usize, h: usize, relative: &[f32], noise: Noise, neutral: [f32; 4]) -> Planes {
+    // Without photon noise, one is assumed, small against the rest
+    let gain = noise.slope.max(0.05 * noise.base.sqrt()).max(1e-3);
+    let offset = 0.375 + noise.base / (gain * gain);
+    let flat: [Plane; 4] = std::array::from_fn(|p| Plane { w, h, v: img[p].iter().map(|v| 2.0 * (v / gain + offset).max(0.0).sqrt()).collect() });
+    let relative = Plane { w, h, v: relative.to_vec() };
+
+    // Blotches: means of blocks, compared in colour
+    let small = flat.each_ref().map(Plane::shrink);
+    let left = relative.shrink().map(|_, r| r / (COARSE * COARSE) as f32);
+    let smooth = nlm(&small, &small.each_ref(), &left);
+    let fixed: [Plane; 4] = std::array::from_fn(|c| {
+        let add = smooth[c].map(|i, v| v - small[c].v[i]).enlarge(w, h);
+        flat[c].map(|i, v| v + add.v[i])
+    });
+
+    // Grain: compared on the mean of the four colours, less noisy
+    let quarter = relative.map(|_, r| r / 4.0);
+    let fine = nlm(&fixed, &[&mean(&fixed)], &quarter);
+
+    // Faint lines and stars come back in white: their colour is under the noise
+    let (before, after) = (mean(&flat), mean(&fine));
+    let lost = before.map(|i, b| b - after.v[i]);
+    let (keep, colour) = stars(&lost, &quarter);
+    let line = lines(&lost.map(|i, l| l * (1.0 - keep.v[i])), &quarter);
+    // In photons; the mean of square roots is below the root of the mean
+    let light = |v: f32| v * v / 4.0 - offset;
+    let mut out: Planes = std::array::from_fn(|_| Vec::with_capacity(w * h));
+    for i in 0..w * h {
+        let star = keep.v[i];
+        let clean = fine.each_ref().map(|p| light(p.v[i]) + 0.25 * relative.v[i]);
+        let level = (clean.iter().sum::<f32>() / 4.0).max(0.5);
+        let back = line.v[i] * (1.0 - star) + lost.v[i] * star;
+        let more = light(after.v[i] + back) - light(after.v[i]);
+        for (c, out) in out.iter_mut().enumerate() {
+            // A star adds white light, a branch hides what is behind it
+            let v = if more > 0.0 { clean[c] + more * neutral[c] } else { clean[c] * (1.0 + more / level).max(0.0) };
+            let own = star * colour.v[i];
+            out.push((v + (light(flat[c].v[i]) - v) * own) * gain);
+        }
     }
-    let d = Dct::new();
-    let first = pass(&d, img, None, w, h, relative, noise);
-    let mut clean = pass(&d, img, Some(&first), w, h, relative, noise);
-    give_back(img, &mut clean, w, h, relative, noise);
-    clean
+    out
 }
 
 #[cfg(test)]
@@ -308,7 +381,7 @@ mod tests {
             20.0 + ray + star
         });
         let img = noisy(&clean, 3);
-        let out = denoise(&img, W, H, &vec![1.0; W * H], NOISE);
+        let out = denoise(&img, W, H, &vec![1.0; W * H], NOISE, [1.0; 4]);
         let sky = |x: usize, y: usize| !(32..48).contains(&x) && !((70..80).contains(&x) && (35..45).contains(&y));
         let ray = |x: usize, _: usize| (36..45).contains(&x);
         assert!(rms(&out, &clean, sky) < rms(&img, &clean, sky) / 5.0, "{} {}", rms(&out, &clean, sky), rms(&img, &clean, sky));
@@ -324,7 +397,7 @@ mod tests {
         let clean = planes(|_, _, _| 20.0);
         let (mut spots, runs) = (0, 10);
         for seed in 0..runs {
-            let out = denoise(&noisy(&clean, seed + 1), W, H, &vec![1.0; W * H], NOISE);
+            let out = denoise(&noisy(&clean, seed + 1), W, H, &vec![1.0; W * H], NOISE, [1.0; 4]);
             // A star touches all the colours of a cell
             spots += (0..W * H).filter(|&i| out.iter().all(|p| p[i] - 20.0 > 6.0)).count();
         }
@@ -333,13 +406,15 @@ mod tests {
 
     #[test]
     fn a_band_gives_the_same_result_as_the_whole_image() {
-        let img = noisy(&planes(|_, x, y| (x * y % 50) as f32), 5);
-        let whole = denoise(&img, W, H, &vec![1.0; W * H], NOISE);
-        let (from, to) = (24, 72); // rows 44..52 are far enough from both ends
+        const ROWS: usize = 200;
+        let mut r = XorShift::new(5);
+        let img: Planes = std::array::from_fn(|_| (0..W * ROWS).map(|i| (i % W * (i / W) % 50) as f32 + 4.0 * r.gaussian() as f32).collect());
+        let whole = denoise(&img, W, ROWS, &vec![1.0; W * ROWS], NOISE, [1.0; 4]);
+        let (from, to) = (24, 176);
         let part: Planes = std::array::from_fn(|p| img[p][from * W..to * W].to_vec());
-        let band = denoise(&part, W, to - from, &vec![1.0; W * (to - from)], NOISE);
+        let band = denoise(&part, W, to - from, &vec![1.0; W * (to - from)], NOISE, [1.0; 4]);
         for p in 0..4 {
-            for i in 44 * W..52 * W {
+            for i in (from + MARGIN) * W..(to - MARGIN) * W {
                 assert!((whole[p][i] - band[p][i - from * W]).abs() < 1e-2);
             }
         }

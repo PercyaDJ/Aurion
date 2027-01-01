@@ -798,6 +798,19 @@ pub fn exposure_settings(path: &Path) -> Option<(u32, u64)> {
     Some((get(TAG_ISO)? as u32, (get(TAG_EXPOSURE_TIME)? * 1e6).round() as u64))
 }
 
+/// What a white light gives in red, green and blue (`AsShotNeutral`).
+pub fn as_shot_neutral(path: &Path) -> Option<[f64; 3]> {
+    let (ifd, _) = photo_tags(&mut BufReader::new(File::open(path).ok()?))?;
+    let v: [f64; 3] = ifd.entries.iter().find(|e| e.tag == TAG_AS_SHOT_NEUTRAL)?.values.as_slice().try_into().ok()?;
+    v.iter().all(|n| (0.01..=100.0).contains(n)).then_some(v)
+}
+
+/// `ColorMatrix1` (XYZ to camera), row by row.
+pub fn color_matrix(path: &Path) -> Option<[f64; 9]> {
+    let (ifd, _) = photo_tags(&mut BufReader::new(File::open(path).ok()?))?;
+    ifd.get(TAG_COLOR_MATRIX_1)?.try_into().ok()
+}
+
 /// What a DNG says of the lens and of the sensor behind it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LensSettings {
@@ -825,8 +838,58 @@ pub fn lens_settings(path: &Path) -> Option<LensSettings> {
     })
 }
 
-/// `Model` of the first directory (texts are not kept by [`Tiff::read_ifd`]).
+/// Program that wrote the file (`Software`).
+pub fn software(path: &Path) -> Option<String> {
+    text(&mut BufReader::new(File::open(path).ok()?), TAG_SOFTWARE)
+}
+
+/// Write `Software`: the first directory is written again at the end of the
+/// file, everything else stays in place.
+pub fn set_software(path: &Path, value: &str) -> Result<(), DngError> {
+    let mut file = std::fs::OpenOptions::new().read(true).write(true).open(path)?;
+    let mut order = [0; 2];
+    file.read_exact(&mut order)?;
+    let le = &order == b"II";
+    let (b16, b32) = (|v: u16| if le { v.to_le_bytes() } else { v.to_be_bytes() }, |v: u32| if le { v.to_le_bytes() } else { v.to_be_bytes() });
+    file.seek(SeekFrom::Start(4))?;
+    let first = Tiff { r: &mut file, le }.u32()?;
+    file.seek(SeekFrom::Start(first as u64))?;
+    let n = Tiff { r: &mut file, le }.u16()? as usize;
+    let mut old = vec![0u8; n * 12 + 4];
+    file.read_exact(&mut old)?;
+    let (old, next) = old.split_at(n * 12);
+
+    let mut text = value.as_bytes().to_vec();
+    text.push(0);
+    // At least 5 bytes, so that the value is an offset; even, as TIFF asks
+    while text.len() < 6 || !text.len().is_multiple_of(2) {
+        text.push(0);
+    }
+    let end = file.seek(SeekFrom::End(0))?;
+    let at = end + end % 2;
+    let ifd_at = u32::try_from(at + text.len() as u64).map_err(|_| invalid("fichier trop grand"))?;
+    let entry = [&b16(TAG_SOFTWARE)[..], &b16(2), &b32(text.len() as u32), &b32(at as u32)].concat();
+    let tag = |e: &[u8]| if le { u16::from_le_bytes([e[0], e[1]]) } else { u16::from_be_bytes([e[0], e[1]]) };
+    let mut entries: Vec<&[u8]> = old.as_chunks::<12>().0.iter().map(|e| &e[..]).filter(|e| tag(e) != TAG_SOFTWARE).collect();
+    entries.insert(entries.partition_point(|e| tag(e) < TAG_SOFTWARE), &entry);
+    let mut tail = vec![0u8; (end % 2) as usize];
+    tail.extend(text);
+    tail.extend(b16(entries.len() as u16));
+    tail.extend(entries.concat());
+    tail.extend(next);
+    file.write_all(&tail)?;
+    file.seek(SeekFrom::Start(4))?;
+    file.write_all(&b32(ifd_at))?;
+    Ok(())
+}
+
+/// `Model` of the first directory.
 fn camera_model(r: &mut (impl Read + Seek)) -> Option<String> {
+    text(r, TAG_MODEL)
+}
+
+/// A text of the first directory (not kept by [`Tiff::read_ifd`]).
+fn text(r: &mut (impl Read + Seek), wanted: u16) -> Option<String> {
     r.seek(SeekFrom::Start(0)).ok()?;
     let mut head = [0; 8];
     r.read_exact(&mut head).ok()?;
@@ -836,7 +899,7 @@ fn camera_model(r: &mut (impl Read + Seek)) -> Option<String> {
     t.r.seek(SeekFrom::Start(first as u64)).ok()?;
     for _ in 0..t.u16().ok()? {
         let (tag, _, count, at) = (t.u16().ok()?, t.u16().ok()?, t.u32().ok()?, t.u32().ok()?);
-        if tag == TAG_MODEL && (5..256).contains(&count) {
+        if tag == wanted && (5..256).contains(&count) {
             t.r.seek(SeekFrom::Start(at as u64)).ok()?;
             let mut text = vec![0; count as usize];
             t.r.read_exact(&mut text).ok()?;
@@ -904,6 +967,72 @@ pub fn copy_editable(from: &Path, to: &Path) -> Result<DngInfo, DngError> {
     out.flush()?;
     drop(out);
     Ok(DngReader::open(to)?.info)
+}
+
+/// Multiply the black and white levels of an uncompressed 16-bit DNG, so that
+/// its new pixels keep the fractions of a level gained by averaging photos.
+/// Returns the factor, by which the pixels have to be multiplied: 1 (file
+/// unchanged) where the levels leave no room or cannot be rewritten.
+pub fn finer_levels(path: &Path) -> Result<u32, DngError> {
+    let mut file = std::fs::OpenOptions::new().read(true).write(true).open(path)?;
+    let info = DngReader::new(BufReader::new(&file))?.info;
+    let white = info.white_level.unwrap_or(0);
+    let k = (u16::MAX as u32 / white.max(1)).min(16);
+    if k < 2 || info.bits_per_sample != 16 || info.compressed {
+        return Ok(1);
+    }
+    let Some(fields) = level_fields(&mut file, info.little_endian) else { return Ok(1) };
+    let le = info.little_endian;
+    for (at, short) in fields {
+        let mut b = [0u8; 4];
+        let b = if short { &mut b[..2] } else { &mut b[..] };
+        file.seek(SeekFrom::Start(at))?;
+        file.read_exact(b)?;
+        let byte = |v: u32, &x: &u8| (v << 8) | x as u32;
+        let v = if le { b.iter().rev().fold(0, byte) } else { b.iter().fold(0, byte) };
+        let v = v.checked_mul(k).filter(|v| !short || *v <= u16::MAX as u32).ok_or_else(|| invalid("niveau de noir incohérent"))?;
+        let bytes = if le { v.to_le_bytes() } else { v.to_be_bytes() };
+        let new = if le { &bytes[..b.len()] } else { &bytes[4 - b.len()..] };
+        file.seek(SeekFrom::Start(at))?;
+        file.write_all(new)?;
+    }
+    Ok(k)
+}
+
+/// Where the black and white levels of the raw image are written: position,
+/// and true for two bytes (else four: whole number, or top of a fraction).
+fn level_fields(file: &mut File, le: bool) -> Option<Vec<(u64, bool)>> {
+    let mut t = Tiff { r: file, le };
+    t.r.seek(SeekFrom::Start(4)).ok()?;
+    let first = t.u32().ok()?;
+    let subs = t.read_ifd(first).ok()?.entries.into_iter().find(|e| e.tag == TAG_SUB_IFDS).map_or(vec![], |e| e.values);
+    for ifd in std::iter::once(first).chain(subs.into_iter().take(MAX_IFDS).map(|v| v as u32)) {
+        t.r.seek(SeekFrom::Start(ifd as u64)).ok()?;
+        let n = t.u16().ok()?;
+        let mut found = Vec::new();
+        let mut white = false;
+        for i in 0..n as u64 {
+            let at = ifd as u64 + 2 + i * 12;
+            t.r.seek(SeekFrom::Start(at)).ok()?;
+            let (tag, kind, count) = (t.u16().ok()?, t.u16().ok()?, t.u32().ok()?);
+            if tag != TAG_BLACK_LEVEL && tag != TAG_WHITE_LEVEL {
+                continue;
+            }
+            white |= tag == TAG_WHITE_LEVEL;
+            let size = match kind {
+                3 => 2,
+                4 => 4,
+                5 => 8,
+                _ => return None,
+            };
+            let start = if size * count as u64 <= 4 { at + 8 } else { t.u32().ok()? as u64 };
+            found.extend((0..count.min(64) as u64).map(|k| (start + k * size, kind == 3)));
+        }
+        if white {
+            return Some(found);
+        }
+    }
+    None
 }
 
 /// [`write_test_dng`] into a byte vector.

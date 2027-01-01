@@ -182,8 +182,8 @@ jobs:
             Mettre à jour ensuite : l'application depuis le téléphone (*Diagnostics*, *Mettre à jour depuis GitHub*) ;
             le système en regravant cette image. Les photos et les réglages restent sur la clé USB.
 
-            Sur votre PC, pour réduire le bruit des RAW : **aurion-studio-windows.exe** ou **aurion-studio-linux**
-            (mode d'emploi : docs/STUDIO.md).
+            Sur votre PC, pour nettoyer les RAW et les envoyer à labo-photo : **aurion-studio-windows.exe** ou
+            **aurion-studio-linux** (mode d'emploi : docs/STUDIO.md).
 
             Guide pas à pas : docs/GUIDE_DEMARRAGE.md
 

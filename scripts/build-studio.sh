@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 
 command -v x86_64-w64-mingw32-gcc >/dev/null || sudo apt-get install -y gcc-mingw-w64-x86-64
 TARGET_DIR=${CARGO_TARGET_DIR:-target}
-cargo build --release --locked -p aurion-studio --target x86_64-pc-windows-gnu --target x86_64-unknown-linux-musl
+cargo build --release --locked --bin aurion-studio --target x86_64-pc-windows-gnu --target x86_64-unknown-linux-musl
 mkdir -p dist
 install -m 0755 "$TARGET_DIR/x86_64-pc-windows-gnu/release/aurion-studio.exe" dist/aurion-studio-windows.exe
 install -m 0755 "$TARGET_DIR/x86_64-unknown-linux-musl/release/aurion-studio" dist/aurion-studio-linux

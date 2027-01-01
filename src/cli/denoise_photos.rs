@@ -1,4 +1,4 @@
-//! `aurion-photo`: remove the noise of chosen RAW photos on a computer, once
+//! `aurion-studio`: remove the noise of chosen RAW photos on a computer, once
 //! the sorting is done. A plain command, for a person or for another program
 //! (`--json`): RAW in, RAW out. The photos taken around the chosen one
 //! help, chosen or not (same folder, or `--voisines`). The originals are only read.
@@ -10,7 +10,7 @@ use crate::core::raw_merge::{clean_raw, Cache, DarkShelf, Options, Places};
 use crate::core::sky_align::focal_px;
 
 #[derive(Debug, Clone, clap::Parser)]
-#[command(name = "aurion-photo", version = crate::VERSION, about = "Réduit le bruit des RAW choisis, sans toucher aux originaux")]
+#[command(name = "aurion-studio", version = crate::VERSION, about = "Réduit le bruit des RAW choisis, sans toucher aux originaux")]
 pub struct Args {
     /// Photos choisies (DNG d'Aurion). Les DNG voisins du même dossier servent aussi
     #[arg(required = true)]
@@ -22,7 +22,7 @@ pub struct Args {
     #[arg(long)]
     pub sortie: Option<PathBuf>,
     /// Part du bruit restant à retirer, de 0 (photos combinées seulement) à 100
-    #[arg(long, default_value_t = 100, value_parser = clap::value_parser!(u8).range(0..=100))]
+    #[arg(long, default_value_t = 85, value_parser = clap::value_parser!(u8).range(0..=100))]
     pub force: u8,
     /// Focale de l'objectif en mm, pour suivre les étoiles d'une photo à l'autre (sinon : celle écrite dans le DNG)
     #[arg(long, value_parser = focal)]
@@ -124,14 +124,16 @@ mod tests {
     }
 
     fn args(photo: &Path, more: &[&str]) -> Args {
-        Args::parse_from(["aurion-photo", photo.to_str().unwrap(), "--processeurs", "2"].iter().chain(more))
+        Args::parse_from(["aurion-studio", photo.to_str().unwrap(), "--processeurs", "2"].iter().chain(more))
     }
 
     fn spread(path: &Path) -> f64 {
         let mut r = DngReader::open(path).unwrap();
         let mut px = vec![0; (W * H) as usize];
         r.read_rows(0, H, &mut px).unwrap();
-        (px.iter().map(|&v| (v as f64 - 356.0).powi(2)).sum::<f64>() / px.len() as f64).sqrt()
+        // Levels may be finer than those of the sensor
+        let unit = r.info().black_level_mean() / 256.0;
+        (px.iter().map(|&v| (v as f64 / unit - 356.0).powi(2)).sum::<f64>() / px.len() as f64).sqrt()
     }
 
     #[test]
@@ -165,7 +167,7 @@ mod tests {
         std::fs::copy(&photos[0], moved(&photos[0])).unwrap();
         assert_eq!(run(&args(&moved(&photos[1]), &["--voisines", photos[0].parent().unwrap().to_str().unwrap()])), 0);
         assert!(chosen.join("DEBRUITE/aurora_20270320_213012_00001_DEBRUITE3.dng").exists());
-        assert!(Args::try_parse_from(["aurion-photo", "a.dng", "--voisines", "/nowhere"]).is_err());
+        assert!(Args::try_parse_from(["aurion-studio", "a.dng", "--voisines", "/nowhere"]).is_err());
     }
 
     #[test]
@@ -179,7 +181,7 @@ mod tests {
         let camera = DngCamera { make: "x".into(), model: "unknown".into(), date_time: String::new(), utc_offset: String::new(), exposure_us: 1, iso: 1, color_matrix: [1.0; 9], neutral: [1.0; 3], focal_mm: Some(12.0), pixel_um: Some(2.4) };
         write_dng(&mut std::fs::File::create(&photos[0]).unwrap(), W, H, &vec![0; (W * H) as usize], &DngLayout::default(), Some(&camera)).unwrap();
         assert!(close(focal_px(&photos[0], None), 5000.0) && close(focal_px(&photos[0], Some(6.0)), 2500.0));
-        assert!(Args::try_parse_from(["aurion-photo", "a.dng", "--focale", "0"]).is_err());
+        assert!(Args::try_parse_from(["aurion-studio", "a.dng", "--focale", "0"]).is_err());
     }
 
     #[test]

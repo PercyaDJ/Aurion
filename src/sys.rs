@@ -305,7 +305,7 @@ pub fn uptime_secs() -> Option<f64> {
     std::fs::read_to_string("/proc/uptime").ok()?.split_whitespace().next()?.parse().ok()
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))] // reads /sys
 mod usb_tests {
     use super::*;
 

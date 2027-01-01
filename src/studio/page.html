@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aurion Studio</title>
+<style>
+:root { color-scheme: dark; --fond: #0d1216; --bloc: #151c22; --bord: #2a353e; --texte: #e8eef1; --doux: #9fb0ba; --vert: #7fe0b0; --alerte: #ffb486; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--fond); color: var(--texte); font: 16px/1.5 system-ui, "Segoe UI", sans-serif; }
+main { max-width: 860px; margin: 0 auto; padding: 28px 20px 60px; }
+header { display: flex; align-items: baseline; gap: 12px; margin-bottom: 24px; }
+h1 { font-size: 22px; margin: 0; font-weight: 600; }
+header small { color: var(--doux); flex: 1; }
+h2 { font-size: 17px; margin: 0 0 4px; font-weight: 600; }
+section { background: var(--bloc); border: 1px solid var(--bord); border-radius: 10px; padding: 18px 20px; margin-bottom: 14px; }
+p { margin: 0 0 12px; } .doux { color: var(--doux); } .alerte { color: var(--alerte); }
+button, input, select { font: inherit; color: inherit; background: #1d262e; border: 1px solid var(--bord); border-radius: 7px; padding: 9px 14px; min-height: 42px; }
+button { cursor: pointer; } button:hover { border-color: var(--doux); } button:disabled { opacity: .45; cursor: default; }
+:focus-visible { outline: 2px solid var(--vert); outline-offset: 2px; }
+button.principal { background: var(--vert); border-color: var(--vert); color: #06281a; font-weight: 600; padding: 11px 26px; }
+button.lien { background: none; border: 0; color: var(--doux); text-decoration: underline; padding: 4px; min-height: 0; }
+.rangee { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.liste { display: grid; gap: 2px; max-height: 290px; overflow: auto; margin: 10px 0; }
+.ligne { display: flex; gap: 12px; align-items: center; padding: 9px 10px; border-radius: 7px; cursor: pointer; width: 100%; text-align: left; background: none; border: 1px solid transparent; }
+.ligne:hover { background: #1d262e; } .ligne:has(input:checked) { background: #1b2c27; border-color: #33604d; }
+.ligne input { width: 18px; height: 18px; min-height: 0; accent-color: var(--vert); flex: none; margin: 0; }
+.ligne .nom { flex: 1; overflow-wrap: anywhere; } .ligne .doux { font-size: 14px; white-space: nowrap; }
+fieldset { border: 0; margin: 12px 0 0; padding: 0; } legend { padding: 0; color: var(--doux); font-size: 14px; }
+progress { width: 100%; height: 12px; accent-color: var(--vert); margin: 8px 0; }
+details { margin-top: 12px; } summary { cursor: pointer; color: var(--doux); }
+details label { display: flex; gap: 12px; align-items: center; margin-top: 12px; flex-wrap: wrap; }
+details input[type=number] { width: 96px; }
+.compare { position: relative; overflow: hidden; border-radius: 8px; background: #000; margin-top: 14px; touch-action: none; }
+.compare img { display: block; width: 100%; user-select: none; -webkit-user-drag: none; }
+.compare img.avant { position: absolute; inset: 0; clip-path: inset(0 calc(100% - var(--x, 50%)) 0 0); }
+.compare::after { content: ""; position: absolute; top: 0; bottom: 0; left: var(--x, 50%); width: 2px; background: #fff; pointer-events: none; }
+.compare.detail { height: 520px; } .compare.detail img { width: auto; max-width: none; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); }
+.compare.detail img.avant { inset: auto; left: 50%; top: 50%; clip-path: inset(0 calc(100% - var(--xi, 50%)) 0 0); }
+.compare b { position: absolute; top: 10px; background: #000a; border-radius: 5px; padding: 2px 9px; font-size: 13px; font-weight: 500; pointer-events: none; }
+input[type=range] { width: 100%; padding: 0; min-height: 30px; accent-color: var(--vert); background: none; border: 0; }
+dialog { background: var(--bloc); color: inherit; border: 1px solid var(--bord); border-radius: 12px; width: min(640px, 94vw); padding: 20px; } dialog::backdrop { background: #000a; }
+ul { margin: 8px 0; padding-left: 20px; } [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+<header><h1>Aurion Studio</h1><small>{{version}}</small><button class="lien" id="quitter">Quitter</button></header>
+<p id="erreur" class="alerte" role="alert" hidden></p>
+
+<div id="choix">
+  <section>
+    <h2>1. Vos photos</h2>
+    <p class="doux" id="source-dit">La clé USB de la caméra, un dossier copié, ou un projet déjà sur le NAS.</p>
+    <div class="rangee" id="lieux"></div>
+    <div id="nuits" class="liste" hidden></div>
+    <fieldset id="lesquelles" hidden>
+      <legend>Photos à nettoyer</legend>
+      <div class="rangee">
+        <label class="ligne" style="width:auto"><input type="radio" name="quoi" value="aurores" checked><span>Les aurores seulement</span></label>
+        <label class="ligne" style="width:auto"><input type="radio" name="quoi" value="toutes"><span>Toutes les photos</span></label>
+      </div>
+    </fieldset>
+  </section>
+
+  <section id="bloc-ou">
+    <h2>2. Où les envoyer</h2>
+    <p class="doux" id="nas-dit">Recherche du NAS…</p>
+    <div class="rangee"><button id="nas-choisir">Choisir le dossier du NAS</button></div>
+    <div id="ou" class="liste"></div>
+    <div id="nouveau-nom" hidden><label>Nom du projet <input id="nom" size="34" maxlength="120" autocomplete="off"></label></div>
+    <div id="existants" hidden><input id="filtre" type="search" placeholder="Chercher un projet" aria-label="Chercher un projet"><div id="projets" class="liste"></div></div>
+  </section>
+
+  <section>
+    <h2>3. Nettoyer</h2>
+    <p class="doux" id="resume">Choisissez d'abord vos photos.</p>
+    <button class="principal" id="lancer" disabled>Lancer</button>
+    <details>
+      <summary>Réglages</summary>
+      <label>Force du nettoyage <input id="force" type="number" min="0" max="100" step="5"> <span class="doux">85 conseillé. 60 garde plus d'étoiles faibles et un grain fin.</span></label>
+      <label>Objectif de la HQ Camera <input id="focale" type="number" min="1" max="400" step="0.1"> mm <span class="doux">Sert à suivre les étoiles. Celui de la ZWO est lu dans ses photos.</span></label>
+    </details>
+  </section>
+</div>
+
+<section id="travail" hidden>
+  <h2 id="t-titre">Nettoyage en cours</h2>
+  <p class="doux" id="t-dit" aria-live="polite"></p>
+  <progress id="t-barre" max="1" value="0"></progress>
+  <p class="doux" id="t-fichier"></p>
+  <div id="t-echecs" hidden><p class="alerte" id="t-echecs-dit"></p><ul id="t-echecs-liste"></ul></div>
+  <div class="rangee">
+    <button id="arreter">Arrêter</button>
+    <button id="encore" class="principal" hidden>Traiter d'autres photos</button>
+    <button id="ouvrir" hidden>Ouvrir le dossier des résultats</button>
+  </div>
+  <div id="comparaison" hidden>
+    <div class="compare" id="compare"><img class="apres" alt="Après nettoyage"><img class="avant" alt="Avant nettoyage"><b style="left:10px">Avant</b><b style="right:10px">Après</b></div>
+    <input type="range" id="curseur" min="0" max="100" value="50" aria-label="Comparer avant et après">
+    <div class="rangee"><button id="detail" aria-pressed="false">Voir de près</button><span class="doux">Dernière photo nettoyée, éclaircie pour l'écran.</span></div>
+  </div>
+</section>
+</main>
+
+<dialog id="dossier" aria-labelledby="d-titre">
+  <h2 id="d-titre">Choisir un dossier</h2>
+  <p class="doux" id="d-chemin" style="overflow-wrap:anywhere"></p>
+  <div class="liste" id="d-liste"></div>
+  <div class="rangee"><button class="principal" id="d-ici">Choisir ce dossier</button><button id="d-fermer">Annuler</button></div>
+</dialog>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const el = (balise, attrs = {}, ...dedans) => { const e = Object.assign(document.createElement(balise), attrs); e.append(...dedans); return e; };
+const pluriel = (n, mot) => `${n.toLocaleString("fr-FR")} ${mot}${n > 1 ? "s" : ""}`;
+let lieux = [], source = null, nas = null, projets = null, enCours = false, vu = "";
+
+async function api(chemin, corps) {
+  let r;
+  try {
+    r = await fetch(chemin, corps === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(corps) });
+  } catch { throw new Error("Aurion Studio est fermé. Relancez le programme."); }
+  const v = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(v.erreur || "Demande refusée.");
+  return v;
+}
+function dire(e) { $("erreur").hidden = !e; $("erreur").textContent = e ? e.message : ""; if (e) $("erreur").scrollIntoView({ block: "nearest" }); }
+const essaie = f => async (...a) => { dire(null); try { await f(...a); } catch (e) { dire(e); } };
+
+/* 1. Photos */
+async function chargeLieux() {
+  const v = await api("lieux");
+  lieux = v.lieux; nas = v.nas_present ? v.nas : null;
+  $("lieux").replaceChildren(
+    ...lieux.filter(l => l.aurion).map(l => el("button", { textContent: `Clé Aurion (${l.path})`, onclick: essaie(() => ouvre(l.path)) })),
+    el("button", { textContent: "Choisir un dossier", onclick: () => parcours("Dossier des photos", ouvre) }),
+    ...(nas ? [el("button", { textContent: "Un projet du NAS", onclick: () => parcours("Projet du NAS", ouvre, nas) })] : []),
+    el("button", { className: "lien", textContent: "Actualiser", onclick: essaie(chargeLieux) }));
+  $("nas-dit").textContent = nas ? `NAS trouvé : ${nas}` : v.nas ? `Le NAS (${v.nas}) ne répond pas. Allumez-le, puis « Actualiser ».` : "NAS introuvable. Allumez-le puis « Actualiser », ou indiquez le dossier qui contient les années.";
+  projets = null;
+  if (nas) projets = (await api("projets")).projets;
+  destinations();
+}
+async function ouvre(chemin) {
+  $("source-dit").textContent = "Lecture du dossier…";
+  try { source = await api("source", { chemin }); }
+  catch (e) { source = null; $("source-dit").textContent = "La clé USB de la caméra, un dossier copié, ou un projet déjà sur le NAS."; $("nuits").hidden = $("lesquelles").hidden = true; destinations(); throw e; }
+  $("source-dit").textContent = source.chemin;
+  $("nuits").replaceChildren(...source.nuits.map(n => el("label", { className: "ligne" },
+    el("input", { type: "checkbox", value: n.date, checked: true, onchange: resume }),
+    el("span", { className: "nom", textContent: n.titre }),
+    el("span", { className: "doux", textContent: `${pluriel(n.aurores, "aurore")} sur ${pluriel(n.photos, "photo")}` }))));
+  $("nuits").hidden = $("lesquelles").hidden = false;
+  if (!source.nuits.some(n => n.aurores)) document.querySelector("[name=quoi][value=toutes]").checked = true;
+  $("nom").value = source.nuits[0].titre;
+  destinations();
+}
+
+/* 2. Destination */
+const ou = () => document.querySelector("[name=ou]:checked")?.value;
+function destinations() {
+  const avant = ou();
+  const choix = source?.projet ? [["sur_place", "Dans ce projet, à la place des originaux", "originaux gardés à part"]]
+    : [...(nas ? [["nouveau", "Un nouveau projet", ""], ["projet", "Un projet existant", "par exemple votre voyage"]] : []), ["ordinateur", "Sur cet ordinateur pour l'instant", "à envoyer plus tard"]];
+  $("nas-choisir").hidden = !!source?.projet; $("nas-choisir").textContent = nas ? "Changer de dossier" : "Choisir le dossier du NAS";
+  $("ou").replaceChildren(...choix.map(([v, nom, aide], i) => el("label", { className: "ligne" },
+    el("input", { type: "radio", name: "ou", value: v, checked: avant ? v === avant : i === 0, onchange: resume }),
+    el("span", { className: "nom", textContent: nom }), el("span", { className: "doux", textContent: aide }))));
+  if (!ou()) document.querySelector("[name=ou]").checked = true;
+  listeProjets();
+}
+function listeProjets() {
+  const choisi = document.querySelector("[name=projet]:checked")?.value, f = $("filtre").value.toLowerCase();
+  $("projets").replaceChildren(...(projets || []).filter(p => p.path === choisi || `${p.name} ${p.month}`.toLowerCase().includes(f)).slice(0, 60).map(p => el("label", { className: "ligne" },
+    el("input", { type: "radio", name: "projet", value: p.path, checked: p.path === choisi, onchange: resume }),
+    el("span", { className: "nom", textContent: p.name }), el("span", { className: "doux", textContent: p.month }))));
+  resume();
+}
+
+/* 3. Lancer */
+const nuits = () => [...document.querySelectorAll("#nuits input:checked")].map(i => i.value);
+const toutes = () => document.querySelector("[name=quoi]:checked").value === "toutes";
+function destination() {
+  const v = ou();
+  if (v === "nouveau") return $("nom").value.trim() ? { nouveau: $("nom").value } : null;
+  if (v === "projet") { const p = document.querySelector("[name=projet]:checked"); return p && { projet: p.value }; }
+  return v;
+}
+function resume() {
+  $("nouveau-nom").hidden = ou() !== "nouveau" || !source;
+  $("existants").hidden = ou() !== "projet";
+  const n = source ? source.nuits.filter(x => nuits().includes(x.date)).reduce((s, x) => s + (toutes() ? x.photos : x.aurores), 0) : 0;
+  const pret = n > 0 && !!destination();
+  $("lancer").disabled = !pret;
+  $("resume").textContent = !source ? "Choisissez d'abord vos photos." : !n ? "Aucune photo à nettoyer avec ce choix." : !pret ? "Choisissez où les envoyer."
+    : `${pluriel(n, "photo")} à nettoyer. Comptez 10 à 30 secondes par photo. Vos originaux ne sont jamais modifiés.`;
+}
+$("lancer").onclick = essaie(async () => {
+  await api("reglages", { force: +$("force").value, focal_mm: +$("focale").value });
+  await api("lancer", { nuits: nuits(), aurores_seulement: !toutes(), destination: destination() });
+  vu = ""; $("comparaison").hidden = true;
+  await suit();
+});
+
+/* Avancement */
+function duree(s) { return s < 90 ? "environ une minute" : s < 5400 ? `environ ${Math.round(s / 60)} minutes` : `environ ${(s / 3600).toFixed(1).replace(".", ",")} heures`; }
+function montre(v) {
+  const a = v.avancement, fini = a.finished && !v.en_cours;
+  $("choix").hidden = true; $("travail").hidden = false;
+  const reste = a.total - a.done;
+  $("t-titre").textContent = !fini ? (a.step === "JPEG" ? "Envoi des JPEG" : "Nettoyage en cours") : a.stopped ? "Arrêté" : a.failed.length ? "Terminé, avec des photos à revoir" : "Terminé";
+  $("t-barre").hidden = fini; $("t-barre").max = a.total || 1; $("t-barre").value = a.done;
+  $("t-dit").textContent = !fini ? `${a.done} sur ${pluriel(a.total, "photo")}${a.seconds_left != null && reste ? `, encore ${duree(a.seconds_left)}` : ""}. Vous pouvez laisser l'ordinateur travailler.`
+    : [pluriel(a.cleaned, "photo nettoyée").replace("photo nettoyées", "photos nettoyées"), a.already && `${a.already} déjà faites`, a.sent && `${a.sent} sur le NAS`, a.jpegs && `${a.jpegs} JPEG sur le NAS`].filter(Boolean).join(", ") + "."
+      + (a.stopped ? " Relancez quand vous voulez : rien ne sera recalculé." : a.waiting ? ` ${a.waiting} attendent sur l'ordinateur : rallumez le NAS et relancez, rien ne sera recalculé.` : a.sent ? " Ouvrez le projet dans labo-photo pour les retoucher." : "");
+  $("t-fichier").textContent = fini ? "" : a.current;
+  $("t-echecs").hidden = !a.failed.length;
+  $("t-echecs-dit").textContent = `${pluriel(a.failed.length, "problème")} :`;
+  if ($("t-echecs-liste").childElementCount !== a.failed.length) $("t-echecs-liste").replaceChildren(...a.failed.map(t => el("li", { textContent: t })));
+  $("arreter").hidden = fini; $("encore").hidden = !fini; $("ouvrir").hidden = !fini || !!a.sent && !a.waiting;
+  if (v.apercu && v.apercu !== vu && (fini || !vu || Date.now() - montre.t > 30000)) {
+    vu = v.apercu; montre.t = Date.now();
+    apercu().catch(() => {});
+  }
+}
+async function apercu() {
+  const images = await Promise.all(["avant", "apres"].map(async w => { const r = await fetch("apercu/" + w); if (!r.ok) throw 0; return URL.createObjectURL(await r.blob()); }));
+  for (const [i, c] of ["avant", "apres"].entries()) { const img = document.querySelector("#compare img." + c); URL.revokeObjectURL(img.src); img.src = images[i]; }
+  $("comparaison").hidden = false;
+}
+async function suit() {
+  clearTimeout(suit.t);
+  try {
+    const v = await api("etat"); enCours = v.en_cours;
+    if (document.activeElement !== $("force") && $("travail").hidden && !suit.regle) { $("force").value = v.reglages.force; $("focale").value = v.reglages.focal_mm; suit.regle = true; }
+    if (v.en_cours || v.avancement.finished && !suit.encore) montre(v);
+    if (v.en_cours) suit.encore = false;
+  } catch (e) { dire(e); return; }
+  suit.t = setTimeout(suit, enCours ? 1000 : 20000);
+}
+$("arreter").onclick = essaie(async () => { await api("arreter", {}); $("t-titre").textContent = "Arrêt après la photo en cours…"; });
+$("encore").onclick = essaie(async () => { suit.encore = true; $("travail").hidden = true; $("choix").hidden = false; await chargeLieux(); });
+$("ouvrir").onclick = essaie(() => api("ouvrir", {}));
+$("quitter").onclick = essaie(async () => {
+  if (enCours && !confirm("Un nettoyage est en cours. Arrêter et quitter ? Il reprendra où il en était.")) return;
+  if (enCours) await api("arreter", {});
+  await api("quitter", {}); clearTimeout(suit.t);
+  document.querySelector("main").replaceChildren(el("p", { textContent: "Aurion Studio est fermé. Vous pouvez fermer cette fenêtre." })); window.close();
+});
+
+/* Comparaison */
+function place() {
+  const c = $("compare"), x = +$("curseur").value, img = c.querySelector(".apres");
+  c.style.setProperty("--x", x + "%");
+  const cadre = c.clientWidth, l = img.naturalWidth || cadre;
+  c.style.setProperty("--xi", ((l - cadre) / 2 + cadre * x / 100) / l * 100 + "%");
+}
+$("curseur").oninput = place; addEventListener("resize", place);
+$("compare").onpointermove = e => { if (e.pointerType === "mouse" && !e.buttons) return; const r = $("compare").getBoundingClientRect(); $("curseur").value = (e.clientX - r.left) / r.width * 100; place(); };
+$("compare").onpointerdown = e => $("compare").onpointermove(e);
+$("detail").onclick = () => { const on = $("compare").classList.toggle("detail"); $("detail").setAttribute("aria-pressed", on); $("detail").textContent = on ? "Voir en entier" : "Voir de près"; place(); };
+document.querySelector("#compare .apres").onload = place;
+
+/* Choix d'un dossier */
+let choisi = null, suite = null;
+function parcours(titre, f, depart) { suite = f; $("d-titre").textContent = titre; $("dossier").showModal(); essaie(() => va(depart || null))(); }
+async function va(chemin) {
+  choisi = chemin; $("d-ici").disabled = !chemin;
+  const ligne = (nom, c) => el("button", { className: "ligne", textContent: nom, onclick: essaie(() => va(c)) });
+  if (!chemin) { $("d-chemin").textContent = "Disques et partages de cet ordinateur"; $("d-liste").replaceChildren(...lieux.map(l => ligne(l.path, l.path))); return; }
+  const v = await api("dossiers?chemin=" + encodeURIComponent(chemin));
+  $("d-chemin").textContent = v.chemin;
+  $("d-liste").replaceChildren(ligne("↑ Dossier au-dessus", v.parent), ...v.dossiers.map(d => ligne(d.nom, d.chemin)));
+  $("d-liste").scrollTop = 0;
+}
+$("d-ici").onclick = essaie(async () => { $("dossier").close(); await suite(choisi); });
+$("d-fermer").onclick = () => $("dossier").close();
+$("nas-choisir").onclick = () => parcours("Dossier du NAS qui contient les années", async c => { await api("nas", { chemin: c }); await chargeLieux(); });
+$("nom").oninput = resume; $("filtre").oninput = listeProjets;
+document.querySelectorAll("[name=quoi]").forEach(i => i.onchange = resume);
+suit(); essaie(chargeLieux)();
+</script>
+</body>
+</html>

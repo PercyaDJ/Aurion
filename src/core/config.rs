@@ -1240,6 +1240,7 @@ mod tests {
         assert_eq!(merged.preset_name, "Moonlight");
     }
 
+    #[cfg(unix)] // rights of the file, as on the camera
     #[test]
     fn test_save_is_atomic_and_private() {
         use std::os::unix::fs::PermissionsExt;

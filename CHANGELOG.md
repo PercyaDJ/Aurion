@@ -1,8 +1,14 @@
 # Journal des versions
 
-## Non publié
+## 1.23.0
 
-**Des étoiles nettes jusqu'aux bords** (`aurion-photo`, sur ordinateur)
+**Aurion Studio, du RAW bruité à labo-photo** (PC Windows ou Linux)
+- Une fenêtre en trois étapes : vos photos, où les envoyer, lancer. Avant et après sous un curseur.
+- Chaque aurore est fusionnée avec ses voisines, puis nettoyée. Étoiles, branches et rayons gardés, poses courtes inchangées.
+- Envoi sur le NAS, dans un projet au choix : la photo propre prend la place de l'original, qui est gardé à part. Chaque
+  copie est relue avant tout remplacement. NAS éteint ou arrêt en route : rien n'est recalculé.
+
+**Des étoiles nettes jusqu'aux bords** (Aurion Studio)
 - Les étoiles des photos voisines sont superposées en tenant compte de l'objectif, droit ou fisheye. Avant, le nettoyage
   effaçait beaucoup d'étoiles faibles au bord : 12 % restaient visibles, 71 % maintenant (images calculées, ZWO et 7,5 mm).
 - Les rayons d'aurore et le paysage ne changent pas. Trop peu d'étoiles : résultat comme avant.

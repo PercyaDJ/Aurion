@@ -95,7 +95,7 @@ impl Options {
 
     /// On a computer, the day after.
     pub fn computer(threads: usize, denoise: f32) -> Self {
-        Self { threads: threads.max(1), denoise: Some(denoise.clamp(0.0, 1.0)), follow_stars: true, focal_mm: None, band_cells: 128 }
+        Self { threads: threads.max(1), denoise: Some(denoise.clamp(0.0, 1.0)), follow_stars: true, focal_mm: None, band_cells: 256 }
     }
 
     /// Focal length of the lens (mm), for photos that do not say it.
@@ -233,7 +233,7 @@ struct Source {
     black: [f32; 4],
     scale: f32,
     name: String,
-    /// Whole photo after the alignment: replaces what [`Source::cells`] reads.
+    /// Whole photo, repaired then aligned: replaces what [`Source::cells`] reads.
     aligned: Option<Arc<Planes>>,
 }
 
@@ -378,6 +378,88 @@ fn measure_noise(reference: &mut Source, mut other: Option<&mut Source>, ch: usi
     Ok(Noise { base: (my - slope * mx.max(0.0)).max(0.2) as f32, slope: slope as f32 })
 }
 
+/// Start of `Software` in the photos cleaned on a computer. labo-photo reads
+/// it too: such a photo is not to be cleaned again.
+pub const CLEANED_BY: &str = "Aurion Studio";
+
+fn signature(force: f32, photos: usize) -> String {
+    format!("{CLEANED_BY} {}, force {}, {photos} photos", crate::VERSION, (force * 100.0).round())
+}
+
+/// Strength a photo was cleaned with on a computer, None for an original.
+pub fn cleaned_force(path: &Path) -> Option<u8> {
+    crate::core::dng::software(path)?.strip_prefix(CLEANED_BY)?.split(", ").find_map(|p| p.strip_prefix("force ")?.parse().ok())
+}
+
+/// What a white light gives in each position of the Bayer cell, 1 on average.
+fn neutral(path: &Path, info: &DngInfo) -> [f32; 4] {
+    let n = crate::core::dng::as_shot_neutral(path).unwrap_or([1.0; 3]);
+    let v: [f64; 4] = std::array::from_fn(|p| info.cfa_pattern.get(p).and_then(|&c| n.get(c as usize)).copied().unwrap_or(1.0));
+    let mean = v.iter().sum::<f64>() / 4.0;
+    v.map(|v| (v / mean) as f32)
+}
+
+/// Defects of the sensor that the darks do not remove, on whole photos.
+fn repair(photos: Vec<Planes>, w: usize, h: usize, threads: usize) -> Vec<Planes> {
+    let mut photos = photos;
+    for group in photos.chunks_mut(threads.max(1)) {
+        std::thread::scope(|s| {
+            for planes in group {
+                s.spawn(move || {
+                    for p in planes {
+                        remove_hot_pixels(p, w, h);
+                        remove_bands(p, w, h);
+                    }
+                });
+            }
+        });
+    }
+    photos
+}
+
+/// Isolated bright pixels: far above every neighbour of the same colour. A
+/// star spreads on several of them, and is kept.
+fn remove_hot_pixels(p: &mut [f32], w: usize, h: usize) {
+    let src = p.to_vec();
+    for y in 1..h.saturating_sub(1) {
+        // Usual gap between neighbours on this row, as standard deviations
+        let row = &src[y * w..(y + 1) * w];
+        let mut gaps: Vec<f32> = row.windows(2).map(|n| (n[1] - n[0]).abs()).collect();
+        let usual = (median(&mut gaps) * 1.05).max(0.5);
+        for x in 1..w.saturating_sub(1) {
+            let i = y * w + x;
+            if src[i] < row[x - 1] + 4.0 * usual {
+                continue;
+            }
+            let mut near = [src[i - w - 1], src[i - w], src[i - w + 1], src[i - 1], src[i + 1], src[i + w - 1], src[i + w], src[i + w + 1]];
+            let max = near.iter().copied().fold(f32::MIN, f32::max);
+            let level = median(&mut near);
+            // The neighbours are at the level of the sky: not the heart of a star
+            if src[i] > level + 8.0 * usual && max < level + 4.0 * usual {
+                p[i] = level;
+            }
+        }
+    }
+}
+
+/// Horizontal bands: offset of a whole row that the rows around do not have.
+fn remove_bands(p: &mut [f32], w: usize, h: usize) {
+    const REACH: usize = 15;
+    let around = box_mean(p, w, h, REACH);
+    for (row, near) in p.chunks_mut(w).zip(around.chunks(w)) {
+        let gaps: Vec<f32> = row.iter().zip(near).map(|(v, a)| v - a).collect();
+        let limit = 4.5 * median(&mut gaps.iter().map(|g| g.abs()).collect::<Vec<_>>());
+        let (sum, count) = gaps.iter().filter(|g| g.abs() <= limit).fold((0.0, 0), |(s, n), g| (s + g, n + 1));
+        let offset = if count > w / 2 { sum / count as f32 } else { 0.0 };
+        // A band is far under the noise of a pixel: more is the scene (horizon)
+        let noise = median(&mut row.windows(2).map(|n| (n[1] - n[0]).abs()).collect::<Vec<_>>());
+        if offset.abs() > 0.3 * noise {
+            continue;
+        }
+        row.iter_mut().for_each(|v| *v -= offset);
+    }
+}
+
 fn ramp(v: f32, full: f32, none: f32) -> f32 {
     ((none - v) / (none - full)).clamp(0.0, 1.0)
 }
@@ -474,6 +556,10 @@ struct Job<'a> {
     dark: Option<ScaledDark<'a>>,
     denoise: Option<f32>,
     white: f32,
+    /// What a white light gives in each position of the Bayer cell.
+    neutral: [f32; 4],
+    /// The levels written are this much finer than those of the sensor.
+    finer: f32,
     /// Per cell, 1 on a star found by the alignment: only merged, a faint one
     /// would be taken for noise.
     stars: Option<Vec<f32>>,
@@ -493,7 +579,7 @@ fn band(sources: &mut [Source], top: usize, bottom: usize, job: &Job) -> Result<
         let relative: Vec<f32> = m.weight.iter().zip(&m.squares).map(|(w, s)| s / (w * w)).collect();
         // Half of the variance of a difference
         let one = Noise { base: job.noise.base / 2.0, slope: job.noise.slope / 2.0 };
-        let clean = raw_denoise::denoise(&m.planes, cw, rows, &relative, one);
+        let clean = raw_denoise::denoise(&m.planes, cw, rows, &relative, one, job.neutral);
         for (v, c) in m.planes.iter_mut().zip(&clean) {
             for (i, (v, c)) in v.iter_mut().zip(c).enumerate() {
                 // Where the photos could not be merged, its noise is still there
@@ -505,6 +591,10 @@ fn band(sources: &mut [Source], top: usize, bottom: usize, job: &Job) -> Result<
     // Untouched pixels (odd last column) come from the reference
     let black = sources[0].black;
     let mut out = Band { pixels: sources[0].rows(top * 2, (bottom - top) * 2)?, gain: 0.0, kept: 0 };
+    if job.finer > 1.0 {
+        let max = (job.white * job.finer) as u32;
+        out.pixels.iter_mut().for_each(|p| *p = (*p as u32 * job.finer as u32).min(max) as u16);
+    }
     for cy in top..bottom {
         for cx in 0..cw {
             let i = (cy - from) * cw + cx;
@@ -513,8 +603,9 @@ fn band(sources: &mut [Source], top: usize, bottom: usize, job: &Job) -> Result<
             for (p, s) in m.planes.iter().enumerate() {
                 let px = &mut out.pixels[((cy - top) * 2 + p / 2) * w + cx * 2 + p % 2];
                 // A saturated pixel stays saturated, dark or not
-                if (*px as f32) < job.white {
-                    *px = (s[i] + black[p]).round().clamp(0.0, job.white) as u16;
+                let max = job.white * job.finer;
+                if (*px as f32) < max {
+                    *px = ((s[i] + black[p]) * job.finer).round().clamp(0.0, max) as u16;
                 }
             }
         }
@@ -563,6 +654,12 @@ pub fn merge(
         Some(d) => Some(ScaledDark { values: d.values, factor: dark_factor(&mut sources[0], d)? }),
         None => None,
     };
+    if frames.is_some() && options.denoise.is_some() {
+        let whole = sources.iter_mut().map(|s| s.cells(0, ch, dark)).collect::<Result<Vec<_>, _>>()?;
+        for (s, planes) in sources.iter_mut().zip(repair(whole, cw, ch, options.threads)) {
+            s.aligned = Some(Arc::new(planes));
+        }
+    }
     let (first, rest) = sources.split_at_mut(1);
     let noise = measure_noise(&mut first[0], rest.first_mut(), ch, dark)?;
     let white = info.white_level.unwrap_or(u16::MAX as u32).min(u16::MAX as u32) as f32;
@@ -574,16 +671,18 @@ pub fn merge(
         let seconds: Vec<f64> = neighbours.iter().map(|n| n.seconds).collect();
         if let Some(a) = sky_align::align(&base, &mut others, &seconds, (cw, ch), focal, noise, options.threads) {
             (sky, stars) = (Some(a.stats), Some(a.stars));
-            aligned = others.into_iter().map(Arc::new).collect();
+            for (s, o) in sources[1..].iter_mut().zip(others) {
+                s.aligned = Some(Arc::new(o));
+            }
         }
     }
-    let job = Job { noise, dark, denoise: options.denoise, white, stars };
+    aligned.extend(sources.iter().map(|s| s.aligned.clone()));
     let mut workers = vec![sources];
     while workers.len() < options.threads {
         workers.push(open()?);
     }
     for sources in &mut workers {
-        sources[1..].iter_mut().zip(&aligned).for_each(|(s, a)| s.aligned = Some(a.clone()));
+        sources.iter_mut().zip(&aligned).for_each(|(s, a)| s.aligned = a.clone());
     }
 
     // Same temporary name as the other files of a night: a power cut leaves
@@ -592,6 +691,11 @@ pub fn merge(
     let written = (|| {
         // Where the rows go: not the same place as in a compressed reference
         let target = crate::core::dng::copy_editable(reference, &tmp).map_err(|e| e.to_string())?;
+        let finer = if options.denoise.is_some() { crate::core::dng::finer_levels(&tmp).map_err(|e| e.to_string())? } else { 1 } as f32;
+        if let Some(force) = options.denoise {
+            crate::core::dng::set_software(&tmp, &signature(force, paths.len())).map_err(|e| e.to_string())?;
+        }
+        let job = Job { noise, dark, denoise: options.denoise, white, neutral: neutral(reference, &info), finer, stars };
         let mut file = std::fs::OpenOptions::new().write(true).open(&tmp).map_err(|e| e.to_string())?;
         let (mut gain, mut kept) = (0f64, 0u64);
         let mut top = 0;
@@ -722,45 +826,72 @@ fn night_log(raw_dir: &Path) -> std::collections::HashMap<u64, SessionEvent> {
         .collect()
 }
 
-/// A photo, then those taken around it: in its folder, then in `also`, where
-/// the others stay once the sorting has moved the chosen ones.
+/// RAW files of some folders; one present twice counts where it is first.
+fn raws_of(dirs: &[&Path]) -> Vec<PathBuf> {
+    let mut seen = std::collections::HashSet::new();
+    dirs.iter().flat_map(|d| names_in(d).into_iter().filter(|f| layout::is_raw(f)).map(|f| d.join(f))).filter(|p| seen.insert(file_name(p))).collect()
+}
+
+/// A photo, then those of `files` taken around it.
 /// The settings come from the log of the night, or from the DNG itself when
 /// the photos were copied without it.
-fn around(photo: &Path, also: Option<&Path>) -> (Vec<Shot>, DarkKey) {
-    let raw_dir = photo.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+fn around(photo: &Path, files: &[PathBuf]) -> (Vec<Shot>, DarkKey) {
     let name = file_name(photo);
-    let dirs: Vec<&Path> = std::iter::once(raw_dir).chain(also).collect();
+    let seconds = |file: &str| layout::parse_image_timestamp(file).map(|t| t.duration_since(crate::core::time::CivilDateTime::MIN).as_secs());
+    let at = seconds(&name);
+    let near: Vec<(&PathBuf, i64)> = (files.iter())
+        .filter(|f| file_name(f) != name)
+        .filter_map(|f| Some((f, seconds(&file_name(f)).filter(|t| (t - at.unwrap_or(i64::MIN / 2)).abs() <= MAX_GAP_SECS)?)))
+        .collect();
+    let dir = |p: &Path| p.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")).to_path_buf();
+    let dirs: std::collections::BTreeSet<PathBuf> = near.iter().map(|(f, _)| dir(f)).chain([dir(photo)]).collect();
     let log: std::collections::HashMap<_, _> = dirs.iter().flat_map(|d| night_log(d)).collect();
-    let settings = |dir: &Path, file: &str| -> Option<(u32, u64, DarkKey)> {
-        if let Some(ev) = layout::parse_frame_number(file).and_then(|n| log.get(&n)) {
+    let settings = |file: &Path| -> Option<(u32, u64, DarkKey)> {
+        if let Some(ev) = layout::parse_frame_number(&file_name(file)).and_then(|n| log.get(&n)) {
             // Really applied, when the camera says it
             let iso = ev.analogue_gain.map_or(ev.iso, |g| (g * 100.0).round() as u32);
             let key = DarkKey { iso: ev.iso, shutter_us: ev.exposure_us, temp_c: ev.sensor_temp_c };
             return Some((iso, ev.exposure_applied_us.unwrap_or(ev.exposure_us), key));
         }
-        let (iso, shutter_us) = crate::core::dng::exposure_settings(&dir.join(file))?;
+        let (iso, shutter_us) = crate::core::dng::exposure_settings(file)?;
         Some((iso, shutter_us, DarkKey { iso, shutter_us, temp_c: None }))
     };
-    let seconds = |file: &str| layout::parse_image_timestamp(file).map(|t| t.duration_since(crate::core::time::CivilDateTime::MIN).as_secs());
-    let (iso, shutter_us, dark) = settings(raw_dir, &name).unwrap_or((0, 0, DarkKey { iso: 0, shutter_us: 0, temp_c: None }));
-    let at = seconds(&name);
-    let mut shots = vec![Shot { path: photo.to_path_buf(), at: at.unwrap_or(0), iso, shutter_us }];
+    let (iso, shutter_us, dark) = settings(photo).unwrap_or((0, 0, DarkKey { iso: 0, shutter_us: 0, temp_c: None }));
     // Without a time in its name, a photo stands alone
-    let Some(at) = at else { return (shots, dark) };
-    // A photo present in both folders counts once
-    let mut seen = std::collections::HashSet::from([name]);
-    for dir in dirs {
-        for file in names_in(dir) {
-            let Some(t) = seconds(&file).filter(|t| layout::is_raw(&file) && (t - at).abs() <= MAX_GAP_SECS) else { continue };
-            if !seen.insert(file.clone()) {
-                continue;
-            }
-            if let Some((iso, shutter_us, _)) = settings(dir, &file) {
-                shots.push(Shot { path: dir.join(file), at: t, iso, shutter_us });
-            }
-        }
-    }
+    let mut shots = vec![Shot { path: photo.to_path_buf(), at: at.unwrap_or(0), iso, shutter_us }];
+    shots.extend(near.into_iter().filter_map(|(f, at)| settings(f).map(|(iso, shutter_us, _)| Shot { path: f.clone(), at, iso, shutter_us })));
     (shots, dark)
+}
+
+/// Clean one photo on a computer, with the help of those of `files` taken
+/// around it, and write it in `out`. Returns the dark used. Blocking.
+pub fn clean_to(photo: &Path, files: &[PathBuf], master_dir: Option<&Path>, out: &Path, options: Options, shelf: &mut DarkShelf, cache: &mut Cache) -> Result<(Option<String>, MergeStats), String> {
+    let (shots, key) = around(photo, files);
+    let mut near = neighbours(&shots, 0);
+    let first = merge_with_dark(photo, &near, &key, master_dir, out, options, shelf, Some(cache), |_, _| {});
+    if first.is_ok() {
+        return first;
+    }
+    // One unreadable neighbour (key pulled out too early) must not lose the photo
+    let before = near.len();
+    near.retain(|n| Frame::load(&n.path).is_ok());
+    if near.len() == before {
+        return first;
+    }
+    merge_with_dark(photo, &near, &key, master_dir, out, options, shelf, Some(cache), |_, _| {})
+}
+
+#[allow(clippy::too_many_arguments)]
+fn merge_with_dark(photo: &Path, near: &[Neighbour], key: &DarkKey, master_dir: Option<&Path>, out: &Path, options: Options, shelf: &mut DarkShelf, cache: Option<&mut Cache>, progress: impl FnMut(u32, u32)) -> Result<(Option<String>, MergeStats), String> {
+    let size = DngReader::open(photo).map(|r| r.info().width as usize * r.info().height as usize).unwrap_or(0);
+    let chosen = master_dir.and_then(|dir| closest_dark(&names_in(dir), key.iso, key.shutter_us, key.temp_c).map(|(name, expected)| (dir, name, expected)));
+    let dark = chosen.as_ref().and_then(|(dir, name, expected)| {
+        let values = shelf.values(dir.join(name)).filter(|v| v.len() == size)?;
+        Some(Dark { values, expected: *expected })
+    });
+    let used = dark.is_some();
+    let stats = merge(photo, near, dark, out, options, cache, progress)?;
+    Ok((chosen.filter(|_| used).map(|d| d.1), stats))
 }
 
 /// Where the other photos and the darks are, and where the result goes.
@@ -781,21 +912,17 @@ pub fn clean_raw(photo: &Path, places: &Places, options: Options, shelf: &mut Da
     if let Some(f) = names_in(places.out_dir).into_iter().find(|f| !places.redo && f.starts_with(&start) && layout::is_raw(f)) {
         return Ok(CleanPhoto { filename: f, dark: None, stats: None });
     }
-    let (shots, key) = around(photo, places.also);
+    let dir = photo.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let dirs: Vec<&Path> = std::iter::once(dir).chain(places.also).collect();
+    let (shots, key) = around(photo, &raws_of(&dirs));
     let near = neighbours(&shots, 0);
     if near.is_empty() && options.denoise.is_none() {
         return Err("aucun autre RAW aux mêmes réglages dans les 90 secondes autour".into());
     }
-    let size = DngReader::open(photo).map(|r| r.info().width as usize * r.info().height as usize).unwrap_or(0);
-    let chosen = closest_dark(&names_in(places.master_dir), key.iso, key.shutter_us, key.temp_c);
-    let dark = chosen.as_ref().and_then(|(name, expected)| {
-        let values = shelf.values(places.master_dir.join(name)).filter(|v| v.len() == size)?;
-        Some(Dark { values, expected: *expected })
-    });
     let filename = format!("{}{}.dng", start, near.len() + 1);
     std::fs::create_dir_all(places.out_dir).map_err(|e| e.to_string())?;
-    let stats = merge(photo, &near, dark, &places.out_dir.join(&filename), options, cache, progress)?;
-    Ok(CleanPhoto { filename, dark: chosen.filter(|_| dark.is_some()).map(|d| d.0), stats: Some(stats) })
+    let (dark, stats) = merge_with_dark(photo, &near, &key, Some(places.master_dir), &places.out_dir.join(&filename), options, shelf, cache, progress)?;
+    Ok(CleanPhoto { filename, dark, stats: Some(stats) })
 }
 
 /// Merge a photo of `night_dir` (JPG or DNG name) with its neighbours, into
@@ -971,11 +1098,17 @@ mod tests {
     #[test]
     fn a_computer_gives_the_same_image_with_any_number_of_threads_and_removes_more_noise() {
         let n = night(5, &DngLayout::default(), 12.0, 0.0);
+        assert_eq!(DngLayout::default().white_level, 4095);
         let run = |threads, neighbours: &[Neighbour], denoise| {
             let out = n.dir.path().join("pc.dng");
             merge(&n.shots[0].path, neighbours, None, &out, Options { band_cells: 32, ..Options::computer(threads, denoise) }, Some(&mut Cache::default()), |_, _| {}).unwrap();
-            pixels(&out)
+            // 12 bits: levels written 16 times finer, and the file is signed
+            let info = DngReader::open(&out).unwrap().info().clone();
+            assert_eq!((info.white_level, info.black_level_mean()), (Some(65520), 4096.0));
+            assert_eq!(cleaned_force(&out), Some((denoise * 100.0) as u8));
+            pixels(&out).into_iter().map(|v| (v as f32 / 16.0).round() as u16).collect::<Vec<u16>>()
         };
+        assert_eq!(cleaned_force(&n.shots[0].path), None);
         let all = &n.shots[1..];
         let (one, four) = (run(1, all, 1.0), run(4, all, 1.0));
         assert!(one.iter().zip(&four).all(|(a, b)| a.abs_diff(*b) <= 1));

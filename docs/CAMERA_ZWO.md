@@ -84,7 +84,7 @@ Champ sur ce capteur : 104° × 82° (calcul). Dans *Réglages photo* : 7,5 mm e
   étire le ciel, jusqu'à 2,6 fois : les étoiles y filent plus tôt ;
 - coins sombres : essayés sur des ciels calculés avec dix fois moins de lumière dans les coins, couché et debout. Une aurore
   y reste vue, et ils n'en inventent pas ;
-- réduction du bruit sur l'ordinateur : `aurion-photo` suit les étoiles en tenant compte de l'étirement du ciel au bord
+- réduction du bruit sur l'ordinateur : `aurion-studio` suit les étoiles en tenant compte de l'étirement du ciel au bord
   ([mesures sur images calculées](GUIDE_PHOTO.md#levier-4--combiner-plusieurs-photos)). La focale choisie est écrite dans
   chaque DNG : choisissez-la avant la première nuit. Dans la caméra, *Réduire le bruit* ne suit pas les étoiles.
 

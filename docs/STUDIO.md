@@ -1,53 +1,46 @@
-# Aurion Studio : réduire le bruit sur votre PC
+# Aurion Studio : nettoyer vos RAW et les envoyer à labo-photo
 
-Vous donnez le dossier d'une nuit, il rend des RAW propres à retoucher.
+## Installer
+
+Un seul fichier, rien à installer :
+[Windows](https://github.com/PercyaDJ/Aurion/releases/latest/download/aurion-studio-windows.exe) ou
+[Linux](https://github.com/PercyaDJ/Aurion/releases/latest/download/aurion-studio-linux).
+
+- **Windows** : double-clic. Si « Windows a protégé votre ordinateur » s'affiche : *Informations complémentaires*, puis
+  *Exécuter quand même* (le programme n'a pas de signature payante).
+- **Linux**, dans le dossier du téléchargement :
+
+  ```bash
+  chmod +x aurion-studio-linux && ./aurion-studio-linux
+  ```
 
 ## Utiliser
 
-1. Téléchargez la dernière version :
-   [Windows](https://github.com/PercyaDJ/Aurion/releases/latest/download/aurion-studio-windows.exe) ou
-   [Linux](https://github.com/PercyaDJ/Aurion/releases/latest/download/aurion-studio-linux). Rien à installer.
-2. Copiez la nuit sur le PC (plus rapide que depuis la clé USB).
-3. **Windows** : double-clic, puis choisissez le dossier. Si Windows affiche « a protégé votre ordinateur », cliquez sur
-   *Informations complémentaires*, puis *Exécuter quand même* : le programme n'a pas de signature payante.
+1. **Vos photos** : la clé USB de la caméra, un dossier copié, ou un projet déjà sur le NAS.
+2. **Où les envoyer** : nouveau projet, projet existant, ou sur cet ordinateur pour l'instant.
+3. **Lancer**. Vous pouvez arrêter et relancer : ce qui est fait n'est pas refait.
 
-   **Linux**, dans le dossier du téléchargement :
+Le NAS est trouvé tout seul s'il a une lettre de lecteur (Windows) ou s'il est monté (Linux).
 
-   ```bash
-   chmod +x aurion-studio-linux && ./aurion-studio-linux
-   ```
+**De retour de voyage**, si l'iPad a déjà envoyé les photos : choisissez le projet du NAS. Les photos propres prennent la
+place des originales ; étoiles, sélection et réglages de labo-photo restent.
 
-4. Les résultats sont dans le sous-dossier `studio` : un DNG à retoucher et un JPEG éclairci pour trier, par photo.
+## Ce qui arrive sur le NAS
 
-Les originaux ne sont **jamais** modifiés. Arrêté en cours de route ? Relancez : il reprend où il en était.
+| Dossier du projet | Contenu |
+|---|---|
+| `01_Aurion/RAW` | photos propres, à trier et retoucher |
+| `01_Aurion/Originaux` | RAW de la caméra, intacts, non montrés par labo-photo |
+| `01_Aurion/JPG` | tous les JPEG de la nuit, pour le timelapse |
 
-## À prévoir
+Chaque copie est relue et comparée avant de remplacer quoi que ce soit. Aurion Studio n'efface rien sur la clé USB.
 
-- **Place** : autant que la nuit, soit environ 27 Mo par photo de la HQ Camera.
-- **Temps** : 4 à 7 secondes par photo sur un processeur à 4 cœurs, soit 1 à 2 heures pour 900 photos.
-- **Mémoire** : environ 1 Go utilisé.
+## À savoir
 
-## Comment ça marche
-
-Comme une équipe qui restaure un tableau : elle compare plusieurs photos du même tableau pour retrouver ce qui n'a pas
-bougé, et retouche seulement le reste.
-
-1. Les défauts du capteur sont corrigés : pixels chauds, bandes horizontales.
-2. Chaque photo est comparée aux 5 précédentes et aux 5 suivantes. Ce qui est identique (paysage, ciel calme) est fusionné.
-   Ce qui a bougé (aurore, étoiles) ne l'est pas : pas de fantôme.
-3. Le bruit restant est réduit, plus fort là où peu de photos ont été fusionnées.
-
-## Limites
-
+- **Temps** : 10 à 30 secondes par photo.
+- **Force** (*Réglages*) : 85 conseillé. Trop lisse ? 60.
+- **Depuis la clé**, les photos de dark de la caméra sont utilisées ; depuis le NAS, non. Avec la ZWO, préférez la clé.
 - Une étoile à peine plus brillante que le bruit peut disparaître.
-- Les étoiles les plus faibles reviennent en blanc : leur couleur est perdue dans le bruit.
-- L'aurore rapide ne profite que de l'étape 3 : les photos sont trop espacées pour la suivre.
+- Seules les photos marquées « aurore » sont nettoyées. Anciennes nuits sans marque : cochez *Toutes les photos*.
 
-## Réglages (facultatifs)
-
-```bash
-./aurion-studio-linux --force 60 --voisines 3 /chemin/de/la/nuit
-```
-
-`--force` : de 0 (rien) à 100 (maximum), 85 par défaut. Trop lisse à votre goût ? Essayez 60. `--voisines` : photos
-comparées de chaque côté, 5 par défaut. Pour refaire une nuit avec d'autres réglages, supprimez d'abord son dossier `studio`.
+Comment ça marche et ligne de commande : [GUIDE_PHOTO.md](GUIDE_PHOTO.md).

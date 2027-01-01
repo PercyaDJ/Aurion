@@ -213,8 +213,9 @@ fn solve(mut a: Vec<Vec<f64>>, mut b: Vec<f64>) -> Option<Vec<f64>> {
         }
         for r in i + 1..n {
             let k = a[r][i] / a[i][i];
-            for c in i..n {
-                a[r][c] -= k * a[i][c];
+            let (top, below) = a.split_at_mut(r);
+            for (v, p) in below[0][i..].iter_mut().zip(&top[i][i..]) {
+                *v -= k * p;
             }
             b[r] -= k * b[i];
         }

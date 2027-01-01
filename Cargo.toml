@@ -1,13 +1,10 @@
-[workspace]
-members = ["studio"]
-
 [package]
 name = "aurion"
-version = "1.22.0"
+version = "1.23.0"
 edition = "2021"
 description = "Aurion — Autonomous aurora camera for Raspberry Pi"
 authors = ["Aurion"]
-# `src/bin/aurion-photo.rs` is the photo tool for a computer
+# `src/bin/aurion-studio.rs` is the photo tool for a computer
 default-run = "aurion"
 
 [features]
@@ -46,10 +43,6 @@ tokio = { version = "1", features = ["full", "test-util"] }
 # night simulations is 10x faster, our own code stays quick to compile.
 [profile.dev.package."*"]
 opt-level = 2
-
-# Image processing: unusable without optimizations, even in the tests
-[profile.dev.package.aurion-studio]
-opt-level = 3
 
 [profile.release]
 opt-level = 3

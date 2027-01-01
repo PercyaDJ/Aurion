@@ -9,7 +9,7 @@ Pour démarrer, le [README](../README.md) suffit.
 | [HBOM.md](HBOM.md) | avant d'acheter |
 | [GUIDE_DEMARRAGE.md](GUIDE_DEMARRAGE.md) | une étape bloque |
 | [GUIDE_PHOTO.md](GUIDE_PHOTO.md) | choisir l'objectif, régler un timelapse, faire des darks |
-| [STUDIO.md](STUDIO.md) | réduire le bruit des RAW sur votre PC |
+| [STUDIO.md](STUDIO.md) | nettoyer les RAW sur votre PC et les envoyer à labo-photo |
 | [GUIDE_EXPEDITION.md](GUIDE_EXPEDITION.md) | plusieurs nuits sans toucher à la caméra |
 | [FICHE_TERRAIN.md](FICHE_TERRAIN.md) | dehors, sans connexion |
 | [CAMERA_ZWO.md](CAMERA_ZWO.md) | vous avez une caméra ZWO |

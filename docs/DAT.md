@@ -230,7 +230,7 @@ le format n'ont pas changé.
 | `sessions/AAAA-MM-JJ_HH-MM/JPG/aurora_AAAAMMJJ_HHMMSS_NNNNN[_AURORA].jpg` | JPEG, numéro d'image sur 5 chiffres (continu après une reprise) |
 | `sessions/…/RAW/aurora_….dng` | DNG natifs, même nom que leur JPEG |
 | `sessions/…/PROPRE/aurora_…_PROPREn.dng` | RAW au bruit réduit, `n` photos combinées à la demande (`core::raw_merge`) ; copie du DNG d'origine avec d'autres valeurs de pixels |
-| `sessions/…/DEBRUITE/aurora_…_DEBRUITEn.dng` | même chose, faite sur un ordinateur par `aurion-photo` (`cli::denoise_photos`) après avoir superposé les étoiles (`core::sky_align`), puis nettoyée par `core::raw_denoise` ; jamais écrit par la caméra |
+| `sessions/…/DEBRUITE/aurora_…_DEBRUITEn.dng` | même chose, faite sur un ordinateur par `aurion-studio` en ligne de commande (`cli::denoise_photos`) après avoir superposé les étoiles (`core::sky_align`), puis nettoyée par `core::raw_denoise` ; jamais écrit par la caméra |
 | `sessions/…/JPG/aurora_…_STACK.jpg` | JPEG empilé (si activé) |
 | `sessions/…/thumbs/` | miniatures de galerie |
 | `sessions/…/watch/watch_AAAAMMJJ_HHMMSS.jpg` | vignettes de surveillance (mode *Aurores seulement*), une par minute environ, non listées dans la galerie, incluses dans le ZIP complet de la nuit |
@@ -324,7 +324,7 @@ flowchart LR
 | `aurion_X.Y.Z_arm64.deb` | `scripts/package.sh` | Pi déjà installé : `sudo apt install ./…deb` |
 | `aurion-X.Y.Z-rpi-arm64.tar.gz` | `scripts/package.sh` | `install.sh`, `deploy.sh`, `deploy.ps1` |
 | binaire `aurion` seul | idem | mise à jour depuis l'interface (Diagnostics) |
-| `aurion-studio-windows.exe`, `aurion-studio-linux` | `scripts/build-studio.sh` (programme à part, dossier `studio/`, même version) | PC : réduction du bruit des RAW |
+| `aurion-studio-windows.exe`, `aurion-studio-linux` | `scripts/build-studio.sh` (`src/studio/`, même version) | PC : nettoie les RAW et les envoie sur le NAS de labo-photo |
 
 Publier une version : changer `version` dans `Cargo.toml` et pousser sur `main`. Chaque push sur `main` publie
 aussi la pré-release **edge** (même workflow `release.yml`, un seul job, binaire `aurion-arm64` seul, version `X.Y.Z-edge.<commit>`),

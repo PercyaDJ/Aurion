@@ -132,38 +132,29 @@ Deux façons, à utiliser après le tri, sur les seules photos choisies. Les RAW
 
 | | Dans la caméra | Sur l'ordinateur |
 |---|---|---|
-| Lancement | *Photos*, puis **Réduire le bruit** (ou les 10 premières de *Meilleures aurores*) | commande `aurion-photo` |
+| Lancement | *Photos*, puis **Réduire le bruit** (ou les 10 premières de *Meilleures aurores*) | [Aurion Studio](STUDIO.md) |
 | Ce qu'elle fait | combine jusqu'à 9 photos voisines | superpose d'abord les étoiles, combine, puis nettoie ce qui a bougé |
 | Où le bruit baisse | paysage et ciel immobile | partout |
-| Résultat | `PROPRE/…_PROPRE9.dng` | `DEBRUITE/…_DEBRUITE9.dng` |
+| Résultat | `PROPRE/…_PROPRE9.dng` | envoyé dans labo-photo, sous le même nom |
 
 Combiner, c'est décalquer neuf fois le même dessin : là où les traits se superposent, la moyenne efface les tremblements.
 Là où le modèle a bougé (rayon, étoile, satellite), Aurion ne garde que la photo choisie, nette mais avec son bruit.
-L'ordinateur s'occupe de ce reste : dans chaque petit carré, il sépare le motif du grain. Aucun modèle appris, donc aucun
-détail inventé.
+L'ordinateur s'occupe de ce reste : il cherche dans la photo les endroits qui se ressemblent et en fait la moyenne, puis
+remet les étoiles et les traits fins (branches). Aucun modèle appris, donc aucun détail inventé.
 
-**Mesures**, 9 photos à 12 s d'écart. Bruit divisé par, et part du détail gardée :
-
-| Scène | Dans la caméra | Sur l'ordinateur |
-|---|---|---|
-| Vrais mouvements d'aurore, grand capteur : rayons | 1,0 et 100 % | 4,4 et 98 % |
-| Ciel calculé, grand capteur : rayons fins | 1,0 et 100 % | 3,0 et 97 % |
-| Ciel calculé, grand capteur : paysage | 2,4 et 100 % | 2,7 et 96 % |
-| Ciel calculé, petit capteur peu lumineux : rayons fins | 1,0 et 100 % | 3,6 et 88 % |
-| Ciel calculé, petit capteur peu lumineux : paysage | 2,8 et 100 % | 5,2 et 78 % |
-
-Pour les vrais mouvements, la mesure est la netteté des rayons. Ils viennent des images TREx RGB de l'université de Calgary
-([trex-imager-readfile](https://github.com/ucalgary-srs/trex-imager-readfile)). **Le bruit, lui, est simulé** : rien n'a encore
-été essayé sur un vrai RAW d'Aurion.
+**Mesures.** Sur une vraie photo de la HQ Camera (nuit du 6 mars 2026, force 85, 5 à 9 photos), l'ordinateur divise le bruit
+par 6 dans le ciel, par 5,7 dans l'aurore et par 5,5 dans les nuages. Dans la caméra, mesures sur images calculées (9 photos à
+12 s d'écart) : par 2,4 à 2,8 sur le paysage, rien sur les rayons qui bougent.
 
 **Les étoiles, jusqu'aux bords.** Entre deux photos le ciel tourne. Avec un très grand-angle, faire tourner l'image ne suffit
 pas : comme sur une carte du monde, les bords sont étirés. Pour 92 secondes d'écart avec le 7,5 mm, la meilleure rotation
-laisse encore de 5 à 16 pixels au bord selon le cadrage (calcul). `aurion-photo` replace donc chaque pixel sur la voûte du
+laisse encore de 5 à 16 pixels au bord selon le cadrage (calcul). Aurion Studio replace donc chaque pixel sur la voûte du
 ciel, la fait tourner à sa vitesse connue, puis revient à l'image. Le pôle, la focale exacte, la déformation et le type
 d'objectif (droit ou fisheye) sont retrouvés sur les étoiles des photos. Le sol et l'aurore, qui ne tournent pas avec le
 ciel, restent en place.
 
-Images entièrement calculées, 3 nuits avec la ZWO et le 7,5 mm, 2 avec l'IMX477, 9 photos à 11,5 s d'écart, nettoyage complet :
+Images entièrement calculées, 3 nuits avec la ZWO et le 7,5 mm, 2 avec l'IMX477, 9 photos à 11,5 s d'écart (mesuré avant
+la 1.23.0, dont le nettoyage final est différent) :
 
 | Mesure | Sans suivre les étoiles | En les suivant |
 |---|---|---|
@@ -180,15 +171,15 @@ Images entièrement calculées, 3 nuits avec la ZWO et le 7,5 mm, 2 avec l'IMX47
 
 Sur un petit capteur dans le noir, le nettoyage complet emporte une partie du détail. Baisser alors `--force`.
 
-**La commande** (Windows, Linux ou Mac, sans carte graphique) :
+**En ligne de commande** (facultatif ; résultats dans `DEBRUITE/`) :
 
 ```
-aurion-photo RAW\aurora_….dng [autres photos] [--voisines DOSSIER] [--sortie DOSSIER] [--force 0..100] [--focale MM] [--darks DOSSIER] [--refaire] [--json]
+aurion-studio RAW\aurora_….dng [autres photos] [--voisines DOSSIER] [--sortie DOSSIER] [--force 0..100] [--focale MM] [--darks DOSSIER] [--refaire] [--json]
 ```
 
 - Les photos voisines sont cherchées dans le même dossier, et dans celui de `--voisines` si le tri a déplacé les photos
   choisies. Elles gardent leur nom d'origine : 90 secondes d'écart au plus, mêmes réglages à 15 % près. Une photo seule est nettoyée aussi, avec un résultat moins bon.
-- `--force` : 100 par défaut, 70 garde plus de grain et de détail, 0 combine seulement.
+- `--force` : 85 par défaut, 60 garde plus de grain et de détail, 0 combine seulement.
 - `--focale` : focale de l'objectif en mm (7.5 ou 7,5). Inutile avec la ZWO si l'objectif est choisi dans *Réglages photo* :
   elle est écrite dans chaque DNG. À donner pour l'IMX477, dont les DNG ne la contiennent pas. Sans elle, ou avec
   trop peu d'étoiles (nuages), les étoiles ne sont pas suivies : résultat comme avant, et la commande le dit.
