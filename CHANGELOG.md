@@ -1,5 +1,15 @@
 # Journal des versions
 
+## 1.23.0
+
+**Nouveau : [Aurion Studio](docs/STUDIO.md), pour votre PC (Windows et Linux)**
+- Réduit le bruit de tous les RAW d'une nuit, y compris les anciennes. Mesuré sur 10 photos de la HQ Camera : bruit divisé
+  par 6 dans l'aurore et par 9 dans le ciel.
+- Une aurore qui bouge n'est jamais mélangée d'une photo à l'autre : pas de fantôme.
+- Sort des DNG à retoucher, même taille et mêmes couleurs, et un JPEG pour trier. Les originaux ne sont jamais modifiés.
+
+Rien ne change sur la caméra.
+
 ## 1.22.0
 
 **Nouvelle caméra : ZWO ASI585MC** (et les caméras couleur USB de la même marque)

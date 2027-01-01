@@ -326,6 +326,7 @@ flowchart LR
 | `aurion_X.Y.Z_arm64.deb` | `scripts/package.sh` | Pi déjà installé : `sudo apt install ./…deb` |
 | `aurion-X.Y.Z-rpi-arm64.tar.gz` | `scripts/package.sh` | `install.sh`, `deploy.sh`, `deploy.ps1` |
 | binaire `aurion` seul | idem | mise à jour depuis l'interface (Diagnostics) |
+| `aurion-studio-windows.exe`, `aurion-studio-linux` | `scripts/build-studio.sh` (programme à part, dossier `studio/`, même version) | PC : réduction du bruit des RAW |
 
 Publier une version : changer `version` dans `Cargo.toml` et pousser sur `main`. Chaque push sur `main` publie
 aussi la pré-release **edge** (même workflow `release.yml`, un seul job, binaire `aurion-arm64` seul, version `X.Y.Z-edge.<commit>`),

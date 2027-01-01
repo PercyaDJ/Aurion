@@ -36,6 +36,12 @@ Courant coupé ? Rebranchez : la nuit reprend seule.
 Rallumez et ouvrez la page : **Voir les plus belles** ou **Télécharger les RAW**. Ou **Éteindre Aurion**, puis branchez
 la clé USB sur un ordinateur.
 
+## 5. Réduire le bruit, sur votre PC
+
+**[Aurion Studio](docs/STUDIO.md)** nettoie tous les RAW d'une nuit sans toucher aux originaux :
+[Windows](https://github.com/PercyaDJ/Aurion/releases/latest/download/aurion-studio-windows.exe) ou
+[Linux](https://github.com/PercyaDJ/Aurion/releases/latest/download/aurion-studio-linux).
+
 ## Un problème ?
 
 | Symptôme | Solution |
