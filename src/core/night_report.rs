@@ -68,6 +68,8 @@ pub struct NightReport {
     pub exposure_ms_sum: u64,
     /// Hottest the sensor has been (cameras that tell it).
     pub sensor_max_c: Option<f64>,
+    /// Exposures lost on the USB link of the camera, then taken again.
+    pub retaken: u64,
     /// The photos were spaced out for a while, against the heat.
     pub heat_slowed: bool,
 }
@@ -181,6 +183,10 @@ impl NightReport {
             p.push(format!("{} photo{} prise{} mais non enregistrée{}.", self.save_failures,
                 plural(self.save_failures), plural(self.save_failures), plural(self.save_failures)));
         }
+        // A few per night are normal: about one in 200 measured on an ASI294MC
+        if self.retaken >= 5 && self.retaken * 50 > self.photos + self.watched {
+            p.push(format!("{} poses perdues puis refaites : le câble USB de la caméra fait un mauvais contact.", self.retaken));
+        }
         if self.camera_failures > 0 {
             p.push(format!("{} prise{} de vue ratée{} : vérifiez la nappe de la caméra si cela se répète.", self.camera_failures,
                 plural(self.camera_failures), plural(self.camera_failures)));
@@ -260,6 +266,13 @@ mod tests {
         let v = NightReport { stop: StopReason::TooHot, photos: 40, sensor_max_c: Some(61.0), heat_slowed: true, ..Default::default() }.view();
         assert_eq!((v.level, v.title.as_str(), v.problems.len()), ("warn", "Nuit écourtée", 3));
         assert!(v.problems[0].contains("protéger l'objectif"));
+    }
+
+    #[test]
+    fn a_bad_usb_cable_is_told_but_not_a_lost_photo_now_and_then() {
+        let night = |retaken| NightReport { stop: StopReason::TimeUp, photos: 1000, retaken, ..Default::default() }.view();
+        assert_eq!(night(8).level, "ok");
+        assert!(night(40).problems[0].contains("câble USB"));
     }
 
     #[test]

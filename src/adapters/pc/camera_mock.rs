@@ -108,6 +108,7 @@ impl CameraMock {
                 analogue_gain: Some(exposure.iso as f64 / 100.0),
                 digital_gain: Some(1.0),
                 sensor_temp_c: Some(t),
+                retaken: None,
             }),
         }
     }

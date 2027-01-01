@@ -682,7 +682,7 @@ mod tests {
     #[test]
     fn camera_details_for_the_report() {
         assert!(metadata_detail(&RpicamMetadata::default()).contains("processeur"));
-        let m = RpicamMetadata { exposure_time_us: Some(9990), analogue_gain: Some(1.0), digital_gain: Some(1.0), sensor_temp_c: Some(31.4) };
+        let m = RpicamMetadata { exposure_time_us: Some(9990), analogue_gain: Some(1.0), digital_gain: Some(1.0), sensor_temp_c: Some(31.4), retaken: None };
         assert_eq!(metadata_detail(&m), " Caméra : capteur à 31 °C, gain analogique 1.00, gain numérique 1.00, pose appliquée 9990 µs.");
         let dng = crate::core::dng::test_dng_bytes(32, 16, &[300; 512], &Default::default());
         assert_eq!(dng_detail(&dng).unwrap(), " RAW lisible : 32 x 16, 16 bits par échantillon, matrice RGGB, noir 256, blanc 4095.");

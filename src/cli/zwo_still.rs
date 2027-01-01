@@ -101,6 +101,9 @@ struct Report {
     /// Time between the end of the exposure and the answer.
     #[serde(default)]
     age_ms: f64,
+    /// Exposures lost on the USB link, then taken again.
+    #[serde(default)]
+    retaken: u32,
 }
 
 /// Gain of the camera (0.1 dB) for a gain of `rpicam-still` (×1 = ISO 100).
@@ -323,6 +326,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
         });
         if let Some(t) = r.temp_c {
             v["SensorTemperature"] = t.into();
+        }
+        if r.retaken > 0 {
+            v["Retaken"] = r.retaken.into();
         }
         std::fs::write(m, v.to_string()).map_err(|e| format!("asi: metadata not written: {}", e))?;
     }
