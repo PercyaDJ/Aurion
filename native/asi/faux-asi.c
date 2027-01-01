@@ -4,7 +4,7 @@
  * a folder; files in it change the behaviour: "absente" (unplugged), "refus"
  * (permission), "perdue" (every frame lost), "une-perdue" (removed after one
  * lost frame), "bloquee" (the library never answers), "usb2", "mono", "carree"
- * (square sensor of the ASI676MC).
+ * (square sensor of the ASI676MC), "grande" (14-bit 4/3" sensor of the ASI294MC).
  */
 #define _DEFAULT_SOURCE
 #include <math.h>
@@ -20,8 +20,9 @@
 #define BLACK 200 /* 12-bit ADU */
 static long gain, exposure = 10000, w = 3840, h = 2160, org_x, org_y;
 static double end;
-#define SENSOR_W (flag("carree") ? 3552 : 3840)
-#define SENSOR_H (flag("carree") ? 3552 : 2160)
+#define SENSOR_W (flag("carree") ? 3552 : flag("grande") ? 4144 : 3840)
+#define SENSOR_H (flag("carree") ? 3552 : flag("grande") ? 2822 : 2160)
+#define BITS (flag("grande") ? 14 : 12)
 
 static const char *flag_path(const char *name)
 {
@@ -44,13 +45,13 @@ ASI_ERROR_CODE ASIGetCameraProperty(ASI_CAMERA_INFO *i, int n)
 	if (n != 0)
 		return ASI_ERROR_INVALID_INDEX;
 	memset(i, 0, sizeof *i);
-	strcpy(i->Name, flag("mono") ? "ZWO ASI585MM" : flag("carree") ? "ZWO ASI676MC" : "ZWO ASI585MC");
+	strcpy(i->Name, flag("mono") ? "ZWO ASI585MM" : flag("carree") ? "ZWO ASI676MC" : flag("grande") ? "ZWO ASI294MC" : "ZWO ASI585MC");
 	i->MaxWidth = SENSOR_W;
 	i->MaxHeight = SENSOR_H;
 	i->IsColorCam = flag("mono") ? ASI_FALSE : ASI_TRUE;
 	i->BayerPattern = ASI_BAYER_RG;
-	i->PixelSize = flag("carree") ? 2.0 : 2.9;
-	i->BitDepth = 12;
+	i->PixelSize = flag("carree") ? 2.0 : flag("grande") ? 4.63 : 2.9;
+	i->BitDepth = BITS;
 	i->IsUSB3Host = flag("usb2") ? ASI_FALSE : ASI_TRUE;
 	return ASI_SUCCESS;
 }
@@ -143,6 +144,7 @@ ASI_ERROR_CODE ASIGetDataAfterExp(int id, unsigned char *buf, long size)
 	uint16_t *p = (uint16_t *)(void *)buf;
 	double light = (double)exposure / 1e6 * pow(10, (double)gain / 200);
 	uint32_t r = 12345;
+	int bits = BITS, unit = 1 << (bits - 12), white = (1 << bits) - 1;
 	for (long y = 0; y < h; y++)
 		for (long x = 0; x < w; x++) {
 			long sx = x + org_x, sy = y + org_y;
@@ -155,8 +157,8 @@ ASI_ERROR_CODE ASIGetDataAfterExp(int id, unsigned char *buf, long size)
 			long cx = sx % 240 - 120, cy = sy % 180 - 90;
 			v += 900 * exp(-(double)(cx * cx + cy * cy) / 4.5);
 			r = r * 1664525u + 1013904223u;
-			v = BLACK + v * light + (double)(r >> 29) - 3.5;
-			p[y * w + x] = (uint16_t)((int)(v < 0 ? 0 : v > 4095 ? 4095 : v) << 4);
+			v = (BLACK + v * light) * unit + (double)(r >> 29) - 3.5;
+			p[y * w + x] = (uint16_t)((int)(v < 0 ? 0 : v > white ? white : v) << (16 - bits));
 		}
 	return ASI_SUCCESS;
 }

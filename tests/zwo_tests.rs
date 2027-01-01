@@ -115,6 +115,19 @@ fn square_sensor() {
     assert_eq!((i.width, i.height), (3552, 3552));
 }
 
+/// ASI294MC: larger sensor, 14 bits instead of 12.
+#[test]
+fn large_14_bit_sensor() {
+    let c = Camera::new(&["grande"]);
+    ok(&c.shoot("--shutter 100000 --gain 8.0 --raw --thumb 320:240:90"));
+    let photo = image::open(c.path("photo.jpg")).unwrap();
+    assert_eq!((photo.width(), photo.height()), (4144, 2822));
+    let i = DngReader::open(&c.path("photo.dng")).unwrap().info().clone();
+    assert_eq!((i.width, i.height, i.white_level), (4144, 2822, Some(16_383)));
+    let black = i.black_level[0];
+    assert!((black - 800.0).abs() < 12.0, "noir {}", black);
+}
+
 #[test]
 fn a_reset_that_fails_says_so() {
     let o = Command::new(native().join("aurion-asi")).args(["reset", "999", "999"]).output().unwrap();

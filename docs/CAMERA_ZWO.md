@@ -15,6 +15,23 @@ aussi présente. Pour revenir à la HQ Camera : éteindre, débrancher la ZWO, r
 La mise à jour doit être faite depuis GitHub ou avec la carte SD : le fichier seul `aurion-arm64` ne contient pas le
 logiciel de la caméra ZWO.
 
+## Quelle caméra ZWO ?
+
+| | ASI676MC (IMX676) | ASI585MC (IMX585) | ASI294MC (IMX294) |
+|---|---|---|---|
+| Capteur | carré, 7,1 × 7,1 mm : un ciel rond y tient entier | 11,1 × 6,3 mm | **19,2 × 13 mm** |
+| Taille d'un pixel | 2,0 µm | 2,9 µm | **4,63 µm** |
+| Part de la lumière convertie, au mieux | 83 % | **91 %** | environ 75 % |
+| Lumière stockée avant de saturer | 10 550 électrons par pixel | 40 000 | **63 700** |
+| Bruit de lecture au plus bas | **0,56 électron** | 0,7 électron | 1,2 électron |
+| Filtre infrarouge | intégré | à acheter | à acheter |
+| Objectif | fisheye 2,5 mm, environ 170° | à acheter | à acheter |
+| Consommation maximale | **1,36 W** | 2,86 W | 1,85 W |
+
+- *Tout le ciel* : ASI676MC, prête à l'emploi.
+- *Paysage, comme un 14 à 15 mm* : l'ASI294MC avec un Laowa 7,5 mm f/2 reçoit le plus de lumière, mais coûte plus de
+  1 200 € sans le Pi, et pèse environ 350 g. Trop pour un kit de voyage : elle n'est pas dans la [liste d'achat](HBOM.md).
+
 ## Ce qui marche comme avec la HQ Camera
 
 Aperçu, mise au point, nuit, RAW (DNG), darks, vérification d'Aurion, détection des aurores, timelapse. Les ISO gardent le
@@ -24,11 +41,11 @@ même sens : ISO 100 = gain 0 de la caméra, ISO 800 = gain 181 (unités de 0,1 
 
 | Point | Explication |
 |---|---|
-| Couleurs du JPEG | développées par Aurion, avec des valeurs mesurées sur **un autre module** équipé du capteur de l'ASI585MC ([libcamera de will127534](https://github.com/will127534/libcamera)). Le RAW reste la référence |
+| Couleurs du JPEG | développées par Aurion, avec des valeurs mesurées sur **un autre module** équipé du capteur de l'ASI585MC ([libcamera de will127534](https://github.com/will127534/libcamera)). Avec l'ASI294MC, autre capteur, l'écart peut être plus grand. Le RAW reste la référence |
 | Balance des blancs *Auto* | identique à *Lumière du jour* : un calcul automatique rendrait grise une aurore verte |
 | Réduction de bruit du processeur d'image | sans effet : il ne voit pas les caméras USB. Celle d'Aurion fonctionne |
 | Niveau de noir | mesuré par une pose très courte, au plus toutes les 20 minutes pour chaque gain |
-| Taille d'un RAW | environ 17 Mo (ASI585MC), 25 Mo (ASI676MC) |
+| Taille d'un RAW | environ 17 Mo (ASI585MC), 25 Mo (ASI676MC), 23 Mo (ASI294MC) |
 
 ## Limites actuelles
 

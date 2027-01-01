@@ -3,6 +3,20 @@
 Ce guide explique comment Aurion est réglé pour un usage de photographe d'aurores : timelapse sur toute la nuit,
 et retouche unitaire des images les plus fortes à partir des RAW.
 
+## Choisir l'objectif (HQ Camera)
+
+| Focale | Équivalent plein format | Largeur vue (objectif droit) | Pose max avant étoiles filées, à f/2.5 |
+|---|---|---|---|
+| 2,1 mm | 12 mm | 113° | 64 s |
+| **2,7 mm** | **15 mm** | **99°** | **50 s** |
+| 3,2 mm | 18 mm | 89° | 42 s |
+| 4 mm | 22 mm | 76° | 34 s |
+| 6 mm | 34 mm | 55° | 22 s |
+
+- **Paysage et aurore** : 2,7 mm **sans déformation**. Un *fisheye* de même focale voit 140° de large, mais courbe l'horizon.
+- **Ouverture** : f/2.8 ou moins. f/2.0 reçoit deux fois plus de lumière que f/2.8.
+- Indiquez l'objectif dans *Réglages photo*, carte **Objectif** : Aurion prévient si la pose fait filer les étoiles (règle NPF).
+
 ## 1. Le principe : le RAW reste brut
 
 Le DNG enregistré est exactement celui du capteur : **aucun traitement d'Aurion ne le modifie**, et le débruitage du
