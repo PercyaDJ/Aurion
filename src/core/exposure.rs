@@ -47,6 +47,11 @@ pub struct ExposureController {
     /// The priority has traded exposure for gain: trade it back as the
     /// ceiling rises again.
     shortened: bool,
+    /// Exposure time since the last detected aurora, see [`AURORA_HOLD_US`].
+    quiet_us: u64,
+    /// Light (shutter × ISO) of the long exposure the aurora priority cut,
+    /// see [`ExposureController::detection_gain`].
+    long_light: f64,
     /// Light (shutter × ISO) at the start of the frame and lowest share of
     /// it allowed at its end: the swaps of the aurora priority never make
     /// the frame darker than the metering limit of the phase.
@@ -73,6 +78,11 @@ pub const AURORA_CEILING_STRONG_US: u64 = 4_000_000;
 /// (`capture_rate_down` in RUN, 5 % by default).
 pub const CEILING_STEP: f64 = 1.259_921_049_894_873;
 
+/// Exposure time without any detected aurora before the ceiling rises again.
+/// A pulsating aurora goes out and comes back: without this wait every gap
+/// would lengthen the exposure just before the next pulse.
+pub const AURORA_HOLD_US: u64 = 60_000_000;
+
 /// Exposure ceiling the aurora priority aims at: `None` (no aurora) gives
 /// the long ceiling, `Some(confidence)` 8 s down to 4 s, never above the
 /// long ceiling nor below the shortest exposure.
@@ -93,6 +103,9 @@ pub fn aurora_ceiling_target(strength: Option<f64>, long_ceiling_us: u64, shutte
 /// the DNG. Capping here keeps the metering honest for the RAW.
 /// To confirm on hardware with `--metadata` (AnalogueGain / DigitalGain).
 pub const MAX_ANALOGUE_ISO: u32 = 2200;
+
+/// Two stops, see [`ExposureController::detection_gain`].
+const DETECTION_HEADROOM: f64 = 4.0;
 
 /// Calibration stops after this many frames even if not converged.
 pub const CALIBRATION_MAX_FRAMES: u32 = 6;
@@ -157,6 +170,8 @@ impl ExposureController {
             long_ceiling_us: shutter_max_us,
             ceiling_us: shutter_max_us,
             shortened: false,
+            quiet_us: 0,
+            long_light: 0.0,
             frame_light: 0.0,
             frame_rate_down: capture_rate_down,
             frame_shutter_us: 0,
@@ -165,8 +180,8 @@ impl ExposureController {
 
     /// Turn the aurora priority on (audit IQ-4). The longest exposure is
     /// capped by `npf_max_us` (NPF rule of the lens), then each frame
-    /// [`Self::aurora_step`] moves the ceiling towards 8 to 4 s during an
-    /// aurora and back to the long ceiling after it.
+    /// [`Self::aurora_step`] brings the ceiling to 8 to 4 s as soon as an
+    /// aurora is detected and slowly back to the long ceiling after it.
     pub fn with_aurora_priority(mut self, npf_max_us: Option<u64>) -> Self {
         self.priority = true;
         self.long_ceiling_us = npf_max_us
@@ -194,15 +209,39 @@ impl ExposureController {
     }
 
     /// One frame of the aurora priority, after the detection: `strength`
-    /// is the confidence of a detected aurora, `None` without one. The
-    /// ceiling moves towards its target by at most [`CEILING_STEP`], then
-    /// exposure is traded for gain (or back) at equal light. Returns the
+    /// is the confidence of a detected aurora, `None` without one. Fast
+    /// attack, slow release:
+    /// - an aurora appears during a long exposure: the next frame is at the
+    ///   aurora ceiling, even if the gain cannot make up for all the light
+    ///   (a dark RAW can be brightened, motion blur cannot be undone);
+    /// - then, and once no aurora was seen for [`AURORA_HOLD_US`], the
+    ///   ceiling moves by at most [`CEILING_STEP`] per frame.
+    ///
+    /// Exposure is traded for gain (or back) at equal light. Returns the
     /// target. No effect when the priority is off.
     pub fn aurora_step(&mut self, strength: Option<f64>) -> u64 {
         if !self.priority {
             return self.ceiling_us;
         }
+        if strength.is_some() {
+            self.quiet_us = 0;
+        } else if self.ceiling_us < self.long_ceiling_us {
+            self.quiet_us = self.quiet_us.saturating_add(self.current.shutter_us);
+            if self.quiet_us < AURORA_HOLD_US {
+                self.rebalance();
+                return self.ceiling_us;
+            }
+        }
         let target = aurora_ceiling_target(strength, self.long_ceiling_us, self.shutter_min_us);
+        if strength.is_some() && !self.priority_active() {
+            // Light of the frame the aurora was seen on (before its metering)
+            self.long_light = if self.frame_light > 0.0 { self.frame_light } else { self.current.shutter_us as f64 * self.current.iso as f64 };
+        }
+        if strength.is_some() && self.ceiling_us > AURORA_CEILING_WEAK_US.max(target) {
+            self.ceiling_us = target;
+            self.cut_to_ceiling();
+            return target;
+        }
         let c = self.ceiling_us as f64;
         let next = if (target as f64) < c {
             (c / CEILING_STEP).max(target as f64)
@@ -212,6 +251,36 @@ impl ExposureController {
         self.ceiling_us = (next.round() as u64).clamp(self.shutter_min_us, self.long_ceiling_us);
         self.rebalance();
         target
+    }
+
+    /// Light gain the detection must apply to the frame taken at the current
+    /// exposure (to call before [`Self::update_with`]). A short exposure at
+    /// the gain maximum gives a dark frame, and the detector works on
+    /// brightness levels: it would lose the very aurora that shortened the
+    /// exposure. The gain brings the frame back to the light of
+    /// the long exposure the aurora was found with, at most [`DETECTION_HEADROOM`] above
+    /// the brightness target so that a strong aurora does not saturate.
+    /// 1.0 outside the priority. The photos themselves are not changed.
+    pub fn detection_gain(&self, histogram: &[u32; 256]) -> f64 {
+        if !self.priority_active() {
+            return 1.0;
+        }
+        let lost = self.long_light / (self.current.shutter_us as f64 * self.current.iso as f64).max(1.0);
+        let measured = srgb_to_linear(self.compute_percentile(histogram)).max(1e-6);
+        (srgb_to_linear(self.target_brightness) * DETECTION_HEADROOM / measured).min(lost).max(1.0)
+    }
+
+    /// Bring the exposure under the ceiling in one frame, the gain making up
+    /// for the light as far as it can.
+    fn cut_to_ceiling(&mut self) {
+        let e = self.current;
+        if e.shutter_us <= self.ceiling_us {
+            return;
+        }
+        let light = e.shutter_us as f64 * e.iso as f64;
+        let iso = (light / self.ceiling_us as f64).round().clamp(self.iso_min as f64, self.iso_max as f64);
+        self.current = ExposureSettings::new(iso as u32, self.ceiling_us);
+        self.shortened = true;
     }
 
     /// Fit the exposure under the ceiling (more gain, same light), or give
@@ -455,6 +524,8 @@ impl ExposureController {
         self.current = ExposureSettings::new(self.iso_min, self.shutter_min_us);
         self.ceiling_us = self.long_ceiling_us;
         self.shortened = false;
+        self.quiet_us = 0;
+        self.long_light = 0.0;
         self.on_target_frames = 0;
         self.settled = false;
     }
@@ -473,6 +544,17 @@ impl ExposureController {
 /// the night frames exactly.
 pub fn rpicam_gain(iso: u32) -> String {
     format!("{:.1}", iso as f64 / 100.0)
+}
+
+/// Copy of an 8-bit sRGB image with its light multiplied by `gain`.
+pub fn brighten(rgb: &[u8], gain: f64) -> Vec<u8> {
+    let mut lut = [0u8; 256];
+    for (v, out) in lut.iter_mut().enumerate() {
+        let l = (srgb_to_linear(v as f64) * gain).min(1.0);
+        let c = if l <= 0.0031308 { l * 12.92 } else { 1.055 * l.powf(1.0 / 2.4) - 0.055 };
+        *out = (c * 255.0).round() as u8;
+    }
+    rgb.iter().map(|&v| lut[v as usize]).collect()
 }
 
 /// Compute a 256-bin histogram from RGB image data (using luminance).
@@ -793,19 +875,20 @@ mod tests {
         let mut ctrl = default_controller().with_aurora_priority(None);
         ctrl.set(ExposureSettings::new(400, 30_000_000));
         let start = light(ctrl.current());
-        let mut prev = ctrl.current();
-        // Weak aurora: 8 s at the same light (ISO 1500, under the maximum)
-        for _ in 0..12 {
+        // Weak aurora: 8 s from the next frame on, at the same light
+        // (ISO 1500, under the maximum)
+        for _ in 0..3 {
             assert_eq!(ctrl.aurora_step(Some(0.0)), AURORA_CEILING_WEAK_US);
-            let e = ctrl.current();
-            assert!(e.shutter_us as f64 >= prev.shutter_us as f64 / CEILING_STEP - 1.0, "{:?} -> {:?}", prev, e);
-            assert!((light(e) / start - 1.0).abs() < 0.01, "same light: {:?}", e);
-            prev = e;
+            assert_eq!(ctrl.current(), ExposureSettings::new(1500, AURORA_CEILING_WEAK_US));
         }
-        assert_eq!(ctrl.current().shutter_us, AURORA_CEILING_WEAK_US);
-        assert_eq!(ctrl.current().iso, 1500);
         assert!(ctrl.priority_active());
-        // Aurora gone: back to 30 s and ISO 400, a third of a stop per frame
+        // No aurora for less than a minute (7 × 8 s): nothing moves
+        for _ in 0..7 {
+            ctrl.aurora_step(None);
+            assert_eq!(ctrl.current(), ExposureSettings::new(1500, AURORA_CEILING_WEAK_US));
+        }
+        let mut prev = ctrl.current();
+        // Then back to 30 s and ISO 400, a third of a stop per frame
         for _ in 0..12 {
             assert_eq!(ctrl.aurora_step(None), 30_000_000);
             let e = ctrl.current();
@@ -818,17 +901,41 @@ mod tests {
     }
 
     #[test]
-    fn aurora_priority_at_the_gain_maximum_darkens_within_the_run_limit() {
+    fn aurora_priority_at_the_gain_maximum_cuts_the_exposure_at_once() {
         let mut ctrl = default_controller().with_aurora_priority(None);
         ctrl.set(ExposureSettings::new(MAX_ANALOGUE_ISO, 30_000_000));
+        ctrl.aurora_step(Some(1.0));
+        assert_eq!(ctrl.current(), ExposureSettings::new(MAX_ANALOGUE_ISO, AURORA_CEILING_STRONG_US));
+    }
+
+    #[test]
+    fn an_aurora_that_grows_darkens_the_frames_within_the_run_limit() {
+        let mut ctrl = default_controller().with_aurora_priority(None);
+        ctrl.set(ExposureSettings::new(MAX_ANALOGUE_ISO, 30_000_000));
+        ctrl.aurora_step(Some(0.0));
         let mut prev = light(ctrl.current());
-        for _ in 0..60 {
+        for _ in 0..40 {
             ctrl.aurora_step(Some(1.0));
             let l = light(ctrl.current());
             assert!(l / prev >= 0.95 - 1e-3, "{} % in one frame", (1.0 - l / prev) * 100.0);
             prev = l;
         }
         assert_eq!(ctrl.current(), ExposureSettings::new(MAX_ANALOGUE_ISO, AURORA_CEILING_STRONG_US));
+    }
+
+    #[test]
+    fn a_pulsating_aurora_keeps_the_short_exposure() {
+        let mut ctrl = default_controller().with_aurora_priority(None);
+        ctrl.set(ExposureSettings::new(800, 30_000_000));
+        ctrl.aurora_step(Some(0.0));
+        for _ in 0..20 {
+            for _ in 0..5 {
+                ctrl.aurora_step(None);
+                assert!(ctrl.current().shutter_us <= AURORA_CEILING_WEAK_US);
+                assert!(ctrl.priority_active());
+            }
+            ctrl.aurora_step(Some(0.0));
+        }
     }
 
     #[test]
